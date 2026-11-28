@@ -533,6 +533,16 @@ knife) at once: a change of the game's rules. The game's own Options menu agrees
 reset to defaults on a machine with at most 1536 MB of RAM picks Low lighting, Low shaders, Low debris
 and reflections off, and it turns reflections off whenever shaders go to Low.
 
+Bomb Rush Cyberfunk (2026-11-28) shows the other two cases: options kept inside a compressed save with
+the game play settings (no file to write beside it), and a lowest preset that changes game play. Its
+Low preset sets LOD bias 1, and the game reads `QualitySettings.lodBias` to decide when pedestrians switch
+off. The port patches the constructor of a new settings save instead (asmpatch `bombrush-video-low`): the
+game's own Custom preset with Low's shadows, no MSAA and no anisotropic filtering, and LOD distance kept
+at 2. Read every option of a lowest preset for game play, not only the preset's name. The game also
+applies its own settings over QualitySettings at every launch, so the setup's lowered quality levels alone
+do not reach a game like it: ua_host's run-time caps (docs/quality.md) and the game's own defaults both
+matter.
+
 `port check` could list the quality options it finds in a game's code (a proposal, not built: the
 options class's enum fields and a settings menu's strings); until then the porter reads them.
 

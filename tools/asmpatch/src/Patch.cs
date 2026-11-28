@@ -53,7 +53,7 @@ abstract class Patch
         new InlineHot(check: true), new InlineHot(check: false),   // (inline-check first: inline then finds it done)
         new BlasphemousCatalogs(), new BlasphemousVideoDepth(), new BlasphemousI2Sources(), new BlasphemousMapScan(), new BlasphemousSkinIdle(), new BlasphemousCrisantaLazy(), new BlasphemousNearRooms(), new SmartCollidersRaycast(), new ImguiNoLayout(), new BlasphemousCoreGui(), new BlasphemousDebugInfoIdle(),
         // reductions
-        new HollowKnightBlur(), new HollowKnightPost(), new HollowKnightUnload(),
+        new HollowKnightBlur(), new HollowKnightPost(), new HollowKnightUnload(), new BombRushVideoLow(),
         // screens
         new HollowKnightAspect(), new HollowKnightRenderSize(), new HollowKnightText(),
         // prompts
