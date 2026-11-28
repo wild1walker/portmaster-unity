@@ -260,3 +260,83 @@ So: the picture bar is met, but there is nothing to gain and a stall to fix firs
 Pictures (Mac work drive, not in the repository): <work>/nearpic/cmp/{city,kp,gg}/worst-frame.png and
 worst-crop.png; <work>/nearpic/cmp/tex-fast/crops/, tex-tiers/crops/ (source | medium | the
 option, 8x), the tables cmp/tex-*/tex.tsv.
+
+## Scale and block at equal memory (2026-11-28)
+
+The question: at the textures' memory a port has today, is another pair of scale and ASTC footprint a better
+picture, chosen per game or per texture at setup? The Mali-G31 (H700, RK3326) samples ETC1/ETC2/EAC and ASTC
+LDR only, so the bits on the GPU stay ASTC; what can change is the size a texture is scaled to and its block.
+
+Two facts frame it:
+
+- **Unity has square ASTC footprints only** (TextureFormat 48 - 59: 4x4, 5x5, 6x6, 8x8, 10x10, 12x12, RGB and
+  RGBA). 5x4, 6x5, 8x5 and 8x6 exist in GL but no Unity build can name them, so they are not candidates.
+- **Every ASTC block is 128 bits.** At the same bytes two settings have the same number of blocks, so the grid
+  of blocks on the screen is the same (Cuphead's 4x4 at 0.375 and 8x8 at 0.75 both draw a block over ~7 screen
+  pixels). What differs is only how much of the source a block keeps, and how far the texture is scaled away
+  from the size the screen draws it at.
+
+How it was measured: `texcodec/examples/rdsweep.rs` (developer tool, not in the setup). Each texture of a
+sample, decoded at its full size (`PMU_CPU_DUMP` of a textures run at scale 1), is scaled as the step scales it,
+encoded as the step encodes it (guided, the port's quality), decoded, and brought to the size the screen draws
+it at (`view`: screen pixels per source texel; Lanczos down with mipmaps, bilinear up, `RD_NOMIPS=1` bilinear
+also down for a port with `mips = "drop"`); then compared over grey with the source brought to the same size.
+PSNR over all screen pixels, SSIM (luma, 8x8 windows), the mean over textures of the worst 8x8 screen tile.
+`view` is from the game's own data: Hollow Knight's camera (orthographic size 8.71, 64 pixels a unit) shows
+1115 texels a screen height and the port draws 360 lines: 0.33; Cuphead's cameras (3.6 at 100 a unit, or 360
+at 1) show 720 texels a height, drawn at 480: 0.67.
+
+**Hollow Knight** (the 80-texture sample, medium, mips kept; bytes of the first levels):
+
+| setting | bytes | view 0.33: PSNR | SSIM | worst tile | view 0.44: PSNR | SSIM |
+|---|---|---|---|---|---|---|
+| 0.25 @ 4x4 | 6.07 MB | 30.04 | 0.9677 | 27.3 | 28.55 | 0.9535 |
+| 0.3125 @ 5x5 | 6.04 MB | 32.53 | 0.9822 | 28.1 | 30.56 | 0.9719 |
+| **0.375 @ 6x6 (today)** | 6.04 MB | **36.94** | **0.9938** | 30.4 | 32.11 | 0.9807 |
+| 0.5 @ 8x8 | 6.02 MB | 36.63 | 0.9932 | 30.0 | 34.77 | 0.9893 |
+| 0.625 @ 10x10 | 6.02 MB | 36.53 | 0.9930 | 29.5 | 34.85 | 0.9895 |
+| 0.75 @ 12x12 | 6.02 MB | 36.18 | 0.9924 | 29.1 | 34.58 | 0.9888 |
+| 0.375 @ 4x4 (before 11-12) | 13.57 MB | 42.58 | 0.9981 | 36.5 | 33.39 | 0.9859 |
+| 0.75 @ 6x6 | 24.07 MB | 46.70 | 0.9992 | 39.7 | 44.95 | 0.9988 |
+| 1.0 @ 8x8 | 24.07 MB | 46.65 | 0.9993 | 40.5 | 44.89 | 0.9989 |
+
+At the screen Hollow Knight draws, today's 0.375 @ 6x6 is the best of the equal-memory settings; 8x8 at 0.5 is
+0.3 dB behind. Full size at 8x8 or 0.75 at 6x6 are better pictures (+9.7 dB) but four times the memory, not an
+equal-memory choice. (Were the world drawn at 480 lines, 0.5 @ 8x8 would win by 2.7 dB.)
+
+**Cuphead** (38 textures, every fifth of the sample's 193 without the text ones, fast, no mipmaps as the port
+ships them):
+
+| setting | bytes | view 0.67: PSNR | SSIM | worst tile | view 0.53 | view 0.44 | view 0.33 | view 0.25 |
+|---|---|---|---|---|---|---|---|---|
+| **0.375 @ 4x4 (today)** | 9.16 MB | 29.95 | 0.9669 | 28.3 | 31.25 | 32.89 | 36.80 | **39.78** |
+| 0.46875 @ 5x5 | 9.16 MB | 31.82 | 0.9773 | 30.3 | 33.56 | 35.57 | **38.37** | 36.01 |
+| 0.5625 @ 6x6 | 9.16 MB | 33.32 | 0.9822 | 31.5 | 35.19 | **36.92** | 37.03 | 33.96 |
+| **0.75 @ 8x8** | 9.15 MB | 34.52 | **0.9843** | **32.6** | **35.80** | 36.23 | 34.51 | 29.38 |
+| 0.9375 @ 10x10 | 9.15 MB | **34.62** | 0.9839 | 32.1 | 35.42 | 35.29 | 33.40 | 30.81 |
+| 0.375 @ 6x6 (rejected as "messy") | 4.07 MB | 29.25 | 0.9581 | 27.8 | 30.34 | 31.64 | 34.43 | 36.54 |
+| 0.5625 @ 8x8 | 5.15 MB | 31.38 | 0.9713 | 29.6 | 32.66 | | | |
+| 0.75 @ 10x10 | 5.90 MB | 32.34 | 0.9753 | 30.4 | 33.45 | | | |
+
+At the screen Cuphead draws (0.67) its textures are magnified 1.8x today: 0.75 @ 8x8 is +4.6 dB (SSIM 0.967 ->
+0.984, the worst tile +4.3 dB) at the same memory, and 0.5625 @ 8x8 is still +1.4 dB at 56 % of it. The 6x6 at
+0.375 its player rejected measures worse than today's 4x4 (-0.7 dB), as he saw. Which setting wins moves with
+`view` (the table's right side): the scale that wins is the one nearest the screen's texel density, the block
+then follows from the memory; without mipmaps a texture much bigger than the screen draws it aliases (0.75 @ 8x8
+at view 0.25: 29.4 dB).
+
+**Per texture (a rate-distortion chooser): not worth building.** The best per-texture pick over the
+equal-memory set at the same total bytes (a Lagrangian over every texture's measured error, an upper bound for
+any chooser) beats the best single setting by 0.04 dB (Hollow Knight, 0.33: 36.98 against 36.94), 0.07 (0.44),
+0.01 - 0.02 (Cuphead, every view). The per-texture difference that matters is the screen density each texture is
+drawn at (a full-screen overlay is drawn at 0.7 in Cuphead, a far background smaller), which the pixels do not
+tell at setup. So the choice is one pair per game: scale nearest the screen density, block from the memory.
+
+Encode time (Cuphead sample, Mac, arm64 container, the textures step alone): 0.375 @ 4x4 9.4 s (23.8 s with
+another session's builds running), 0.5625 @ 8x8 23.5 s, 0.75 @ 8x8 46.2 / 49.5 s, 0.9375 @ 10x10 60.8 s. The
+4x4 blocks are a third written by the guided pass (fitted 29.9 %), which fits 4x4 only; 8x8 at 0.75 encodes four
+times the texels through astc-encoder: about 2 - 5x the step's time.
+
+Pictures (Mac work drive, not in the repository): <work>/texfmt/shots-cup/<texture>__0.667.ppm
+(source | 0.375 @ 4x4 | 0.75 @ 8x8 | 0.5625 @ 8x8, on the screen's size over grey); the tables
+<work>/texfmt/{hk-med,cup-sub-nomips,cup-sub-v667}.tsv, summaries *-agg*.txt.

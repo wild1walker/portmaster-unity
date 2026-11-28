@@ -790,6 +790,37 @@ above.
 - *A whole setup in the container*: the arm64 container shares the Mac with other helpers' builds; its
   textures step times moved 2-8x between runs, so only its digests are used here.
 
+## Our own encoder and container against astc-encoder and LZ4 (2026-11-28)
+
+Measured toward an encoder and an on-disk form of our own that beat astc-encoder (quality and time) and the
+data's LZ4 (size), with the GPU still sampling ASTC (quality.md, "Scale and block at equal memory", for the
+choice of scale and block).
+
+**Encoder, where it stands** (Hollow Knight's 80-texture sample, 0.375 @ 6x6, medium, `picdiff tex` against
+the source): the guided encoder (texcodec, the default) 34.212 dB over all texels, worst 1 % of blocks 26.96;
+astc-encoder alone (`mode = "search"`) 34.226 / 27.03; astc-encoder `thorough` 34.545 / 27.48. So the guided
+encoder is within 0.014 dB of astc-encoder's own search at the shipped preset; it is faster where it writes
+blocks itself (4x4: the fitted pass; one-colour blocks at any size), and at 6x6 and up its time is
+astc-encoder's (the 6x6 fitting tried 2026-11-25 fitted only blocks the cheap tiers already took, above). The
+times of this run on the Mac are not comparable (other sessions' builds ran beside it); the handheld numbers
+above stand. Beating astc-encoder on both axes needs a direct fit for the blocks it searches now (2 - 4
+partitions, dual planes, decimated weight grids); not done: this is the open part.
+
+**On-disk size of ASTC data** (the converted `.resS` streams of the same sample, which are textures almost
+alone):
+
+| stream | raw | LZ4 HC (-12) | zstd -3 | zstd -19 --long=27 |
+|---|---|---|---|---|
+| sharedassets34.assets.resS | 3,410,160 | 1,418,839 (41.6 %) | 1,374,736 | 1,276,883 (37.4 %) |
+| sharedassets6.assets.resS | 2,085,968 | 812,534 (39.0 %) | 792,890 | 746,103 (35.8 %) |
+
+ASTC blocks compress well (half of Hollow Knight's 6x6 blocks are one colour, the transparent space around
+sprites), and LZ4 HC, which Unity's own bundles read, already takes 58 - 61 % off. An entropy coder of our own
+(zstd at its slowest, with long-range matching) takes only 4 - 4.5 points more, and Unity cannot read it: the
+player would need its file reads hooked. So a new container does not pay; what would is putting textures where
+Unity reads them LZ4-compressed (a bundle or `data.unity3d`) instead of a plain `.resS`, and rate-distortion
+encoding that makes blocks repeat more for LZ4 (not tried).
+
 ## The setup on a PC: tools/prepatch (2026-10-31)
 
 [tools/prepatch](../tools/prepatch/README.md) is a web page that runs a port's setup in the browser, with
