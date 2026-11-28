@@ -661,8 +661,75 @@ API void il2cpp_set_default_thread_affinity(int64_t mask) { (void)mask; }
 API void il2cpp_memory_pool_set_region_size(size_t size) { (void)size; }
 API size_t il2cpp_memory_pool_get_region_size(void) { return 0; }
 
+// UA_PROPERTY_ID=1|check (off by default): Shader.PropertyToID(string), which scripts that do not keep the number call
+// every frame, answered from the number Unity's own call gave the same characters before. Unity 2017.4's internal
+// call (`UnityEngine.Shader::PropertyToID`, a string argument) converts the name to UTF-8 and looks it up in its map of
+// shader property names (a std::map of C strings: a dozen strcmp of nodes that miss the cache), adding it the first
+// time; a name's number is never changed or reused while the player runs. Each thread keeps its own table of the
+// numbers its calls got (UTF-16 characters, at most 64, compared whole); a null or empty string, a longer name, a full
+// table and each name's first call on a thread go to Unity's call. `check`: Unity's call every time as well, its
+// number returned, a kept number that differs counted (`[mono64] [propid]` every 2,000 kept answers). Unity 6000's
+// call takes a span (`PropertyToID_Injected`) and is left alone. MonoString (64-bit): the length at +16, the
+// characters at +20 (checked against mono_string_length / mono_string_chars at the first call; else off).
+typedef int32_t (*ptid_fn)(MonoString *);
+static ptid_fn g_ptid_orig;
+static int g_ptid_check, g_ptid_ok = -1;
+static unsigned long g_ptid_kept, g_ptid_wrong;
+struct ptid_ent { uint32_t hash; int32_t id; uint16_t len; uint16_t chars[64]; };
+#define PTID_N 512
+static __thread struct ptid_ent *t_ptid;
+static __thread unsigned t_ptid_n;
+static int32_t ptid_hook(MonoString *str)
+{
+    if (!str) return g_ptid_orig(str);
+    if (g_ptid_ok < 0) {                                  // (any thread first: the same answer on each)
+        int (*slen)(MonoString *) = dlsym(g_mono, "mono_string_length");
+        uint16_t *(*schars)(MonoString *) = dlsym(g_mono, "mono_string_chars");
+        int ok = slen && schars && (char *)schars(str) == (char *)str + 20 && slen(str) == *(const int32_t *)((char *)str + 16);
+        __atomic_store_n(&g_ptid_ok, ok, __ATOMIC_RELAXED);
+        logf_("[propid] Shader.PropertyToID's numbers %s", ok ? (g_ptid_check ? "kept per thread, CHECKED against Unity's call (UA_PROPERTY_ID=check)"
+                                                               : "kept per thread (UA_PROPERTY_ID=1)") : "not kept: the string's layout is not as read");
+    }
+    int32_t len = *(const int32_t *)((const char *)str + 16);
+    if (!g_ptid_ok || len <= 0 || len > 64) return g_ptid_orig(str);
+    const uint16_t *c = (const uint16_t *)((const char *)str + 20);
+    if (!t_ptid && !(t_ptid = calloc(PTID_N, sizeof *t_ptid))) return g_ptid_orig(str);
+    uint32_t h = 2166136261u;
+    for (int32_t i = 0; i < len; i++) { h ^= c[i]; h *= 16777619u; }
+    for (unsigned k = 0, i0 = (h ^ (h >> 16)) & (PTID_N - 1); k < PTID_N; k++) {
+        struct ptid_ent *e = &t_ptid[(i0 + k) & (PTID_N - 1)];
+        if (!e->len) {
+            int32_t id = g_ptid_orig(str);
+            if (t_ptid_n < PTID_N * 3 / 4) {
+                e->hash = h; e->id = id; memcpy(e->chars, c, (size_t)len * 2); e->len = (uint16_t)len;
+                t_ptid_n++;
+            }
+            return id;
+        }
+        if (e->hash == h && e->len == len && !memcmp(e->chars, c, (size_t)len * 2)) {
+            if (!g_ptid_check) return e->id;
+            int32_t id = g_ptid_orig(str);
+            unsigned long n = __atomic_add_fetch(&g_ptid_kept, 1, __ATOMIC_RELAXED);
+            if (id != e->id) __atomic_add_fetch(&g_ptid_wrong, 1, __ATOMIC_RELAXED);
+            if (n % 2000 == 0) logf_("[propid] check: %lu kept answers compared with Unity's call, %lu differ", n, g_ptid_wrong);
+            return id;
+        }
+    }
+    return g_ptid_orig(str);
+}
+static fnptr ptid_wrap(const char *name, fnptr fn)
+{
+    if (!fn || g_ptid_orig || strcmp(name, "UnityEngine.Shader::PropertyToID")) return fn;
+    const char *e = getenv("UA_PROPERTY_ID");
+    if (!e || (strcmp(e, "1") && strcmp(e, "check"))) return fn;
+    g_ptid_check = !strcmp(e, "check");
+    g_ptid_orig = (ptid_fn)fn;
+    return (fnptr)ptid_hook;
+}
+
 API void il2cpp_add_internal_call(const char *name, fnptr fn)
 {
+    fn = ptid_wrap(name, fn);                           // UA_PROPERTY_ID
     pthread_mutex_lock(&g_lock);
     if (g_nicalls == g_capicalls) {
         g_capicalls = g_capicalls ? g_capicalls * 2 : 4096;
@@ -1391,9 +1458,116 @@ static void fi_toggle_install(void)
     const char *tg = getenv("UA_MONO64_FAST_INVOKE_TOGGLE");
     if (tg && *tg) { pthread_t t; if (pthread_create(&t, NULL, fi_toggle_main, (void *)strdup(tg)) == 0) pthread_detach(t); }
 }
+// UA_MONO64_INVOKE_STATS=<s> (a measurement): every <s> seconds `[mono64] [invoke]` lines: il2cpp_runtime_invoke's calls a
+// second (every script message libunity sends: Update, LateUpdate, FixedUpdate, Awake, OnEnable, coroutine steps...),
+// how many went to methods whose IL body computes nothing (nops, then ret: `void Update() {}`; not synchronized),
+// the most called methods and the most called empty ones by name. Counts per method, from every thread (relaxed
+// atomics); a method's IL is read once (mono_method_get_header). What the calls do is unchanged.
+#define IS_SLOTS 16384
+static struct { MonoMethod *m; uint32_t n; uint8_t empty; } g_is[IS_SLOTS];   // published by m (release)
+static pthread_mutex_t g_is_lock = PTHREAD_MUTEX_INITIALIZER;
+static double g_is_every, g_is_next;
+static unsigned g_is_count;
+static void *(*is_get_header)(MonoMethod *);
+static const uint8_t *(*is_header_code)(void *, uint32_t *, uint32_t *);
+static char *(*is_full_name)(MonoMethod *, gboolean);
+static double is_now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
+// an IL body that computes nothing: nops, then ret (a void method: a value-returning one cannot end at a bare ret)
+static int il2cpp_mono_il_empty(const uint8_t *code, uint32_t size)
+{
+    if (!code || !size || code[size - 1] != 0x2a) return 0;
+    for (uint32_t i = 0; i + 1 < size; i++) if (code[i] != 0x00) return 0;
+    return 1;
+}
+static int is_classify(MonoMethod *m)
+{
+    uint32_t iflags = 0;
+    m_mono_method_get_flags(m, &iflags);
+    if (iflags & 0x0020) return 0;                       // MethodImplAttributes.Synchronized: the call takes a lock
+    void *h = is_get_header ? is_get_header(m) : NULL;   // (none: abstract, runtime, internal call)
+    uint32_t size = 0, ms = 0;
+    const uint8_t *code = h && is_header_code ? is_header_code(h, &size, &ms) : NULL;
+    if (!il2cpp_mono_il_empty(code, size)) return 0;
+    if (!m_mono_method_signature || !m_mono_signature_get_return_type || !m_mono_type_get_type) return 0;
+    MonoMethodSignature *sig = m_mono_method_signature(m);
+    MonoType *rt = sig ? m_mono_signature_get_return_type(sig) : NULL;
+    return rt && m_mono_type_get_type(rt) == 0x01;      // MONO_TYPE_VOID
+}
+static int is_by_n(const void *a, const void *b)
+{
+    uint32_t x = g_is[*(const int *)a].n, y = g_is[*(const int *)b].n;
+    return (x < y) - (x > y);
+}
+static void is_report(double dt)
+{
+    static int idx[IS_SLOTS];
+    int n = 0, ne = 0;
+    double all = 0, empty = 0;
+    for (int i = 0; i < IS_SLOTS; i++) {
+        if (!__atomic_load_n(&g_is[i].m, __ATOMIC_ACQUIRE) || !g_is[i].n) continue;
+        all += g_is[i].n; if (g_is[i].empty) { empty += g_is[i].n; ne++; }
+        idx[n++] = i;
+    }
+    qsort(idx, (size_t)n, sizeof *idx, is_by_n);
+    logf_("[invoke] %.0f s: %.0f calls a second, %.0f of them (%.1f %%) to %d empty methods; %u methods seen", dt, all / dt, empty / dt,
+          all ? 100 * empty / all : 0, ne, g_is_count);
+    for (int pass = 0; pass < 2; pass++)
+        for (int i = 0, k = 0; i < n && k < (pass ? 25 : 15); i++) {
+            if (pass && !g_is[idx[i]].empty) continue;
+            char *nm = is_full_name ? is_full_name(g_is[idx[i]].m, 0) : NULL;
+            logf_("[invoke]   %s%8.1f/s %s", pass ? "empty " : "", g_is[idx[i]].n / dt, nm ? nm : "?");
+            free(nm);
+            k++;
+        }
+    for (int i = 0; i < IS_SLOTS; i++) __atomic_store_n(&g_is[i].n, 0, __ATOMIC_RELAXED);
+}
+static void is_count(MonoMethod *m)
+{
+    size_t h = ((uintptr_t)m >> 4) * 2654435761u % IS_SLOTS;
+    for (int i = 0; i < 256; i++, h = (h + 1) % IS_SLOTS) {
+        MonoMethod *k = __atomic_load_n(&g_is[h].m, __ATOMIC_ACQUIRE);
+        if (k == m) { __atomic_fetch_add(&g_is[h].n, 1, __ATOMIC_RELAXED); break; }
+        if (!k) {
+            pthread_mutex_lock(&g_is_lock);
+            if (!g_is[h].m) {
+                g_is[h].empty = (uint8_t)is_classify(m); g_is[h].n = 1; g_is_count++;
+                __atomic_store_n(&g_is[h].m, m, __ATOMIC_RELEASE);
+                pthread_mutex_unlock(&g_is_lock);
+                break;
+            }
+            pthread_mutex_unlock(&g_is_lock);
+            i--; continue;                                // (taken meanwhile: look at it again)
+        }
+    }
+    double t = is_now();
+    if (t < g_is_next) return;
+    pthread_mutex_lock(&g_is_lock);
+    if (t >= g_is_next) {
+        if (g_is_next) is_report(g_is_every + (t - g_is_next));
+        g_is_next = t + g_is_every;
+    }
+    pthread_mutex_unlock(&g_is_lock);
+}
+static int is_on(void)
+{
+    static int on = -1;
+    if (on >= 0) return on;
+    const char *e = getenv("UA_MONO64_INVOKE_STATS");
+    g_is_every = e ? atof(e) : 0;
+    on = g_is_every > 0;
+    if (on) {
+        is_get_header = dlsym(g_mono, "mono_method_get_header");
+        is_header_code = dlsym(g_mono, "mono_method_header_get_code");
+        is_full_name = dlsym(g_mono, "mono_method_full_name");
+        logf_("[invoke] il2cpp_runtime_invoke's calls counted (UA_MONO64_INVOKE_STATS=%s)%s", e,
+              is_get_header && is_header_code ? "" : "; this Mono lacks mono_method_get_header: no empty methods found");
+    }
+    return on;
+}
 API MonoObject *il2cpp_runtime_invoke(MonoMethod *m, void *obj, void **params, MonoObject **exc)
 {
     attached();
+    if (is_on()) is_count(m);
     if (g_fi_on < 0) {
         const char *e = getenv("UA_MONO64_FAST_INVOKE");
         m_invoke_info = (int (*)(MonoMethod *, void **, void **))dlsym(g_mono, "mono_unity_runtime_invoke_info");
