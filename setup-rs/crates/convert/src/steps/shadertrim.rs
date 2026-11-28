@@ -6,7 +6,7 @@
 //!                      them from the D3D11 or OpenGL Core ones; the player on the handheld reads only GLES3's):
 //!                      exact; Unity keeps a shader's whole compressed blob, every platform's, in memory
 //!   standard_lod300 = true   the Standard shaders' LOD-300 SubShader taken out where the quality profile's
-//!                      LOD-150 one runs first (quality.md: the same condition, `standard_lod150`): a SubShader
+//!                      LOD-150 one runs first (only when the quality step applied `standard_lod150`: it records that in the job state): a SubShader
 //!                      after one that runs is never picked, so its programs are taken out of the GLES3 blob too
 //!                      and the other entries renumbered (two thirds of a Standard copy's GLES3 programs). The
 //!                      LOD-150 SubShader is put first here when the quality step has not (bundles); the picture is
@@ -241,7 +241,13 @@ fn trim(t: &mut Value, drop_platforms: bool, lod300: bool) -> Result<String> {
 pub fn run(job: &mut Job) -> Result<()> {
     let c = section(&job.cfg, STEP, &[("platforms", Json::Bool(true)), ("standard_lod300", Json::Bool(true))])?;
     let drop_platforms = c.get("platforms").is_some_and(Json::truthy);
-    let lod300 = c.get("standard_lod300").is_some_and(Json::truthy);
+    let mut lod300 = c.get("standard_lod300").is_some_and(Json::truthy);
+    if lod300 && !job.state.get("quality_std_lod150").is_some_and(Json::truthy) {
+        // (the quality step did not put the LOD-150 SubShader first: off, deferred, an SRP, or the step not run;
+        // the LOD-300 SubShader is then the one the game draws with and stays)
+        job.log(&format!("{STEP}: Standard's LOD-300 SubShader kept (the quality step's standard_lod150 not applied)"));
+        lod300 = false;
+    }
     let files: Vec<String> = edits::data_files(&job.src)
         .into_iter()
         .filter(|rel| edits::unity_file(&job.path_in(rel)).unwrap_or(false))

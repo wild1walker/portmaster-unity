@@ -200,7 +200,11 @@ and the run-time caps of quality.c on the handheld (unit-tested: `runtime/host/t
 None of the six games calls a QualitySettings setter (their assemblies reference none).
 
 Lights in asset bundles (2026-11-28): the quality step caps the lights in every asset bundle under StreamingAssets
-as the data's (pixel lights' render mode, shadow resolution); their URP data and cameras are still not looked at.
+to the shadow resolution cap only; their URP data and cameras are still not looked at. A bundle light's render mode is
+NOT changed: Enter the Gungeon's Breach "FACE COOKIE" spot light went Auto -> Important under the data's rule and lit
+30.5 % of the room's pixels differently (max 107), since an Auto light at the game's own pixel light count can be the
+one that was per vertex. (The data's rule, an Auto spot, shadowed or cookie light made Important where the pixel light
+count is lowered, stays for the data's lights.)
 Bomb Rush Cyberfunk's prelude and square suns had their own Very High resolution over the capped quality level: a
 4096x2048 shadow map of 48 MB on the 1 GB G350 (render textures in the first level 57 -> 12 MB).
 

@@ -992,7 +992,7 @@ fn decide(job: &Job, s: &mut Scan, c: &Json, plan: &mut Plan) -> Edits {
     }
     for (rel, _, l) in &s.lights {
         let mut l = l.clone();
-        if light_edit(&mut l, &gq, c, false) {
+        if light_edit(&mut l, &gq, c, false, true) {
             edits.entry(rel.clone()).or_default().insert("lights");
         }
     }
@@ -1084,14 +1084,18 @@ fn decide(job: &Job, s: &mut Scan, c: &Json, plan: &mut Plan) -> Edits {
 }
 
 /// Whether a Light changes (and with apply, changes it): quality._light_edit.
-fn light_edit(l: &mut Value, gq: &[(String, Num)], c: &Json, apply: bool) -> bool {
+/// `modes`: an Auto light the lower pixel light count would drop to per vertex made Important (the data's lights);
+/// a bundle's lights get only the shadow resolution cap (a scene's lights compete for the pixel light count: Important
+/// can light what Auto did not at the game's own count, Enter the Gungeon's Breach cookie light).
+fn light_edit(l: &mut Value, gq: &[(String, Num)], c: &Json, apply: bool, modes: bool) -> bool {
     let mut changed = false;
     let realtime = l.get("m_Lightmapping").and_then(Value::as_int).unwrap_or(4) != BAKED;
     let sh_type = l
         .path(&["m_Shadows", "m_Type"])
         .and_then(Value::as_int)
         .unwrap_or(0);
-    if gq.iter().any(|(k, _)| k == "pixelLightCount")
+    if modes
+        && gq.iter().any(|(k, _)| k == "pixelLightCount")
         && realtime
         && l.get("m_RenderMode").and_then(Value::as_int) == Some(AUTO)
         && (l.get("m_Type").and_then(Value::as_int) == Some(SPOT)
@@ -1479,7 +1483,7 @@ fn edit(
                     tree.get("m_RenderMode").cloned(),
                     tree.path(&["m_Shadows", "m_Resolution"]).cloned(),
                 );
-                if light_edit(&mut tree, &s.qcaps, c, true) {
+                if light_edit(&mut tree, &s.qcaps, c, true, true) {
                     f.sf.save_typetree(pid, &tree)?;
                     n += 1;
                     let kind = match tree.get("m_Type").and_then(Value::as_int) {
@@ -1678,7 +1682,7 @@ fn bundle_lights(job: &mut Job, rels: &[String], s: &Scan, c: &Json) -> Result<(
                     continue;
                 }
                 let Ok(mut tree) = f.sf.read_typetree(pid) else { continue };
-                if light_edit(&mut tree, &s.qcaps, c, true) {
+                if light_edit(&mut tree, &s.qcaps, c, true, false) {
                     f.sf.save_typetree(pid, &tree)?;
                     n += 1;
                 }
@@ -1722,6 +1726,11 @@ pub fn run(job: &mut Job) -> Result<()> {
     }
     let edits = decide(job, &mut s, &c, &mut plan);
     let dry = c.get("dry_run").is_some_and(Json::truthy);
+    if !dry && edits.values().any(|w| w.contains("shaders")) {
+        // (the Standard shaders' LOD-150 SubShader runs first: `shadertrim` may take out the LOD-300 one only then)
+        job.state.set("quality_std_lod150", Json::Bool(true));
+        job.save_state()?;
+    }
     if !dry {
         let old = job
             .state
