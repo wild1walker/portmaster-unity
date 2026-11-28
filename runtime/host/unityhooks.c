@@ -68,6 +68,7 @@
 #include "enginerw.h"
 #include "unityphys2d.h"
 #include "unityforeach.h"
+#include "unitylayers.h"
 
 enum { ISA_A64 = 'x' };   // (the rows' isa: A64 only; 32-bit ARM was removed, tag last-armhf)
 #define row uh_row
@@ -426,6 +427,7 @@ void unityhooks_on_load(so_module *m)
     enginerw_on_load_match(base, size);         // enginerw.c: its rows checked before any hook changes libunity
     unityphys2d_on_load(base, size);            // UA_PHYS2D (unityphys2d.c): its rows checked likewise
     unityforeach_on_load(base, size);           // UA_JOB_BATCH (unityforeach.c)
+    unitylayers_on_load(base, size);            // UaHost::LayersInScene (unitylayers.c): rows only checked
     unitypool_on_load(base, size);              // UA_GLES_POOL
     unityverts_on_load(base, size);             // UA_FAST_VERTS
     present_sync_on_load(base, size);           // UA_PRESENT_SYNC

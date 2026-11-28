@@ -131,6 +131,17 @@ pub const HOOKS: &[(&str, &str, &str)] = &[
     ("_ZN8Animator9BuildJobsE", "Animator::BuildJobs", "call"),
     ("_ZNK23AnimationPlayableOutput17GetTargetAnimatorEv", "AnimationPlayableOutput::GetTargetAnimator", "call"),
     ("_ZN13MemoryManager8AllocateEmm10MemLabelId15AllocateOptionsPKci$", "MemoryManager::Allocate", ""),
+    // unitylayers.c (UaHost::LayersInScene): the scene's renderer list, the frame's drawn meshes and the code their
+    // layouts were read from (all only checked: nothing is hooked)
+    ("_Z16GetRendererScenev$", "GetRendererScene", "call"),
+    ("_ZN13RendererScene11AddRendererEP8Renderer$", "RendererScene::AddRenderer", "call"),
+    ("_ZN13RendererScene14RemoveRendererEi$", "RendererScene::RemoveRenderer", "call"),
+    ("_ZN13RendererScene26ApplyPendingAddRemoveNodesEv$", "RendererScene::ApplyPendingAddRemoveNodes", "call"),
+    ("_Z30GetIntermediateRendererManagerv$", "GetIntermediateRendererManager", "call"),
+    ("_ZN27IntermediateRendererManager24GetIntermediateRenderersEi$", "IntermediateRendererManager::GetIntermediateRenderers", "call"),
+    ("_ZNK4core8hash_mapIiP21IntermediateRenderers33InstanceIDIntermediateHashFunctorSt8equal_toIiEE6lookupERKi$", "core::hash_map<int, IntermediateRenderers*>::lookup", "call"),
+    ("_Z23AddIntermediateRendererP20IntermediateRendererRKi$", "AddIntermediateRenderer", "call"),
+    ("_ZN13RendererScene26ClearIntermediateRenderersEv$", "RendererScene::ClearIntermediateRenderers", "call"),
 ];
 
 pub fn fnv1a(b: &[u8]) -> u64 {

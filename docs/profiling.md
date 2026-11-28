@@ -2102,6 +2102,50 @@ groups batched, 0 elements run twice, 0 not run. A B A B with `UA_JOB_BATCH=4` (
 The groups' own overhead (making, pushing and popping ~200 jobs a frame) is not what costs: the elements' work is,
 and a whole range left to a late worker waits for it as a single element did. Off, kept as an opt-in measurement.
 
+### The 32-bit-only hooks on the 64-bit players (2026-11-28)
+
+When armhf went (tag `last-armhf`), eight libunity speedups went with it because their rows were only for the ARMv7
+players. Before porting any, each was measured on the 64-bit players. The figures are UnityMain milliseconds a frame,
+all from muOS profiles at 500 Hz: the census runs (Hollow Knight King's Pass and City of Tears, Gungeon's Breach and four
+fights, Blasphemous's first level) and the Cuphead 64-bit runs, with libunity samples named from the symbol lists;
+the call counts come from device runs (`UA_ICALL_COUNT`, `UA_MONO64_INVOKE_STATS`).
+
+| 32-bit switch | what it cut | HK 6000.0 | Gungeon 2017.4.27 | Blasphemous 2017.4.40 | Cuphead 2017.4.40 | decision |
+|---|---|---|---|---|---|---|
+| `UA_SCRIPT_FIND` | `FindRuntimeScript`'s walk | 0 | 0 in five fight profiles | 0 | 0 | not ported: no samples on arm64 |
+| `UA_INV_MEMO` | `InvertMatrix4x4_Full` / `General3D` | 0.08 | 0.04 - 0.11 | 0.06 | ~0 | not ported: under 0.1 everywhere (the 32-bit memo kept 74 % of the calls) |
+| `UA_PROPERTY_ID` | `Shader.PropertyToID`'s map lookup | ~0 (a span call in 6000) | 0.05 - 0.06 whole call; 31 - 38 calls a frame | ~0 | 0.08 - 0.1 whole call | ported, opt-in: under 0.1 |
+| `UA_BEH_EMPTY` | calls of empty Update / LateUpdate / FixedUpdate | (`UA_NATIVE_BEH`) | ~2 a frame (54 of ~41,000 invokes a second in a fight) | — | — | not ported: nothing to leave out |
+| `UA_BEH_PREFETCH` | the behaviour loop's misses | on (`UA_PREFETCH` beh) | `CallUpdateMethod` 0.19 - 0.31 self | 0.36 - 0.41 | 0.19 - 0.22 | not ported: prefetches move the misses, they do not remove them (UnityMain census above) |
+| `UaHost::LayersInScene` | Gungeon's `unoccluded-empty` camera | — | the camera's render 0.6 ms (below) | — | — | ported, opt-in (2017.4.27f1 and 2017.4.40f1) |
+
+**`UaHost::LayersInScene` on Gungeon's 64-bit player** (bench APK: fixed seed, no damage; the Forge's busiest room,
+`gurun.sh`, muOS). Without the call (the 64-bit player until now, and by default) the patch renders the Unoccluded camera every frame:
+Mono throws its missing-method error and the patch catches it.
+
+- **Exact.** `UA_LAYER_QUERY=check`: 2,941 questions in the fight, 2,872 of them answered empty (97.7 %). Unity's own
+  `IsNodeVisibleFast` found no node in any of those 2,872 (0 wrong), and nothing was kept at 1 needlessly (0 kept). In
+  the Breach and menus the layer is occupied: 1 empty answer in 26,983.
+- **The skipped renders draw nothing.** In one run with `UA_LOCKSTEP=hash`, `UA_FRAME_HASH` and the game frozen 10 s
+  into the fight (`UA_LOCKSTEP_FREEZE`), `UA_LAYER_QUERY=toggle:7` switched every 7 frames between our answers and
+  always 1, so the camera rendered in every other block of 7 frames. 1,114 empty answers were given as 1. The 1,846
+  frozen frames (1,079 - 2,924) show two pictures, alternating in runs of 7 - 8 and 29 - 32 frames: a blinking element
+  on a cycle of about a second. Each run of the long picture spans four or more switches, so the renders the patch
+  leaves out change no pixel.
+- **Speed**, two A/B pairs: the call itself costs 0.04 ms (`UaHost:LayersInScene` 0.2 %).
+
+| run | fps over the route | UnityMain on a CPU, ms a frame | `Camera.Render` inclusive, ms | `Pixelator.RenderGame_Combined`, ms |
+|---|---|---|---|---|
+| A1: `UA_LAYER_QUERY=0` (the camera renders) | 50.96 | 19.34 | 4.43 | 5.09 |
+| A1: on (the camera is skipped) | 52.76 | 19.16 | 3.83 | 4.50 |
+| A2: on | 52.69 | 19.17 | 4.06 | 4.79 |
+| A2: `UA_LAYER_QUERY=0` | 52.40 | 18.46 | 4.32 | 5.00 |
+
+The camera renders take 0.26 - 0.60 ms less a frame (0.43 mean; the armhf build measured 0.40 by call site).
+UnityMain's total and the frame rate stay inside the runs' spread: +1.8 and +0.3 fps over the route, and the second
+pair's UnityMain is 0.7 ms lower with the camera rendering. So the switch is exact but off by default
+(`UA_LAYER_QUERY=1`). A gain has to show on the G350, the main-thread-bound one, before it can become a default.
+
 ## Shader programs: compiles, links and Unity's binary cache
 
 ```sh

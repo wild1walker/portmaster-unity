@@ -22,6 +22,7 @@ void up_media_init(void);                  /* ../jni/up_media.c */
 #include "uinav.h"
 #include "monoinvoke.h"
 #include "icallcount.h"
+#include "unitylayers.h"
 #include "jitlog.h"
 #include "monoaot.h"
 #include "jitwarm.h"
@@ -398,6 +399,7 @@ static void *dlsym_hook(const char *sym, void *p)
     p = quality_dlsym_hook(sym, p);            // the quality profile's caps (quality.c)
     p = desktopenv_dlsym_hook(sym, p);         // the command line, Screen.resolutions (desktopenv.c)
     p = monoinvoke_dlsym_hook(sym, p);         // UA_MONO_INVOKE: the runtime invoke's cache (monoinvoke.c)
+    p = unitylayers_dlsym_hook(sym, p);        // UaHost::LayersInScene (unitylayers.c)
     p = icallcount_dlsym_hook(sym, p);         // UA_ICALL_COUNT: the engine's internal calls counted (icallcount.c)
     p = monoimage_dlsym_hook(sym, p);          // UA_MONO_IMAGE_MAP: the assemblies read in place from the APK (monoimage.c)
     p = fmodasync_dlsym_hook(sym, p);          // UA_FMOD_ASYNC: managed code waits for FMOD's update (fmodasync.c)
@@ -516,7 +518,7 @@ static void *after_glmemo(const char *name)
 }
 
 // UnityMain, after each frame
-static void on_frame(void *user) { input_main_frame(); framerate_frame(user); gcbudget_frame(user); quality_frame(user); uinav_frame(user); prof_main_frame(); jitlog_frame(); jitwarm_frame(); guiwarm_frame(); unityhooks_frame(); fmodasync_frame(); monodump_frame(); icallcount_frame(); lockstep_frame(); }
+static void on_frame(void *user) { input_main_frame(); framerate_frame(user); gcbudget_frame(user); quality_frame(user); uinav_frame(user); prof_main_frame(); jitlog_frame(); jitwarm_frame(); guiwarm_frame(); unityhooks_frame(); fmodasync_frame(); unitylayers_frame(); monodump_frame(); icallcount_frame(); lockstep_frame(); }
 
 static volatile int quitting;
 static void on_quit(void *user) { (void)user; quitting = 1; }
