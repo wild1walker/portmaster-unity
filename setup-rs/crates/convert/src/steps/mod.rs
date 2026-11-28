@@ -13,6 +13,7 @@ pub mod fusedpost;
 pub mod grabfetch;
 pub mod lazy;
 pub mod shadowmask;
+pub mod shadertrim;
 pub mod lazyref;
 pub mod metal;
 pub mod quality;
@@ -59,6 +60,11 @@ pub fn builtin() -> Vec<(String, StepFn)> {
         (
             "video".into(),
             Arc::new(|job: &mut Job, _: &Args| video::run(job)),
+        ),
+        // pmu's own: programs the handheld never runs taken out of every shader (other platforms; Standard's LOD 300)
+        (
+            shadertrim::STEP.into(),
+            Arc::new(|job: &mut Job, _: &Args| shadertrim::run(job)),
         ),
         // pmu's own (exact): one-channel ARGB4444 shadowmask lightmaps as R8
         (

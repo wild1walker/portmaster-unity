@@ -2,7 +2,8 @@
 # build.sh <editor> <MonoArmv7|Il2cppArm64> <out dir>: a donor APK from Unity's editor (Unity.app on
 # macOS) in batch mode: a one-scene game of pong whose APK carries that Unity version's Android player
 # (`pmu player donor` reads it), written as donor-<version>-mono-armv7.apk or
-# donor-<version>-il2cpp-arm64.apk, the names a port's setup reads (the Mono one for its engine assemblies:
+# donor-<version>-il2cpp-arm64.apk (DONOR_DEV=1: a development player, ...-dev.apk, a measurement donor never
+# shipped: its Profiler answers per-object memory for ua_host's census), the names a port's setup reads (the Mono one for its engine assemblies:
 # Unity's Android Mono players are armv7 only; Il2cppArmv7 went with armhf, tag last-armhf). Every port of the
 # mono-arm64 route ships these (the handheld never downloads Unity's player): `pmu port check` and
 # `port new` name the ones a port needs, `port package --donors <out dir>` ships them (docs/porting.md,
@@ -62,7 +63,7 @@ if [ -n "${NDK:-}" ] && command -v defaults >/dev/null; then
     defaults write com.unity3d.UnityEditor5.x AndroidNdkRoot -string "$NDK"
     defaults write com.unity3d.UnityEditor5.x AndroidNdkRootR16b -string "$NDK"     # (2018.x reads this one)
 fi
-DONOR_SDK=${SDK:?set SDK} DONOR_JDK=${JDK:?set JDK} DONOR_NDK=${NDK:-} \
+DONOR_SDK=${SDK:?set SDK} DONOR_JDK=${JDK:?set JDK} DONOR_NDK=${NDK:-} DONOR_DEV=${DONOR_DEV:-0} \
   "$BIN" -batchmode -nographics -quit -projectPath "$P" -executeMethod "DonorBuild.$WHAT" -logFile "$P/build.log" \
   || { tail -40 "$P/build.log"; trap - EXIT; echo "the editor's project, with its whole build.log: $P" >&2; exit 1; }
 mkdir -p "$OUT"; cp "$P"/out/*.apk "$OUT/"; ls -la "$OUT"

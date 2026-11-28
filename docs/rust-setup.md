@@ -538,6 +538,31 @@ the patched game then loads them all at startup as the original does. A missing 
 the same lines as an independent UnityPy read. The unit tests (`cargo test -p convert --lib fmodcatalogs`) cover
 the field reader and the path range.
 
+### `shadertrim`: programs the handheld never runs, out of every shader
+
+Each asset bundle carries its own copy of every shader its materials use, and Unity keeps a loaded shader's whole
+GLES3 blob decompressed and its parsed form (every platform's subprograms, their keywords) in memory: Bomb Rush
+Cyberfunk's first level loads 22 copies of Standard, 3.5 MB each (88 MB of 158 MB of shaders on the 1 GB G350, the
+census of a development player, below). The step, over the data and every bundle:
+- `platforms` (default true): the platforms other than GLES3 dropped where the shader has GLES3 programs (the setup
+  made them from D3D11 or OpenGL Core; the handheld's player reads only GLES3), with their subprograms out of the
+  parsed form (a tier's parameter indices cut at the same places). Exact.
+- `standard_lod300` (default true): the Standard shaders' LOD-150 SubShader (one with ForwardBase, ForwardAdd and
+  ShadowCaster passes) put first, as the quality profile's `standard_lod150` does in the main data, and every
+  SubShader of LOD 300 or more taken out with its GLES3 entries, the others renumbered: a SubShader after one that
+  runs is never picked. The picture is the quality profile's (quality.md).
+Bomb Rush: 594 shaders, compressed blobs 30.6 -> 9.6 MB; in the first level shaders 157.8 -> 105.3 MB and Unity's
+allocations 542 -> 489 MB (development player census), the level drawn as before. A ShaderLab pass's LightMode tag is
+in its state's tag list (`m_State.m_Tags`, names upper case); the pass's own `m_Tags` list is there too and is often
+empty.
+
+**Measuring a 3D game's native memory.** A release player answers Unity's totals but not per object. A development
+donor (tools/donor/build.sh with `DONOR_DEV=1`: `donor-<version>-il2cpp-arm64-dev.apk`, never shipped) answers
+`Profiler.GetRuntimeMemorySizeLong`: its `libunity.so` in place of the install's in an emulated-rig copy (the Mono
+bridge answers the development player's IL2CPP profiler calls with nothing), and the census (`UA_DUMP_MEMORY`) gives
+each class's bytes and a `[dump] big <class> <MB> <name>` line for every object of 1 MB or more. Bomb Rush's first
+level: Shader 158 MB, Texture2D 135, AnimationClip 133, Mesh 129.
+
 ### `shadowmask`: one-channel shadowmasks as R8 (exact)
 
 Baked shadowmask lightmaps (Unity names them `Lightmap-<n>_comp_shadowmask`) are often stored as ARGB4444, two

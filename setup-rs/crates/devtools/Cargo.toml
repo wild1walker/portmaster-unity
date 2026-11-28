@@ -25,6 +25,7 @@ convert = { path = "../convert" }
 port = { path = "../port" }
 serde = { version = "1", features = ["derive"] }
 androiddata = { path = "../androiddata" }
+shaderx = { path = "../shaderx" }
 # (the player survey's disassembly: tools/re, as the Python's used Capstone)
 capstone = "0.12"
 texcodec = { path = "../texcodec" }
