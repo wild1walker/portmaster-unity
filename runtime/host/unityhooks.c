@@ -67,6 +67,7 @@
 #include "unityjobs.h"
 #include "enginerw.h"
 #include "unityphys2d.h"
+#include "unityforeach.h"
 
 enum { ISA_A64 = 'x' };   // (the rows' isa: A64 only; 32-bit ARM was removed, tag last-armhf)
 #define row uh_row
@@ -409,6 +410,7 @@ void unityhooks_frame(void)
     nativebeh_frame();                          // UA_NATIVE_BEH, UA_NATIVE_BEH_STATS
     enginerw_frame();                           // UA_ENGINE_COUNT and the engine rewrites (enginerw.c)
     unityphys2d_frame();                        // UA_PHYS2D
+    unityforeach_frame();                       // UA_JOB_BATCH
     if (!g_psync_set || ++frames != 2) return;       // (the device made, the game's own start-up settings applied)
     g_psync_set(g_psync_value);
     fprintf(stderr, "[unityhooks] UA_PRESENT_SYNC: the main thread waits for the last frame's present at the %s of its frame\n",
@@ -423,6 +425,7 @@ void unityhooks_on_load(so_module *m)
     size_t size = so_size(m);
     enginerw_on_load_match(base, size);         // enginerw.c: its rows checked before any hook changes libunity
     unityphys2d_on_load(base, size);            // UA_PHYS2D (unityphys2d.c): its rows checked likewise
+    unityforeach_on_load(base, size);           // UA_JOB_BATCH (unityforeach.c)
     unitypool_on_load(base, size);              // UA_GLES_POOL
     unityverts_on_load(base, size);             // UA_FAST_VERTS
     present_sync_on_load(base, size);           // UA_PRESENT_SYNC

@@ -2083,6 +2083,25 @@ much before UnityMain has drained it. Starting a step earlier (before the script
 parameters, or overlapping two steps) would change what the steps read: not exact, not built. What is left there is
 the animation work itself (item 1 above).
 
+**Batching the animation's for-each groups (`UA_JOB_BATCH`, 2026-11-28): no gain.** The three callers
+(`Animator::UpdateAvatars`' steps, `Animator::WriteLoop`, `DirectorManager::ExecutePrepareFrames`) hand
+`ScheduleJobForEachInternal` one element a job; each element's function (`ProcessAnimationsJob`,
+`ProcessRootMotionJob`, `RetargeterJob`, `IKJob` on their own 96-byte AnimatorJob, `WriteJobs` on one list,
+`PrepareFrameJobFunc` on one PrepareFrameJob) works on its own element, and Unity already runs the elements in any
+order on any thread, so running a contiguous range on one thread is a schedule Unity itself makes (runtime.md
+`UA_JOB_BATCH`; census2's `UA_JOB_SPLIT` changes the worker-count answers, not these one-a-job groups). Per frame:
+UpdateAvatars ~2 groups of ~62 elements, WriteLoop 1 of ~10, PrepareFrames 1 of ~130. `UA_JOB_BATCH_CHECK`: 9,578
+groups batched, 0 elements run twice, 0 not run. A B A B with `UA_JOB_BATCH=4` (the three workers + UnityMain):
+
+| | default | `UA_JOB_BATCH=4` |
+|---|---|---|
+| fps | 45.0, 42.6 | 40.4, 40.3 |
+| UnityMain, ms of CPU a frame | 20.4, 21.4 | 21.5, 21.3 |
+| in `WaitForJobGroup`, ms a frame | 3.53, 3.80 | 3.60, 3.40 |
+
+The groups' own overhead (making, pushing and popping ~200 jobs a frame) is not what costs: the elements' work is,
+and a whole range left to a late worker waits for it as a single element did. Off, kept as an opt-in measurement.
+
 ## Shader programs: compiles, links and Unity's binary cache
 
 ```sh
