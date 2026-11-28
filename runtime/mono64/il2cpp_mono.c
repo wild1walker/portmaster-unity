@@ -1715,3 +1715,13 @@ API int il2cpp_is_debugger_attached(void) { return 0; }
 API void il2cpp_register_debugger_agent_transport(void *t) { (void)t; }
 API int il2cpp_stats_dump_to_file(const char *path) { (void)path; return 0; }
 API uint64_t il2cpp_stats_get_value(int stat) { (void)stat; return 0; }
+// (a development player's libunity asks for IL2CPP's profiler API at start and refuses to load without it: "Failed to
+// load Il2CPP"; Unity's own profiler is not run on Mono here, so each only takes the callbacks and drops them; a
+// development donor is a measurement player, e.g. for the census's per-object memory: tools/donor DONOR_DEV=1)
+API void il2cpp_profiler_install(void *prof, void *shutdown) { (void)prof; (void)shutdown; }
+API void il2cpp_profiler_set_events(int events) { (void)events; }
+API void il2cpp_profiler_install_enter_leave(void *enter, void *leave) { (void)enter; (void)leave; }
+API void il2cpp_profiler_install_allocation(void *cb) { (void)cb; }
+API void il2cpp_profiler_install_gc(void *cb, void *heap_resize) { (void)cb; (void)heap_resize; }
+API void il2cpp_profiler_install_fileio(void *cb) { (void)cb; }
+API void il2cpp_profiler_install_thread(void *start, void *end) { (void)start; (void)end; }

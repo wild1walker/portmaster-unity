@@ -535,7 +535,15 @@ static void census(int list)
             while (j < nk && ks[j] != k) j++;
             if (j == nk) { if (nk == NK) continue; ks[nk++] = k; }
             kc[j]++;
-            if (rtsize) { void *a1[1] = { o }; MonoObject *e2 = NULL, *r = m_invoke(rtsize, NULL, a1, &e2); long long b = 0; if (r && !e2) memcpy(&b, m_unbox(r), sizeof b); kb[j] += b; }
+            if (rtsize) {
+                void *a1[1] = { o }; MonoObject *e2 = NULL, *r = m_invoke(rtsize, NULL, a1, &e2); long long b = 0; if (r && !e2) memcpy(&b, m_unbox(r), sizeof b); kb[j] += b;
+                // (a development player) each object of 1 MB or more by class and name: which shaders, clips and meshes hold the
+                // native memory (a shader's variants' programs, an animation clip's curves)
+                if (b >= (1 << 20)) {
+                    char nm[96]; name_of(o, nm, sizeof nm);
+                    fprintf(stderr, "[dump] big %s %.2f MB %s\n", m_class_get_name(k), MB(b), nm);
+                }
+            }
         }
         // the 40 biggest classes by count (by bytes where known)
         char line[4096]; int len = snprintf(line, sizeof line, "[dump] objects: %lu of %d classes:", (unsigned long)n, nk);

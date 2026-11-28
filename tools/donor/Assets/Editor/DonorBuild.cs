@@ -69,10 +69,10 @@ public static class DonorBuild
 #endif
 #if UNITY_2018_1_OR_NEWER
         // (2018.1 on: a BuildReport, whose summary says how the build ended)
-        var report = BuildPipeline.BuildPlayer(new[] { "Assets/Donor.unity" }, apk, BuildTarget.Android, BuildOptions.None);
+        var report = BuildPipeline.BuildPlayer(new[] { "Assets/Donor.unity" }, apk, BuildTarget.Android, Options());
         var r = report.summary.result == UnityEditor.Build.Reporting.BuildResult.Succeeded ? "" : report.summary.result + ", " + report.summary.totalErrors + " errors";
 #else
-        var r = BuildPipeline.BuildPlayer(new[] { "Assets/Donor.unity" }, apk, BuildTarget.Android, BuildOptions.None);
+        var r = BuildPipeline.BuildPlayer(new[] { "Assets/Donor.unity" }, apk, BuildTarget.Android, Options());
 #endif
         // (with -nographics the scene's reflection probe cannot be baked: "RenderTexture.Create failed:
         // cubemap not supported" counts as build errors, but the APK and its player are complete)
@@ -80,6 +80,11 @@ public static class DonorBuild
         if (!string.IsNullOrEmpty(r)) Debug.LogWarning("build reported: " + r + " (the APK was written)");
     }
 
-    public static void MonoArmv7() { Build(ScriptingImplementation.Mono2x, "ARMv7", "out/donor-" + Application.unityVersion + "-mono-armv7.apk"); }
-    public static void Il2cppArm64() { Build(ScriptingImplementation.IL2CPP, "ARM64", "out/donor-" + Application.unityVersion + "-il2cpp-arm64.apk"); }
+    // DONOR_DEV=1 (build.sh): a development player (a measurement donor, never shipped: its Profiler answers
+    // GetRuntimeMemorySizeLong, ua_host's census then gives each class's native bytes), named ...-dev.apk
+    static bool Dev() { return System.Environment.GetEnvironmentVariable("DONOR_DEV") == "1"; }
+    static BuildOptions Options() { return Dev() ? BuildOptions.Development : BuildOptions.None; }
+    static string Suffix() { return Dev() ? "-dev" : ""; }
+    public static void MonoArmv7() { Build(ScriptingImplementation.Mono2x, "ARMv7", "out/donor-" + Application.unityVersion + "-mono-armv7" + Suffix() + ".apk"); }
+    public static void Il2cppArm64() { Build(ScriptingImplementation.IL2CPP, "ARM64", "out/donor-" + Application.unityVersion + "-il2cpp-arm64" + Suffix() + ".apk"); }
 }

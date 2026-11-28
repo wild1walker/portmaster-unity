@@ -105,7 +105,7 @@ fn passes(t: &Value) -> (String, Vec<String>) {
             if let Some(tags) = st.and_then(|s| s.path(&["m_Tags", "tags"])).and_then(Value::as_array) {
                 for tg in tags {
                     if let Value::Pair(kv) = tg {
-                        if kv.0.as_str() == Some("LightMode") {
+                        if kv.0.as_str().is_some_and(|k| k.eq_ignore_ascii_case("LightMode")) {
                             mode = kv.1.as_str().unwrap_or("").to_string();
                         }
                     }
@@ -139,6 +139,8 @@ pub fn run(args: &[String]) -> Result<u8, String> {
     let (mut pos, mut json_out, mut top, mut bundles, mut bytes) = (vec![], None, 25usize, String::from("."), false);
     let mut by_file: Vec<(String, u64, BTreeMap<String, u64>)> = vec![];
     let mut by_class: BTreeMap<String, (u64, u64)> = BTreeMap::new();
+    let mut shader_q: Option<String> = None;
+    let mut shader_done = false;
     let mut i = 0;
     while i < args.len() {
         let next = |i: usize| args.get(i + 1).cloned().ok_or(usage.to_string());
@@ -147,6 +149,7 @@ pub fn run(args: &[String]) -> Result<u8, String> {
             "--top" => { top = next(i)?.parse().map_err(|_| usage)?; i += 1; }
             "--bundles" => { bundles = next(i)?; i += 1; }
             "--bytes" => bytes = true,
+            "--shader" => { shader_q = Some(next(i)?); i += 1; }
             a if a.starts_with('-') => return Err(usage.into()),
             a => pos.push(a.to_string()),
         }
@@ -320,6 +323,14 @@ pub fn run(args: &[String]) -> Result<u8, String> {
                         }
                     }
                     "Shader" => {
+                        if let (Some(q), false) = (&shader_q, shader_done) {
+                            if let Ok(t) = f.sf.read_typetree(pid) {
+                                if t.get("m_ParsedForm").map(|pf| sname(pf, "m_Name")).as_deref() == Some(q.as_str()) {
+                                    shader_done = true;
+                                    shader_breakdown(&t, rel);
+                                }
+                            }
+                        }
                         if let Some(t) = read(&f) {
                             let (name, p) = passes(&t);
                             shaders.insert((own.clone(), pid), ShaderInfo { name, passes: p, renderers: 0 });
@@ -395,6 +406,38 @@ pub fn run(args: &[String]) -> Result<u8, String> {
                         if let Ok(b) = f.sf.read_typetree(pid) {
                             if let Some(k) = key_of(&f.sf, &own, b.get("m_Script")) {
                                 mono_scripts.push((scene_ix, k));
+                            }
+                        }
+                    }
+                    "PlayerSettings" => {
+                        // the player's shader variant loading (2021.3.12+: chunk size and how many chunks stay decompressed)
+                        let r = androiddata::typetrees::read(&f.sf, pid, &[]);
+                        if let Err(e) = &r { println!("PlayerSettings not read: {e}"); }
+                        if let Ok((ps, _)) = r {
+                            fn walk(v: &Value, path: &str, out: &mut Vec<String>) {
+                                if let Value::Struct(st) = v {
+                                    for (k, c) in &st.fields {
+                                        let p = if path.is_empty() { k.to_string() } else { format!("{path}.{k}") };
+                                        if k.to_lowercase().contains("chunk") {
+                                            out.push(format!("{p} = {c:?}"));
+                                        }
+                                        walk(c, &p, out);
+                                    }
+                                } else if let Value::Array(a) = v {
+                                    for (i, c) in a.iter().enumerate() {
+                                        walk(c, &format!("{path}[{i}]"), out);
+                                    }
+                                }
+                            }
+                            let mut out = vec![];
+                            walk(&ps, "", &mut out);
+                            if let Value::Struct(st) = &ps {
+                                if std::env::var("CENSUS_PS_FIELDS").is_ok() {
+                                    println!("PlayerSettings fields: {}", st.fields.iter().map(|(k, _)| k.to_string()).collect::<Vec<_>>().join(" "));
+                                }
+                            }
+                            for l in out {
+                                println!("PlayerSettings {}", l.chars().take(200).collect::<String>());
                             }
                         }
                     }
@@ -505,4 +548,90 @@ fn quality_text(q: &Value) -> String {
             1 << lv.get("globalTextureMipmapLimit").or(lv.get("textureQuality")).and_then(Value::as_int).unwrap_or(0), g("vSyncCount"), g("softParticles"), g("billboardsFaceCameraPosition"));
     }
     out
+}
+
+fn ints(v: &Value) -> Option<Vec<i64>> {
+    match v {
+        Value::Bytes(b) => Some(b.iter().map(|&x| x as i64).collect()),
+        Value::Array(a) => a.iter().map(Value::as_i64).collect(),
+        _ => None,
+    }
+}
+
+fn lens(v: &Value) -> Option<shaderx::blob::Lengths> {
+    let a = v.as_array()?;
+    if a.first().is_some_and(|x| x.as_array().is_some()) {
+        Some(shaderx::blob::Lengths::Nested(a.iter().map(ints).collect::<Option<_>>()?))
+    } else {
+        Some(shaderx::blob::Lengths::Flat(ints(v)?))
+    }
+}
+
+/// `--shader NAME`: the first shader of that name: its GLES3 blob's decompressed size and its program entries'
+/// bytes by SubShader (LOD) and pass (what trimming a SubShader or pass would give back of a loaded copy).
+fn shader_breakdown(t: &Value, rel: &str) {
+    use shaderx::blob;
+    let f = (|| {
+        Some(blob::BlobFields {
+            platforms: ints(t.get("platforms")?)?,
+            offsets: lens(t.get("offsets")?)?,
+            compressed_lengths: lens(t.get("compressedLengths")?)?,
+            decompressed_lengths: lens(t.get("decompressedLengths")?)?,
+            compressed_blob: t.get("compressedBlob")?.as_bytes()?.to_vec(),
+            stage_counts: match t.get("stageCounts") { Some(v) => Some(ints(v)?), None => None },
+        })
+    })();
+    let Some(f) = f else { println!("shader in {rel}: no blob fields"); return };
+    let Ok(sb) = blob::ShaderBlobs::read(&f) else { println!("shader in {rel}: blob not read"); return };
+    for (p, b) in &sb.platforms {
+        let n: usize = match b { blob::PlatformBlob::One(x) => x.len(), blob::PlatformBlob::Segments(s) => s.iter().map(Vec::len).sum() };
+        println!("shader in {rel}: platform {p} decompressed {:.2} MB", n as f64 / 1048576.0);
+    }
+    let gles3 = [blob::GPU_GLES31AEP, blob::GPU_GLES31, blob::GPU_GLES3];
+    let Some(pf) = t.get("m_ParsedForm") else { return };
+    // each program blob index -> (subshader, pass) that names it; params too
+    let mut owner: BTreeMap<i64, String> = BTreeMap::new();
+    let mut params = std::collections::BTreeSet::new();
+    let mut progs = std::collections::BTreeSet::new();
+    for (si, ss) in pf.get("m_SubShaders").and_then(Value::as_array).into_iter().flatten().enumerate() {
+        let lod = int(ss, "m_LOD");
+        for p in ss.get("m_Passes").and_then(Value::as_array).into_iter().flatten() {
+            let st = p.get("m_State");
+            let mut mode = String::new();
+            for tags in [st.and_then(|s| s.path(&["m_Tags", "tags"])), p.path(&["m_Tags", "tags"])].into_iter().flatten().filter_map(Value::as_array) {
+                for tg in tags { if let Value::Pair(kv) = tg { if kv.0.as_str().is_some_and(|k| k.eq_ignore_ascii_case("LightMode")) { mode = kv.1.as_str().unwrap_or("").to_string(); } } }
+            }
+            let key = format!("SubShader {si} (LOD {lod}) {mode}");
+            for stn in ["progVertex", "progFragment", "progGeometry", "progHull", "progDomain", "progRayTracing"] {
+                let Some(prog) = p.get(stn) else { continue };
+                let mut lists: Vec<(&Vec<Value>, Option<Vec<i64>>)> = vec![];
+                if let Some(Value::Array(l)) = prog.get("m_SubPrograms") { lists.push((l, None)); }
+                if let Some(Value::Array(tiers)) = prog.get("m_PlayerSubPrograms") {
+                    let pbi = prog.get("m_ParameterBlobIndices").and_then(Value::as_array);
+                    for (k, l) in tiers.iter().enumerate() {
+                        if let Value::Array(l) = l { lists.push((l, pbi.and_then(|x| x.get(k)).and_then(ints))); }
+                    }
+                }
+                for (l, pbi) in lists {
+                    for (i, sp) in l.iter().enumerate() {
+                        if !gles3.contains(&sp.get("m_GpuProgramType").and_then(Value::as_i64).unwrap_or(-1)) { continue; }
+                        if let Some(b) = sp.get("m_BlobIndex").and_then(Value::as_i64) { progs.insert(b); owner.entry(b).or_insert_with(|| key.clone()); }
+                        if let Some(x) = pbi.as_ref().and_then(|p| p.get(i)) { params.insert(*x); owner.entry(*x).or_insert_with(|| key.clone() + " params"); }
+                    }
+                }
+            }
+        }
+    }
+    let Ok(es) = sb.entries(blob::PLATFORM_GLES3PLUS, &params, Some(&progs)) else { println!("  no GLES3 entries"); return };
+    let mut by: BTreeMap<String, (u64, u64)> = BTreeMap::new();
+    for (i, e) in es.iter().enumerate() {
+        let Some(e) = e else { continue };
+        let k = owner.get(&(i as i64)).cloned().unwrap_or_else(|| "(not named by a subprogram)".into());
+        let v = by.entry(k).or_default();
+        v.0 += e.serialize().len() as u64;
+        v.1 += 1;
+    }
+    for (k, (b, n)) in &by {
+        println!("  {:8.2} MB {n:6} entries  {k}", *b as f64 / 1048576.0);
+    }
 }

@@ -1,0 +1,302 @@
+//! Step `shadertrim` (pmu's own): a shader's programs the handheld can never run, taken out of every Shader in the
+//! data and the asset bundles (each bundle carries its own copy of the shaders its materials use: Bomb Rush
+//! Cyberfunk's first level loads 22 copies of Standard, 3.5 MB each in Unity's memory, 88 MB on a 1 GB handheld).
+//!
+//!   platforms = true   the other platforms' blobs dropped where the shader has GLES3 programs (the setup made
+//!                      them from the D3D11 or OpenGL Core ones; the player on the handheld reads only GLES3's):
+//!                      exact; Unity keeps a shader's whole compressed blob, every platform's, in memory
+//!   standard_lod300 = true   the Standard shaders' LOD-300 SubShader taken out where the quality profile's
+//!                      LOD-150 one runs first (quality.md: the same condition, `standard_lod150`): a SubShader
+//!                      after one that runs is never picked, so its programs are taken out of the GLES3 blob too
+//!                      and the other entries renumbered (two thirds of a Standard copy's GLES3 programs). The
+//!                      LOD-150 SubShader is put first here when the quality step has not (bundles); the picture is
+//!                      then the quality profile's.
+use super::{edits, objects, section};
+use crate::error::{Error, Result};
+use crate::job::Job;
+use crate::pyjson::Json;
+use shaderx::blob::{self, ShaderBlobs, Slot};
+use std::collections::{BTreeMap, BTreeSet};
+use unityfs::Value;
+
+pub const STEP: &str = "shadertrim";
+
+const STANDARD: [&str; 4] = ["Standard", "Standard (Specular setup)", "Standard (Roughness setup)", "Autodesk Interactive"];
+const GLES3_TYPES: [i64; 3] = [blob::GPU_GLES31AEP, blob::GPU_GLES31, blob::GPU_GLES3];
+const STAGES: [&str; 6] = ["progVertex", "progFragment", "progGeometry", "progHull", "progDomain", "progRayTracing"];
+
+fn lod(ss: &Value) -> i64 {
+    ss.get("m_LOD").and_then(Value::as_int).map_or(0, |v| v as i64)
+}
+
+/// A pass's LightMode tag (upper case), "" without one.
+fn mode(p: &Value) -> String {
+    // (the pass's state holds the LightMode tag; the pass's own m_Tags list is there too, often empty)
+    let lists = [p.path(&["m_State", "m_Tags", "tags"]), p.path(&["m_Tags", "tags"])];
+    for tg in lists.into_iter().flatten().filter_map(Value::as_array).flatten() {
+        if let Value::Pair(kv) = tg {
+            // (ShaderLab keeps tag names upper case: LIGHTMODE)
+            if String::from_utf8_lossy(kv.0.as_bytes().unwrap_or(&[])).eq_ignore_ascii_case("LightMode") {
+                return String::from_utf8_lossy(kv.1.as_bytes().unwrap_or(&[])).to_uppercase();
+            }
+        }
+    }
+    String::new()
+}
+
+/// Each GLES3 subprogram list of a SubShader's passes, as (list, its parameter indices if a tier's): mutable.
+fn for_lists(ss: &mut Value, f: &mut dyn FnMut(&mut Vec<Value>, Option<&mut Value>)) {
+    let Some(Value::Array(passes)) = ss.get_mut("m_Passes") else { return };
+    for p in passes.iter_mut() {
+        for st in STAGES {
+            let Some(prog) = p.get_mut(st) else { continue };
+            if let Some(Value::Array(l)) = prog.get_mut("m_SubPrograms") {
+                f(l, None);
+            }
+            // tiers: m_PlayerSubPrograms[k] with m_ParameterBlobIndices[k]
+            let n = prog.get("m_PlayerSubPrograms").and_then(Value::as_array).map_or(0, Vec::len);
+            for k in 0..n {
+                let mut pbi = prog.get_mut("m_ParameterBlobIndices").and_then(Value::as_array_mut).and_then(|a| a.get_mut(k)).cloned();
+                if let Some(Value::Array(tiers)) = prog.get_mut("m_PlayerSubPrograms") {
+                    if let Some(Value::Array(l)) = tiers.get_mut(k) {
+                        f(l, pbi.as_mut());
+                    }
+                }
+                if let (Some(new), Some(Value::Array(a))) = (pbi, prog.get_mut("m_ParameterBlobIndices")) {
+                    if let Some(slot) = a.get_mut(k) {
+                        *slot = new;
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn int_like(old: &Value, n: i64) -> Value {
+    match old {
+        Value::U32(_) => Value::U32(n as u32),
+        Value::I64(_) => Value::I64(n),
+        Value::U64(_) => Value::U64(n as u64),
+        Value::U16(_) => Value::U16(n as u16),
+        Value::I16(_) => Value::I16(n as i16),
+        Value::U8(_) => Value::U8(n as u8),
+        _ => Value::I32(n as i32),
+    }
+}
+
+/// The GLES3 program and parameter blob indices the SubShaders name.
+fn used(subs: &mut [Value]) -> (BTreeSet<i64>, BTreeSet<i64>) {
+    let (mut progs, mut params) = (BTreeSet::new(), BTreeSet::new());
+    for ss in subs.iter_mut() {
+        for_lists(ss, &mut |l, pbi| {
+            for (i, sp) in l.iter().enumerate() {
+                if !GLES3_TYPES.contains(&sp.get("m_GpuProgramType").and_then(Value::as_i64).unwrap_or(-1)) {
+                    continue;
+                }
+                if let Some(b) = sp.get("m_BlobIndex").and_then(Value::as_i64) {
+                    progs.insert(b);
+                }
+                if let Some(x) = pbi.as_deref().and_then(|p| match p {
+                    Value::Array(a) => a.get(i).and_then(Value::as_i64),
+                    Value::Bytes(b) => b.get(i).map(|&x| x as i64),
+                    _ => None,
+                }) {
+                    params.insert(x);
+                }
+            }
+        });
+    }
+    (progs, params)
+}
+
+/// Trims one Shader tree; returns what it did ("" for nothing).
+fn trim(t: &mut Value, drop_platforms: bool, lod300: bool) -> Result<String> {
+    let name = t.path(&["m_ParsedForm", "m_Name"]).and_then(Value::as_str).unwrap_or("").to_string();
+    let fields = super::shaders::shader_of(t)?.blob;
+    let mut sb = ShaderBlobs::read(&fields).map_err(|e| Error::Value(format!("{name}: {e}")))?;
+    if !sb.platforms.contains_key(&blob::PLATFORM_GLES3PLUS) {
+        return Ok(String::new());
+    }
+    let mut did = Vec::new();
+    if drop_platforms {
+        let others: Vec<i64> = sb.platforms.keys().copied().filter(|&p| p != blob::PLATFORM_GLES3PLUS).collect();
+        for p in &others {
+            sb.remove(*p);
+        }
+        if !others.is_empty() {
+            did.push(format!("platforms {others:?} dropped"));
+            // their subprograms out of every list (and a tier's parameter indices at the same places): the parsed
+            // form Unity keeps of each one (keywords, the blob index) for programs it can no longer read
+            let mut gone = 0usize;
+            if let Some(Value::Array(subs)) = t.path_mut(&["m_ParsedForm", "m_SubShaders"]) {
+                for ss in subs.iter_mut() {
+                    for_lists(ss, &mut |l, mut pbi| {
+                        let keep: Vec<bool> = l
+                            .iter()
+                            .map(|sp| GLES3_TYPES.contains(&sp.get("m_GpuProgramType").and_then(Value::as_i64).unwrap_or(-1)))
+                            .collect();
+                        if keep.iter().all(|&k| k) {
+                            return;
+                        }
+                        // a tier's parameter indices must stay aligned with its list: only when they can be cut the same way
+                        let pbi_ok = match pbi.as_deref() {
+                            None => true,
+                            Some(Value::Array(a)) => a.len() == l.len(),
+                            Some(_) => false,
+                        };
+                        if !pbi_ok {
+                            return;
+                        }
+                        let mut it = keep.iter();
+                        l.retain(|_| *it.next().unwrap());
+                        if let Some(Value::Array(a)) = pbi.as_deref_mut() {
+                            let mut it = keep.iter();
+                            a.retain(|_| *it.next().unwrap());
+                        }
+                        gone += keep.iter().filter(|&&k| !k).count();
+                    });
+                }
+            }
+            if gone > 0 {
+                did.push(format!("{gone} other-platform subprograms out of the parsed form"));
+            }
+        }
+    }
+    if lod300 && STANDARD.contains(&name.as_str()) {
+        let subs = t.path_mut(&["m_ParsedForm", "m_SubShaders"]).and_then(Value::as_array_mut);
+        if let Some(subs) = subs {
+            // the LOD-150 SubShader (one with ForwardBase, ForwardAdd and ShadowCaster passes) first
+            let low = subs.iter().position(|ss| {
+                lod(ss) < 300 && {
+                    let modes: BTreeSet<String> = ss.get("m_Passes").and_then(Value::as_array).into_iter().flatten().map(mode).collect();
+                    ["FORWARDBASE", "FORWARDADD", "SHADOWCASTER"].iter().all(|m| modes.contains(*m))
+                }
+            });
+            if let Some(i) = low {
+                if i != 0 {
+                    let s = subs.remove(i);
+                    subs.insert(0, s);
+                    did.push("LOD-150 SubShader first".into());
+                }
+                let before = subs.len();
+                // every SubShader after the first of LOD 300 or more: never picked while the first runs
+                let first = subs[0].clone();
+                subs.retain(|ss| lod(ss) < 300);
+                if subs.is_empty() {
+                    subs.push(first);
+                }
+                if subs.len() < before {
+                    did.push(format!("{} LOD-300 SubShader(s) taken out", before - subs.len()));
+                    // the GLES3 entries the rest name, renumbered
+                    let (progs, params) = used(subs);
+                    let all: BTreeSet<i64> = progs.union(&params).copied().collect();
+                    let es = sb.entries(blob::PLATFORM_GLES3PLUS, &params, Some(&progs)).map_err(|e| Error::Value(format!("{name}: {e}")))?;
+                    let segs = sb.segments(blob::PLATFORM_GLES3PLUS).unwrap_or_else(|_| vec![0; es.len()]);
+                    let mut map: BTreeMap<i64, i64> = BTreeMap::new();
+                    let (mut ne, mut ns): (Vec<Option<Slot>>, Vec<i64>) = (Vec::new(), Vec::new());
+                    for (i, e) in es.into_iter().enumerate() {
+                        if all.contains(&(i as i64)) {
+                            map.insert(i as i64, ne.len() as i64);
+                            ne.push(e);
+                            ns.push(*segs.get(i).unwrap_or(&0));
+                        }
+                    }
+                    let n_old = segs.len();
+                    for ss in subs.iter_mut() {
+                        for_lists(ss, &mut |l, mut pbi| {
+                            for (i, sp) in l.iter_mut().enumerate() {
+                                if !GLES3_TYPES.contains(&sp.get("m_GpuProgramType").and_then(Value::as_i64).unwrap_or(-1)) {
+                                    continue;
+                                }
+                                if let Some(old) = sp.get("m_BlobIndex").cloned() {
+                                    if let Some(&n) = old.as_i64().and_then(|b| map.get(&b)) {
+                                        let _ = sp.set("m_BlobIndex", int_like(&old, n));
+                                    }
+                                }
+                                if let Some(Value::Array(a)) = pbi.as_deref_mut() {
+                                    if let Some(x) = a.get_mut(i) {
+                                        if let Some(&n) = x.as_i64().and_then(|b| map.get(&b)) {
+                                            *x = int_like(x, n);
+                                        }
+                                    }
+                                }
+                            }
+                        });
+                    }
+                    let sc = sb.stage_counts.as_ref().and_then(|m| m.get(&blob::PLATFORM_GLES3PLUS).copied());
+                    sb.set_entries(blob::PLATFORM_GLES3PLUS, &ne, &ns, sc);
+                    did.push(format!("GLES3 entries {n_old} -> {}", ne.len()));
+                }
+            }
+        }
+    }
+    if did.is_empty() {
+        return Ok(String::new());
+    }
+    let stored = sb.store().map_err(|e| Error::Value(format!("{name}: {e}")))?;
+    super::shaders::set_blob(t, &stored)?;
+    Ok(format!("{name}: {}", did.join(", ")))
+}
+
+pub fn run(job: &mut Job) -> Result<()> {
+    let c = section(&job.cfg, STEP, &[("platforms", Json::Bool(true)), ("standard_lod300", Json::Bool(true))])?;
+    let drop_platforms = c.get("platforms").is_some_and(Json::truthy);
+    let lod300 = c.get("standard_lod300").is_some_and(Json::truthy);
+    let files: Vec<String> = edits::data_files(&job.src)
+        .into_iter()
+        .filter(|rel| edits::unity_file(&job.path_in(rel)).unwrap_or(false))
+        .collect();
+    let (mut n, mut before, mut after) = (0usize, 0u64, 0u64);
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    for rel in &files {
+        if job.is_done(STEP, rel) {
+            continue;
+        }
+        let o = unityfs::Options { all_serialized: true, ..Default::default() };
+        let Ok(mut f) = job.open(&job.path_in(rel), o) else {
+            job.mark_done(STEP, rel)?;
+            continue;
+        };
+        let mut changed = 0;
+        for k in 0..f.file_count() {
+            f.select(k)?;
+            for (pid, class) in objects(&f) {
+                if class != "Shader" {
+                    continue;
+                }
+                let Ok(mut t) = f.sf.read_typetree(pid) else { continue };
+                let b0 = t.get("compressedBlob").and_then(Value::as_bytes).map_or(0, <[u8]>::len) as u64;
+                match trim(&mut t, drop_platforms, lod300) {
+                    Ok(s) if !s.is_empty() => {
+                        let b1 = t.get("compressedBlob").and_then(Value::as_bytes).map_or(0, <[u8]>::len) as u64;
+                        before += b0;
+                        after += b1;
+                        f.sf.save_typetree(pid, &t)?;
+                        changed += 1;
+                        *counts.entry(s.split(':').next().unwrap_or("").to_string()).or_default() += 1;
+                    }
+                    Ok(_) => {}
+                    Err(e) => job.log(&format!("{STEP}: {rel}: a shader left as it is: {e}")),
+                }
+            }
+        }
+        if changed > 0 {
+            job.write_with(rel, |tmp| Ok(f.write_to(tmp, false)?))?;
+            n += changed;
+        }
+        drop(f);
+        job.mark_done(STEP, rel)?;
+    }
+    let top: Vec<String> = {
+        let mut v: Vec<_> = counts.into_iter().collect();
+        v.sort_by(|a, b| b.1.cmp(&a.1));
+        v.into_iter().take(8).map(|(k, c)| format!("{k} x{c}")).collect()
+    };
+    job.log(&format!(
+        "{STEP}: {n} shaders trimmed, their compressed blobs {:.1} -> {:.1} MB ({})",
+        before as f64 / 1048576.0,
+        after as f64 / 1048576.0,
+        top.join(", ")
+    ));
+    Ok(())
+}
