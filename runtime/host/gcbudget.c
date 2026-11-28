@@ -591,6 +591,32 @@ static void st_wchan(pid_t tid, char *w, size_t n)
     FILE *f = fopen(p, "r"); w[0] = 0; if (!f) return;
     size_t k = fread(w, 1, n - 1, f); fclose(f); w[k] = 0;
 }
+// what a thread waiting on the disk is in when the kernel names no wchan (the G350's kernel): its system call
+// (/proc/<tid>/syscall: the number, or "fault" when it is in none: a page fault) and, for one on a file descriptor
+// (read, write, pread64, pwrite64, readv, writev, fsync, fdatasync, sync_file_range, the aarch64 numbers), the file's name
+static void st_sys(pid_t tid, char *w, size_t n)
+{
+    char p[64], b[256]; snprintf(p, sizeof p, "/proc/self/task/%d/syscall", (int)tid);
+    FILE *f = fopen(p, "r"); w[0] = 0; if (!f) return;
+    size_t k = fread(b, 1, sizeof b - 1, f); fclose(f); b[k] = 0;
+    long nr = 0; unsigned long a0 = 0;
+    if (!strncmp(b, "running", 7)) { snprintf(w, n, "running"); return; }
+    if (sscanf(b, "%ld 0x%lx", &nr, &a0) < 1) return;
+    if (nr < 0) { snprintf(w, n, "fault"); return; }
+    int fdcall = nr == 63 || nr == 64 || nr == 65 || nr == 66 || nr == 67 || nr == 68 || nr == 82 || nr == 83 || nr == 84;
+    if (fdcall) {
+        char fp[64], t[256]; snprintf(fp, sizeof fp, "/proc/self/fd/%lu", a0);
+        ssize_t m = readlink(fp, t, sizeof t - 1);
+        if (m > 0) { t[m] = 0; const char *base = strrchr(t, '/'); snprintf(w, n, "sys%ld:%.24s", nr, base ? base + 1 : t); return; }
+    }
+    snprintf(w, n, "sys%ld", nr);
+}
+static void st_pio(unsigned long *rb, unsigned long *wb)
+{
+    char l[160]; *rb = *wb = 0;
+    FILE *f = fopen("/proc/self/io", "r");
+    if (f) { while (fgets(l, sizeof l, f)) { sscanf(l, "read_bytes: %lu", rb); sscanf(l, "write_bytes: %lu", wb); } fclose(f); }
+}
 static void st_ctx(pid_t tid, unsigned long *vol, unsigned long *invol, unsigned long *rb)
 {
     char p[64], l[160]; *vol = *invol = *rb = 0;
@@ -604,8 +630,8 @@ static void st_ctx(pid_t tid, unsigned long *vol, unsigned long *invol, unsigned
 static void *stall_main(void *arg)
 {
     (void)arg;
-    struct { char w[48]; int n; } wc[16]; int nwc = 0, sr = 0, ss = 0, sd = 0, so = 0, in_stall = 0;
-    unsigned long mi0 = 0, ma0 = 0, v0 = 0, iv0 = 0, rb0 = 0; double t0 = 0;
+    struct { char w[64]; int n; } wc[24]; int nwc = 0, sr = 0, ss = 0, sd = 0, so = 0, in_stall = 0;
+    unsigned long mi0 = 0, ma0 = 0, v0 = 0, iv0 = 0, rb0 = 0, prb0 = 0, pwb0 = 0; double t0 = 0;
     for (;;) {
         usleep(20000);
         // the game's own thread, by name (UnityMain: the frame hook's thread waits for it)
@@ -627,14 +653,15 @@ static void *stall_main(void *arg)
             if ((t - ft) * 1000 < g_stall_ms) continue;
             in_stall = 1; nwc = sr = ss = sd = so = 0; t0 = ft;
             char c; if (!st_read(tid, &c, &mi0, &ma0)) { in_stall = 0; continue; }
-            st_ctx(tid, &v0, &iv0, &rb0);
+            st_ctx(tid, &v0, &iv0, &rb0); st_pio(&prb0, &pwb0);
         }
         if (g_frame_t != t0) {      // the frame ended: one line
-            char c; unsigned long mi, ma, v, iv, rb; st_read(tid, &c, &mi, &ma); st_ctx(tid, &v, &iv, &rb);
-            char wl[400] = ""; size_t o = 0;
+            char c; unsigned long mi, ma, v, iv, rb, prb, pwb; st_read(tid, &c, &mi, &ma); st_ctx(tid, &v, &iv, &rb); st_pio(&prb, &pwb);
+            char wl[900] = ""; size_t o = 0;
             for (int i = 0; i < nwc && o < sizeof wl - 60; i++) o += snprintf(wl + o, sizeof wl - o, " %s x%d", wc[i].w, wc[i].n);
-            fprintf(stderr, "[stall] frame of %.0f ms at %.1f s: the game thread's samples R %d, S %d, D %d, other %d; waits:%s; page faults %lu minor, %lu major; read %lu KB; switches %lu voluntary, %lu involuntary\n",
-                    (g_frame_t - t0) * 1000, t0 - g_t_start, sr, ss, sd, so, nwc ? wl : " none", mi - mi0, ma - ma0, (rb - rb0) >> 10, v - v0, iv - iv0);
+            fprintf(stderr, "[stall] frame of %.0f ms at %.1f s: the game thread's samples R %d, S %d, D %d, other %d; waits:%s; page faults %lu minor, %lu major; read %lu KB; switches %lu voluntary, %lu involuntary; the process read %lu KB, wrote %lu KB\n",
+                    (g_frame_t - t0) * 1000, t0 - g_t_start, sr, ss, sd, so, nwc ? wl : " none", mi - mi0, ma - ma0, (rb - rb0) >> 10, v - v0, iv - iv0,
+                    (prb - prb0) >> 10, (pwb - pwb0) >> 10);
             in_stall = 0; continue;
         }
         char c; unsigned long mi, ma;
@@ -649,19 +676,21 @@ static void *stall_main(void *arg)
                 FILE *f = fopen(pp, "r"); if (!f) continue;
                 size_t nn = fread(bb, 1, sizeof bb - 1, f); fclose(f); bb[nn] = 0;
                 char *l = strchr(bb, '('), *r2 = strrchr(bb, ')'); if (!l || !r2 || (r2[2] != 'R' && r2[2] != 'D')) continue;
-                char nm[48];
+                char nm[64];
                 if (r2[2] == 'R') snprintf(nm, sizeof nm, "run:%.*s", (int)(r2 - l - 1), l + 1);
-                else { char w[40]; st_wchan(o, w, sizeof w); snprintf(nm, sizeof nm, "disk:%.*s:%s", (int)(r2 - l - 1 > 12 ? 12 : r2 - l - 1), l + 1, w); }
+                else { char w[40]; st_wchan(o, w, sizeof w); if (!w[0] || !strcmp(w, "0")) st_sys(o, w, sizeof w);
+                       snprintf(nm, sizeof nm, "disk:%.*s:%s", (int)(r2 - l - 1 > 12 ? 12 : r2 - l - 1), l + 1, w); }
                 int i; for (i = 0; i < nwc && strcmp(wc[i].w, nm); i++) {}
-                if (i < nwc) wc[i].n++; else if (nwc < 16) { snprintf(wc[nwc].w, sizeof wc[nwc].w, "%s", nm); wc[nwc++].n = 1; }
+                if (i < nwc) wc[i].n++; else if (nwc < 24) { snprintf(wc[nwc].w, sizeof wc[nwc].w, "%s", nm); wc[nwc++].n = 1; }
             }
             if (d) closedir(d);
         }
         if (c != 'R') {
             char w[48]; st_wchan(tid, w, sizeof w);
+            if ((!w[0] || !strcmp(w, "0")) && c == 'D') st_sys(tid, w, sizeof w);
             if (!w[0] || !strcmp(w, "0")) continue;
             int i; for (i = 0; i < nwc && strcmp(wc[i].w, w); i++) {}
-            if (i < nwc) wc[i].n++; else if (nwc < 16) { snprintf(wc[nwc].w, sizeof wc[nwc].w, "%s", w); wc[nwc++].n = 1; }
+            if (i < nwc) wc[i].n++; else if (nwc < 24) { snprintf(wc[nwc].w, sizeof wc[nwc].w, "%s", w); wc[nwc++].n = 1; }
         }
     }
     return NULL;
