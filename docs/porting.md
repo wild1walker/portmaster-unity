@@ -665,6 +665,18 @@ the textures 311 -> 138 MB in the package; Greenpath 52.3 / 52.4 -> 52.8 / 53.0 
 Mali's pages 132 -> 110 MB, the lowest MemAvailable 277 -> 318 MB. The frame rate does not move:
 on the H700 these scenes are limited by the CPU threads, not by texture reads.
 
+Choosing scale and block for a port (measured 2026-11-28, [quality.md](quality.md#scale-and-block-at-equal-memory-2026-11-28)):
+every ASTC block is 16 bytes whatever its footprint, so two settings of the same memory have the same number of
+blocks, and on the screen the same grid of blocks; only the detail inside differs. The picture is best with the
+scale nearest the screen's texel density (`view`: the game's camera height in texels, from its orthographic size
+and the sprites' pixels per unit, against the lines the port draws), and the block that the memory then allows.
+Unity names square footprints only (4x4 - 12x12). Hollow Knight (1115 texels a height drawn at 360 lines: 0.33)
+is there already: 0.375 @ 6x6 beats 0.5 @ 8x8 and 0.25 @ 4x4 at the same bytes. Cuphead (720 texels a height
+drawn at 480: 0.67) magnifies its 0.375 @ 4x4 textures 1.8x: 0.75 @ 8x8 at the same memory is +4.6 dB on the
+screen (SSIM 0.967 -> 0.984), 0.5625 @ 8x8 +1.4 dB at 56 % of it; the texture step takes 2 - 5x as long. A
+per-texture choice (rate-distortion over the same set) bought 0.01 - 0.07 dB: not built. Without mipmaps
+(`mips = "drop"`) do not scale far above the screen's density: the texture aliases.
+
 Hollow Knight uses neither switch since 2026-11-12: `scale = 0.375` and `block = [6, 6]` on every
 handheld, since it draws its world at 540x360 everywhere and the full textures bought a bigger
 handheld nothing but a longer setup. Its sound budget stays a 1 GB switch (`lowmem_pcm_budget_mb`): a
