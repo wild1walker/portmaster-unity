@@ -835,6 +835,28 @@ same points: A1-B1 0.9951 / 0.9958, A2-B2 0.9971 / 0.9937, A1-B2 0.9926 / 0.9915
 (the lowest pair as low as B1-B2's own). The worst region of every pair is the same: the moving light particles at the
 bench (crops: <work>/texfmt/kn/hk/pic/cmp-*/worst-crop.png); no block anywhere shows.
 
+Where astc-encoder's time goes once the guide is used (texcodec example `tiercost`: every block of the 80-texture
+sample encoded at each tier, 4 threads on the Mac; the cost a block times the tier's share of Hollow Knight's hard
+blocks): medium one-partition 33 %, medium unlimited 17.5 %, medium two-partition (16 index bits) 15 %, fastest
+one-partition 13 %, medium two-partition 6.5 %, fastest 5 %, fast 5 %, the rest 5 %. So the one-partition tiers are about
+half of the encoder's time and medium's searches 72 %: a direct fit that reaches medium's error on one-partition blocks
+(the next step, "a direct fit beyond 4x4") could take at most about a third of astc-encoder's share, which with the guide
+is 174 of 478 s on the Mac.
+
+| tier | per block (all blocks, 4 threads) |
+|---|---|
+| fastest, 1 partition | 2.05 us |
+| fast, 1 partition | 3.40 us |
+| fastest | 3.27 us |
+| fast, 2 partitions, 8 index bits | 5.06 us |
+| fast, 2 partitions | 5.21 us |
+| medium, 1 partition | 5.76 us |
+| fast | 6.33 us |
+| medium, 2 partitions, 16 index bits | 9.28 us |
+| medium, 2 partitions | 10.02 us |
+| medium | 12.31 us |
+| thorough | 26.03 us |
+
 **Blasphemous (4x4 at full size, medium): not worth one.** Its guide (2455 levels, 6.0 M hard blocks, 2.1 MB) left
 the step where it was (Mac, 4 CPUs: 1273 s without, 1385 s with): 70 % of its blocks are one colour and 21 % fitted
 by the guided pass, so the hard blocks are 9 % and the step's time is in decoding, reading and writing 5.3 GB of
