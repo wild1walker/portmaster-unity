@@ -2126,6 +2126,92 @@ groups batched, 0 elements run twice, 0 not run. A B A B with `UA_JOB_BATCH=4` (
 The groups' own overhead (making, pushing and popping ~200 jobs a frame) is not what costs: the elements' work is,
 and a whole range left to a late worker waits for it as a single element did. Off, kept as an opt-in measurement.
 
+### Cuphead 64-bit: the animation stage by function (2026-11-28)
+
+The run-and-gun level's animation area (5.7 - 6.1 ms of UnityMain a frame, the largest one; muOS, `UA_PROF=200`,
+2017.4.40f1 arm64-v8a symbols, exact unwinding, two default runs of the census2 route merged) as a call tree, ms a
+frame:
+
+| stage | ms | inside it |
+|---|---|---|
+| `Animator::UpdateAvatars` (two calls a frame: the root-motion pass and the animation pass) | 3.25 | jobs run by UnityMain 1.38: root motion 0.83 (`ProcessRootMotionStep` 0.78: the playable graph evaluated for root motion 0.51, `CreateValueArrayMask` 0.09), animation 0.40 (`GetApplyMotionX` 0.18, the graph 0.15), animation events 0.13; `BuildJobs` 0.70 (`Animator::Prepare` 0.18, job arrays' allocations 0.15); `WriteProperties` 0.34 (sprite swaps 0.21, scripts' Awake of instantiated objects 0.07); `ApplyOnAnimatorMove` 0.17; `FireAnimationEvents` 0.12 (the game's event handlers); `ClearFirstEvaluationFlag` 0.10 |
+| `DirectorManager::ExecutePrepareFrames` | 1.79 | `PreOrderPlayableTraverser::Traverse` 1.24 (0.49 its own: ~125 graphs, ~1,340 playables a frame by `UA_DIRECTOR_PREWALK=stats`), `AnimatorControllerPlayable::PrepareFrame` 0.55 (the state machines: `EvaluateStateMachine` 0.39, blend trees 0.13, transitions 0.01) |
+| `DirectorManager::ProcessPlayStateChanges` | 0.43 | `RebuildStageCallbacks` 0.34: a graph started or stopped (the level's spawned enemies and projectiles) rebuilds every graph's stage lists |
+| the rest (`UpdatePlayingGraphs`, `OnSampleTime`) | 0.2 | |
+
+Counted (`UA_ENGINE_COUNT`, the same route): `Animator::Prepare` 250 calls a frame (every Animator output), 85
+`ApplyOnAnimatorMove` (the Animators evaluated), `GetApplyMotionX` 355 - 412, `GetNextCompatibleDescendant`
+850 - 940, `ThreadsafeLinearAllocator::Allocate` ~1,170.
+
+No hot leaf loop: curve sampling (`ValuesFromClip`, `SampleClip`) is under 0.05 ms, blending under 0.15 ms; the time
+is a few hundred small, virtual, pointer-chasing calls over ~85 Animators and ~1,340 playables, each of which does
+real work on its own object (times advanced, weights, state machines, the clips' events, the sprite swaps). Unity
+already skips a sprite write whose value is unchanged (`SpriteRendererAnimationBinding::SetPPtrValue` compares the
+instance id). Rewriting any of these with NEON or another float order has nothing to work on; skipping one needs a
+proof that its result is not used or is known. Read for that:
+
+- **`AnimationPlayable::GetApplyMotionX`** (0.18 ms a frame): a walk of the graph under each bound playable, every
+  frame, whose answer is known without the walk (below: built, `UA_ANIM_MOTIONX`).
+- **The root-motion pass** (0.78 ms): Unity evaluates the graph for root motion for every Animator, then looks at
+  the job's flags (`+0x9a`, `+0x9b`) to decide whether to use it. Cuphead's code never asks for root motion
+  (`Assembly-CSharp` has no `OnAnimatorMove`, `applyRootMotion` or `get_deltaPosition`), but the pass also updates
+  the playables' internal state (`UpdateInternalStateRecursive`, the first-evaluation flags, the clips' previous
+  times) that the animation pass reads: not provably dead, not built.
+- **The stage-list rebuild** (0.34 ms): an incremental rebuild would have to give the same lists in the same order
+  (job and event order) while re-asking every output's stages, the part that costs: not built.
+- **The prepare traversal** (1.24 ms) touches each playable's own lines; the earlier prewalk/prefetch work
+  (`UA_DIRECTOR_PREWALK`, `UA_PREFETCH` anim) found such walks bound by their misses, not their instructions.
+
+**`UA_ANIM_MOTIONX`.** Every playable vtable of the library was read from its relocations: the `GetApplyMotionX`
+slot holds Unity's base function in all nine animation playable kinds except `AnimationMotionXToDeltaPlayable`
+(Timeline's, which can answer true); the audio, texture, video, camera, material-effect and generic (script)
+playables have unrelated functions there. Every code site that forms one of those vtables' addresses is in their
+constructors, `PlayableGraph::ConstructPlayable<Playable>` or the destructors. The base function ORs its compatible
+descendants' answers and writes nothing, so while none of those nine constructors has run, every call answers
+false. `UA_ANIM_MOTIONX=1` hooks the constructors (a flag set before Unity's code runs, never cleared) and answers
+false without the walk while the flag is clear; `check` runs Unity's walk for every call and counts where ours
+would differ; `toggle:<n>` alternates. runtime/host/unityanim.c, test_unityanim (a model of the walk: answers, the
+flag, check and toggle).
+
+Measured (muOS, one hold, A B A B + check, each run from a cool handheld; the level held to x + right from before it
+starts under `CUPHEAD_TEST_DETERMINISTIC=1`, so every run plays the same frames; `UA_PROF=200` 20 s from 95 s; the
+8 fixed level frames compared with A1's):
+
+| run | fps (profile window) | UnityMain on a CPU | animation area, ms a frame | `GetApplyMotionX`, ms a frame | level frames equal to A1 |
+|---|---|---|---|---|---|
+| A1 | 58.3 | 87.7 % | 4.51 | 0.10 | (reference) |
+| `UA_ANIM_MOTIONX=1` | 55.1 | 84.9 % | 4.78 | 0 (26 top calls a frame answered) | 8 / 8 |
+| A2 | 55.7 | 85.1 % | 4.52 | 0.11 | 8 / 8 |
+| `UA_ANIM_MOTIONX=1` | 58.8 | 87.6 % | 4.25 | 0 | 8 / 8 |
+| `UA_ANIM_MOTIONX=check` | 54.5 | 84.7 % | 4.83 | 0.11 | 8 / 8 |
+
+`check`: 310 - 330 calls a frame (the recursion included), Unity's walk answered true 0 times, 0 mismatches. The
+function's 0.10 - 0.11 ms leaves the profile; the frame rate and the animation area move by more than that between
+runs of the same build (the scene here is near the display's 60 and the SoC reached 76 C in each run). On by default
+for 2017.4.40f1 arm64-v8a (Cuphead, Blasphemous): exact by the vtable proof, `check` clean, the picture the same,
+and its cost cut. Not measured on the G350 (no Cuphead 64-bit install there). What is left of the 5.7 ms is the work
+listed in the table above; no other exact cut of 0.2 ms or more was found in it.
+
+**The picture check (2026-11-28).** Cuphead's film grain changes every frame and a run's progress follows the frame
+rate, so two runs' frames never matched; `CUPHEAD_TEST_DETERMINISTIC=1` (the port's test hook: game time 1/60 s a
+frame, `Random` seeded at each level, the grain restarted) with no input inside the level makes a level replay frame
+for frame, and `CUPHEAD_TEST_SHOTS=60,300,...,2100` has Unity save those frames. Two runs of the same build give the
+same 8 level frames bit for bit (the menus' frames differ: the menu presses are timed by the clock). Against that
+build (main 99bf86f + unityanim, defaults), muOS, Platforming_Level_1_2 standing still:
+
+| build, switches | level frames 60 - 2100 equal to the reference |
+|---|---|
+| the same build again | 8 / 8 |
+| origin/main (the census build) with `UA_ENGINE_COUNT=5 UA_DIRECTOR_PREWALK=stats` | 8 / 8 |
+| `UA_ANIM_MOTIONX=1` | 8 / 8 |
+| `UA_PHYS2D=0 UA_PHYS2D_POOL=0` | 8 / 8 |
+| the release's own `ua_host64` (2026-10-31) on the same data | 8 / 8 |
+
+So no host change between the release and main, the 2D-physics defaults included, changes a pixel there. (Frames
+of the route itself, every 5 s by wall clock, from title to the results screen: nothing broken.) A report of
+"screen bugs" during these runs was another handheld's test (the Knulli's, whose bundles had been built for the
+Mac). Every timed run since carries the 8 fixed frames, compared pixel for pixel against the A run's.
+
 ### The 32-bit-only hooks on the 64-bit players (2026-11-28)
 
 When armhf went (tag `last-armhf`), eight libunity speedups went with it because their rows were only for the ARMv7
