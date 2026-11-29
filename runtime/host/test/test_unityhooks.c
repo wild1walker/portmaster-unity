@@ -27,6 +27,9 @@ void unityphys2d_on_load_patch(uintptr_t base, size_t size) { (void)base; (void)
 void unityphys2d_frame(void) {}
 void unityforeach_on_load(uintptr_t base, size_t size) { (void)base; (void)size; }
 void unityforeach_frame(void) {}
+void unityanim_on_load(uintptr_t base, size_t size) { (void)base; (void)size; }
+void unityanim_on_load_patch(uintptr_t base, size_t size) { (void)base; (void)size; }
+void unityanim_frame(void) {}
 const char *so_name(so_module *m) { (void)m; return NULL; }
 uintptr_t so_base(so_module *m) { (void)m; return 0; }
 size_t so_size(so_module *m) { (void)m; return 0; }
