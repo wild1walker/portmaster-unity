@@ -110,7 +110,7 @@ fn used(subs: &mut [Value]) -> (BTreeSet<i64>, BTreeSet<i64>) {
 }
 
 /// Trims one Shader tree; returns what it did ("" for nothing).
-fn trim(t: &mut Value, drop_platforms: bool, lod300: bool) -> Result<String> {
+fn trim(t: &mut Value, drop_platforms: bool, lod300: bool, unused: bool) -> Result<String> {
     let name = t.path(&["m_ParsedForm", "m_Name"]).and_then(Value::as_str).unwrap_or("").to_string();
     let fields = super::shaders::shader_of(t)?.blob;
     let mut sb = ShaderBlobs::read(&fields).map_err(|e| Error::Value(format!("{name}: {e}")))?;
@@ -162,7 +162,19 @@ fn trim(t: &mut Value, drop_platforms: bool, lod300: bool) -> Result<String> {
             }
         }
     }
-    if lod300 && STANDARD.contains(&name.as_str()) {
+    if unused {
+        // a terrain shader nothing can draw with (`unused_terrain`): its SubShaders and GLES3 programs out; Unity
+        // loads it as a shader with nothing supported, as it would one no SubShader of runs on the handheld
+        if let Some(subs) = t.path_mut(&["m_ParsedForm", "m_SubShaders"]).and_then(Value::as_array_mut) {
+            let n = subs.len();
+            subs.clear();
+            let n_old = sb.segments(blob::PLATFORM_GLES3PLUS).map_or(0, |v| v.len());
+            let sc = sb.stage_counts.as_ref().and_then(|m| m.get(&blob::PLATFORM_GLES3PLUS).copied());
+            sb.set_entries(blob::PLATFORM_GLES3PLUS, &[], &[], sc);
+            did.push(format!("unused: {n} SubShader(s) and {n_old} GLES3 entries out"));
+        }
+    }
+    if !unused && lod300 && STANDARD.contains(&name.as_str()) {
         let subs = t.path_mut(&["m_ParsedForm", "m_SubShaders"]).and_then(Value::as_array_mut);
         if let Some(subs) = subs {
             // the LOD-150 SubShader (one with ForwardBase, ForwardAdd and ShadowCaster passes) first
@@ -239,7 +251,11 @@ fn trim(t: &mut Value, drop_platforms: bool, lod300: bool) -> Result<String> {
 }
 
 pub fn run(job: &mut Job) -> Result<()> {
-    let c = section(&job.cfg, STEP, &[("platforms", Json::Bool(true)), ("standard_lod300", Json::Bool(true))])?;
+    let c = section(
+        &job.cfg,
+        STEP,
+        &[("platforms", Json::Bool(true)), ("standard_lod300", Json::Bool(true)), ("unused_terrain", Json::Bool(true))],
+    )?;
     let drop_platforms = c.get("platforms").is_some_and(Json::truthy);
     let mut lod300 = c.get("standard_lod300").is_some_and(Json::truthy);
     if lod300 && !job.state.get("quality_std_lod150").is_some_and(Json::truthy) {
@@ -252,6 +268,7 @@ pub fn run(job: &mut Job) -> Result<()> {
         .into_iter()
         .filter(|rel| edits::unity_file(&job.path_in(rel)).unwrap_or(false))
         .collect();
+    let gone = if c.get("unused_terrain").is_some_and(Json::truthy) { unused_terrain(job, &files)? } else { BTreeSet::new() };
     let (mut n, mut before, mut after) = (0usize, 0u64, 0u64);
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     for rel in &files {
@@ -272,7 +289,8 @@ pub fn run(job: &mut Job) -> Result<()> {
                 }
                 let Ok(mut t) = f.sf.read_typetree(pid) else { continue };
                 let b0 = t.get("compressedBlob").and_then(Value::as_bytes).map_or(0, <[u8]>::len) as u64;
-                match trim(&mut t, drop_platforms, lod300) {
+                let dead = gone.contains(&(own_of(&f, rel, k), pid));
+                match trim(&mut t, drop_platforms, lod300, dead) {
                     Ok(s) if !s.is_empty() => {
                         let b1 = t.get("compressedBlob").and_then(Value::as_bytes).map_or(0, <[u8]>::len) as u64;
                         before += b0;
@@ -305,4 +323,153 @@ pub fn run(job: &mut Job) -> Result<()> {
         top.join(", ")
     ));
     Ok(())
+}
+
+/// A serialized file's own name as other files' PPtrs name it (lower case): a bundle's node (CAB-...), or the data
+/// file's name.
+fn own_of(f: &unityfs::DataFile, rel: &str, k: usize) -> String {
+    let p = if f.is_bundle { f.file_names().get(k).cloned().unwrap_or_default() } else { rel.to_string() };
+    base(&p)
+}
+
+fn base(p: &str) -> String {
+    let p = p.replace('\\', "/");
+    p.rsplit('/').next().unwrap_or(&p).to_lowercase()
+}
+
+/// The terrain shaders (Nature/Terrain/*, Hidden/TerrainEngine/*) nothing can draw with, as (file, path id): only
+/// a Terrain component draws with them besides a Material that names one, so none when the data has a Terrain;
+/// otherwise each one no Material names and no shader drawn with reaches as its fallback or a UsePass, transitively
+/// (every non-terrain shader counts as drawn with; a shader's Dependency tags, AddPassShader, BaseMapShader and the
+/// like, are what a Terrain component draws with, so they are not followed), and no managed assembly names (a Shader.Find, in .NET's UTF-16 strings). Every file is read:
+/// one that cannot be (or a Material whose shader cannot be read) keeps them all.
+fn unused_terrain(job: &mut Job, files: &[String]) -> Result<BTreeSet<(String, i64)>> {
+    let terrain = |n: &str| n.starts_with("Nature/Terrain/") || n.starts_with("Hidden/TerrainEngine/");
+    let mut shaders: BTreeMap<(String, i64), String> = BTreeMap::new();
+    let mut named: BTreeSet<(String, i64)> = BTreeSet::new();
+    let mut deps: BTreeMap<(String, i64), Vec<(String, i64)>> = BTreeMap::new();
+    let mut by_material: BTreeMap<(String, i64), String> = BTreeMap::new();
+    let mut via: BTreeMap<(String, i64), (String, i64)> = BTreeMap::new();
+    // every shader's name, and the shader names its parsed form's Dependency tags give (AddPassShader,
+    // BaseMapShader, BillboardShader, Details0...: what a Terrain component draws with), its fallback not among them
+    let mut name_of: BTreeMap<(String, i64), String> = BTreeMap::new();
+    let mut tag_deps: BTreeMap<(String, i64), BTreeSet<String>> = BTreeMap::new();
+    let none = BTreeSet::new();
+    for rel in files {
+        let o = unityfs::Options { all_serialized: true, ..Default::default() };
+        let Ok(mut f) = job.open(&job.path_in(rel), o) else {
+            job.log(&format!("{STEP}: unused_terrain: {rel} not read: the terrain shaders kept"));
+            return Ok(none);
+        };
+        for k in 0..f.file_count() {
+            f.select(k)?;
+            let own = own_of(&f, rel, k);
+            let key = |sf: &unityfs::SerializedFile, v: Option<&Value>| -> Option<(String, i64)> {
+                let v = v?;
+                let fid = v.get("m_FileID").and_then(Value::as_i64)?;
+                let pid = v.get("m_PathID").and_then(Value::as_i64)?;
+                if pid == 0 {
+                    return None;
+                }
+                let file = if fid == 0 { own.clone() } else { base(&String::from_utf8_lossy(&sf.externals.get(usize::try_from(fid - 1).ok()?)?.path)) };
+                Some((file, pid))
+            };
+            for (pid, class) in objects(&f) {
+                match class.as_str() {
+                    "Terrain" => {
+                        job.log(&format!("{STEP}: unused_terrain: {rel} has a Terrain: the terrain shaders kept"));
+                        return Ok(none);
+                    }
+                    "Material" => {
+                        let Ok(m) = f.sf.read_typetree(pid) else {
+                            job.log(&format!("{STEP}: unused_terrain: a Material of {rel} not read: the terrain shaders kept"));
+                            return Ok(none);
+                        };
+                        if let Some(k) = key(&f.sf, m.get("m_Shader")) {
+                            by_material.insert(k.clone(), format!("{rel}: {}", m.get("m_Name").and_then(Value::as_str).unwrap_or("")));
+                            named.insert(k);
+                        }
+                    }
+                    "Shader" => {
+                        let Ok(t) = f.sf.read_typetree(pid) else { continue };
+                        let name = t.path(&["m_ParsedForm", "m_Name"]).and_then(Value::as_str).unwrap_or("").to_string();
+                        let ds: Vec<(String, i64)> =
+                            t.get("m_Dependencies").and_then(Value::as_array).into_iter().flatten().filter_map(|d| key(&f.sf, Some(d))).collect();
+                        if terrain(&name) {
+                            shaders.insert((own.clone(), pid), name.clone());
+                        } else {
+                            // (every other shader counts as drawn with: its dependencies are)
+                            named.insert((own.clone(), pid));
+                        }
+                        deps.insert((own.clone(), pid), ds);
+                        let fallback = t.path(&["m_ParsedForm", "m_FallbackName"]).and_then(Value::as_str).unwrap_or("").to_string();
+                        let tags: BTreeSet<String> = t
+                            .path(&["m_ParsedForm", "m_Dependencies"])
+                            .and_then(Value::as_array)
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|d| d.get("to").and_then(Value::as_str).map(str::to_string))
+                            .filter(|n| *n != fallback)
+                            .collect();
+                        tag_deps.insert((own.clone(), pid), tags);
+                        name_of.insert((own.clone(), pid), name.clone());
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    // a dependency (AddPass, BaseMap, a billboard) of a shader drawn with is drawn with too
+    let mut todo: Vec<(String, i64)> = named.iter().cloned().collect();
+    while let Some(k) = todo.pop() {
+        let tags = tag_deps.get(&k).cloned().unwrap_or_default();
+        for d in deps.get(&k).into_iter().flatten() {
+            // a Dependency tag's shader is drawn only by a Terrain component (there is none): not followed;
+            // the fallback and UsePass shaders are (Unity takes a missing pass, a ShadowCaster, from the fallback)
+            if name_of.get(d).is_some_and(|n| tags.contains(n)) {
+                continue;
+            }
+            if named.insert(d.clone()) {
+                via.insert(d.clone(), k.clone());
+                todo.push(d.clone());
+            }
+        }
+    }
+    // assemblies: a name in a UTF-16 string (Shader.Find) keeps that shader
+    let mut code: Vec<Vec<u8>> = Vec::new();
+    for (dir, names) in job.walk("Managed") {
+        for n in names.iter().filter(|n| n.ends_with(".dll")) {
+            if let Ok(b) = std::fs::read(job.path_in(&format!("{dir}/{n}"))) {
+                code.push(b);
+            }
+        }
+    }
+    if code.is_empty() {
+        job.log(&format!("{STEP}: unused_terrain: no managed assembly beside the data to read: the terrain shaders kept"));
+        return Ok(none);
+    }
+    let in_code = |name: &str| {
+        let u: Vec<u8> = name.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        code.iter().any(|b| b.windows(u.len()).any(|w| w == u.as_slice()))
+    };
+    let mut out = BTreeSet::new();
+    let mut kept = Vec::new();
+    for (k, name) in &shaders {
+        if named.contains(k) {
+            let why = match (by_material.get(k), via.get(k)) {
+                (Some(m), _) => format!("material {m}"),
+                (None, Some(p)) => format!("a dependency of {} {}", p.0, p.1),
+                _ => "?".into(),
+            };
+            kept.push(format!("{name} ({why})"));
+        } else if in_code(name) {
+            kept.push(format!("{name} (named in the game's code)"));
+        } else {
+            out.insert(k.clone());
+        }
+    }
+    kept.sort();
+    kept.dedup();
+    job.log(&format!("{STEP}: unused_terrain: {} terrain shaders unused, kept: {}", out.len(), if kept.is_empty() { "none".into() } else { kept.join(", ") }));
+    Ok(out)
 }

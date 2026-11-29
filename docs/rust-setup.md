@@ -551,6 +551,16 @@ census of a development player, below). The step, over the data and every bundle
   ShadowCaster passes) put first, as the quality profile's `standard_lod150` does in the main data, and every
   SubShader of LOD 300 or more taken out with its GLES3 entries, the others renumbered: a SubShader after one that
   runs is never picked. The picture is the quality profile's (quality.md).
+- `unused_terrain` (default true): Unity's terrain shaders (`Nature/Terrain/*`, `Hidden/TerrainEngine/*`) that
+  nothing can draw with lose their SubShaders and GLES3 programs. Only a Terrain component draws with a shader no
+  Material names, so with a Terrain anywhere in the data or the bundles nothing changes. Otherwise a terrain shader
+  stays when a Material names it, when a shader drawn with reaches it as its fallback or a UsePass (Unity takes a
+  missing pass such as the ShadowCaster from the fallback; every non-terrain shader counts as drawn with), or when
+  a managed assembly names it (`Shader.Find`, UTF-16 strings). A shader's Dependency tags (AddPassShader,
+  BaseMapShader, BillboardShader, Details0...) are what a Terrain draws with, so they are not followed. A file or a
+  Material it cannot read keeps them all. Bomb Rush Cyberfunk's minimap bundle carries the terrain set because one
+  material (City2MapMat) uses Nature/Terrain/Standard on a mesh: that one and its fallback Nature/Terrain/Diffuse
+  stay, 10 go (about 25 MB of the first level's shaders on the G350).
 Bomb Rush: 594 shaders, compressed blobs 30.6 -> 9.6 MB; in the first level shaders 157.8 -> 105.3 MB and Unity's
 allocations 542 -> 489 MB (development player census), the level drawn as before. A ShaderLab pass's LightMode tag is
 in its state's tag list (`m_State.m_Tags`, names upper case); the pass's own `m_Tags` list is there too and is often
