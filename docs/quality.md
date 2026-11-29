@@ -362,8 +362,27 @@ with `picdiff frames` against R:
 The same frame rate (the scene runs at the panel's 60 here; the GPU's clock stayed at 420 MHz in every run), the same
 memory, a level load 0.5 % longer (within the runs' spread). The installed release holds 21 MB more of Mali pages than
 A at the "same" settings: the release's atlases were converted with other settings than the sample's config here
-(not followed). Cuphead is not changed by this: its texture step would take 2 - 5x as long, and that is the player's
-setup time; the picture gain is worth proposing to its owner with these frames.
+(not followed).
+
+The same check on a boss, Djimmi (`FlyingGenie`, its 196 MB background atlas and the plane's: five bundles), R A B A B:
+
+| run | fps | frames over 50 ms | level load | rss | Mali pages | lowest MemAvailable | picture against R (level shots f240, f480) |
+|---|---|---|---|---|---|---|---|
+| R (release) | 59.55 | 0 | 6715 ms | 588 MB | 214 MB | 342 MB | - |
+| A1 / A2 | 59.54 / 59.55 | 0 / 0 | 6653 / 5896 ms | 567 / 561 MB | 194 / 193 MB | 372 / 379 MB | SSIM 0.9977 / 0.9958, 49.1 / 46.2 dB |
+| B1 / B2 | 59.54 / 59.54 | 0 / 0 | 5889 / 5885 ms | 563 / 567 MB | 194 / 194 MB | 372 / 381 MB | SSIM 0.9821 / 0.9744, 37.1 / 35.2 dB: sharper outlines and teeth, no broken blocks |
+
+The Knulli's H700 keeps this boss at the panel's 60 too, so the GPU's share is not visible there; the G350 is where
+it would be (not run: Cuphead was never installed there and is parked, below).
+
+**Parked on setup time.** The texture step on the BattleXP G350 (the min-spec handheld; Cuphead's 118 MB sample,
+`pmu convert --steps textures`, A B C A B C each from 50 C; over ssh, so under the idle governors: the ratios count):
+A = 0.375 @ 4x4 with the fast guide 61.4 / 61.9 s, B = 0.75 @ 8x8 303.4 / 311.7 s (5.0x), C = 0.5625 @ 8x8 216.1 /
+221.1 s (3.5x; the guide is made for 4x4, so B and C have none: a guide of their own saves about 30 %, as it does for
+Hollow Knight's 6x6, which still leaves them at 3.4x and 2.4x). Cuphead's whole texture step is 49 minutes on the
+RG34XX-SP, so either would add more than an hour to a setup whose goal is about 10 minutes. Cuphead stays at
+0.375 @ 4x4; the choice is made again when the encoder's cost per texel falls (a direct fit of more block kinds:
+setup-speed.md).
 
 A first try loaded nothing: bundles converted from the Mac's data say build target 2 (macOS) in their serialized
 files, and the Android player refuses them ("The AssetBundle 'atlas_player' can't be loaded because it was not built
