@@ -4,6 +4,11 @@ Goal (2026-11-29): an LLM agent takes a new Unity game to a finished port — ev
 [porting.md](porting.md#rules-for-every-port) met, tested on the handhelds — in about 5 hours of
 wall clock and a small token budget, not weeks.
 
+**Done means a perfect port:** 60 fps with no stutters on a 1 GB R36S-class handheld (the BattleXP
+G350, RK3326, dArkOS: the minimum target), plus every rule above. A port that runs but misses 60 or
+stutters there is not done. Stutters are measured, not judged by eye: frames over 50 ms and
+p90 frame time in every timed run (`UA_FPS`), across the game's heaviest scenes and a long session.
+
 ## Where the time goes today
 
 Cuphead, Hollow Knight, Enter the Gungeon, Blasphemous and Terraria each took weeks of agent time.
@@ -45,7 +50,7 @@ Most of it was not new work:
    game's own outcomes; `pmu test` uses it on every run.
 7. **Measure it.** A fresh agent ports an untested game from the free-game corpus with only
    `llm-port.md`; record wall clock, tokens and every stop. Each stop becomes a `symptoms.toml` row or
-   a pmu fix, and the run is repeated on the next game. Target: 5 hours.
+   a pmu fix, and the run is repeated on the next game. Target: 5 hours to a perfect port (60 fps, no stutters on the G350).
 
 Order: 1 and 2 first (cheap, they pay on every port at once), then 4 (most device time), then 3, 5,
 6, then 7 on a new game after each step.
