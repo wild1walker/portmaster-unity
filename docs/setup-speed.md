@@ -857,6 +857,26 @@ is 174 of 478 s on the Mac.
 | medium | 12.31 us |
 | thorough | 26.03 us |
 
+**Finer guide tiers (2026-11-29): measured, not worth a new guide format.** Between fast and medium the guide has
+only medium's one- and two-partition limits, so a block that fast misses jumps to a medium search. Candidates added at
+astc-encoder qualities 20 / 30 / 40 / 50 (one partition, two partitions with 16 index bits, unlimited) were measured on
+the hard blocks of Hollow Knight's 80-texture sample (134,651 blocks: those fastest one-partition leaves above the
+guided pass's bound; texcodec example `tiersim`, 4 threads on the Mac), each block given the first tier of a set at
+most as far from the pixels as medium's, as the recorder chooses:
+
+| tiers (cheapest first) | the hard blocks' encoder time | their summed squared error |
+|---|---|---|
+| medium alone (no guide) | 4.70 s | 1,334,804,133 |
+| today's 10 below thorough | 2.35 s | 1,324,276,902 |
+| the same, sorted by measured cost | 2.35 s | 1,323,749,007 |
+| 22 tiers, sorted by cost (the 10 and 12 between fast and medium) | 2.15 s (-8.5 %) | 1,321,847,868 |
+| 14 or 11 of them | 2.55 - 2.88 s | 1,321,072,684 - 1,321,632,041 |
+
+So the finest set takes 8.5 % off the hard blocks' encoding, which with the guide is about a third of the textures step:
+about 3 % of the step, some 0.6 of the G350's 21 minutes for Hollow Knight. Recording would take twice as long (every
+block at every tier), and shipped guides would need a format version. Not done; the per-block costs are in
+/Volumes/Unity3/work/texfmt/tiersim-hk.txt.
+
 **Blasphemous (4x4 at full size, medium): not worth one.** Its guide (2455 levels, 6.0 M hard blocks, 2.1 MB) left
 the step where it was (Mac, 4 CPUs: 1273 s without, 1385 s with): 70 % of its blocks are one colour and 21 % fitted
 by the guided pass, so the hard blocks are 9 % and the step's time is in decoding, reading and writing 5.3 GB of
