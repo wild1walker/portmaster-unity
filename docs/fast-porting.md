@@ -52,5 +52,42 @@ Most of it was not new work:
    `llm-port.md`; record wall clock, tokens and every stop. Each stop becomes a `symptoms.toml` row or
    a pmu fix, and the run is repeated on the next game. Target: 5 hours to a perfect port (60 fps, no stutters on the G350).
 
+8. **Fixes flow back by default.** Anyone porting with these tools sends what their agent finds
+   upstream: `pmu contribute` turns a fix or a new failure (a `symptoms.toml` row, a pmu change, a
+   doc line) that portmaster-unity does not have yet into a pull request on its repository (a fork
+   and branch through `gh`, the repo's PR template, tests run first). `llm-port.md` tells agents to do
+   this for every new fix as part of the port, not afterwards. Before anything is posted the agent
+   shows its user the PR and asks once, since it goes out under their GitHub account. A PR carries
+   no game or Unity files, no personal data, no logs with paths or names; `contribute` strips them
+   and refuses a diff that has them. `diagnose` first: a fix already in the table is not sent again.
+
+   Design of `pmu contribute [--repo <portmaster-unity checkout>] [--title T] [--yes-from-user]`
+   (Rust, setup-rs/pmu/src/cmd/contribute.rs; after diagnose's tests pass):
+   - **Collect**: the working tree's changes against `origin/main` (`git diff` and the untracked
+     files that `git status` lists, in the checkout only); it never stages files outside the repo.
+   - **Known already**: each new `symptoms.toml` row's examples run through `diagnose`'s Matcher
+     against main's table; a row whose examples main already matches stops it, naming the row
+     that has it (remove the copy).
+   - **Refuse** (exit 1, naming each file and line; nothing is written): Unity or game files by type
+     and by header (`.assets`, `.resS`, `.resource`, `.bundle`, `.unity3d`, `.apk`, `.obb`, `.dll`,
+     `.so`, `.pck`, `.bank`, `.wem`, any file with a UnityFS / serialized-file / ELF / PE / zip
+     header, any file over 1 MB); personal data in added lines: `/Users/<name>`, `/home/<name>`,
+     `C:\Users\`, the computer's own user and host names, e-mail addresses other than
+     `users.noreply.github.com`, IP addresses and serial numbers, `ssh`/`adb` targets; log excerpts
+     outside `symptoms.toml`'s `example` lines.
+   - **Check**: the row tests (`cargo test -p pmu --bin pmu diagnose`) and the tests of the crates
+     the diff touches, through `setup-rs/tools/rs.sh`; a failure stops it.
+   - **Prepare**: a branch `contrib/<first row id>` with one commit (the user's git identity, no
+     tool lines), and the PR text from the repository's template: the rows (id, cause, fix), the
+     files, the test results. It prints the title, the body and the file list, and stops there
+     (exit 0, "not posted: show this to the user").
+   - **Post**: only when run again with `--yes-from-user` (which the agent passes only after its
+     user said yes in the chat): `gh repo fork --remote`, `git push` of the branch to the fork,
+     `gh pr create --base main --title ... --body-file ...`; it prints the PR's URL. Never a force
+     push, never to `main`.
+
 Order: 1 and 2 first (cheap, they pay on every port at once), then 4 (most device time), then 3, 5,
 6, then 7 on a new game after each step.
+
+Status (2026-11-29): 1 and 2 done: [llm-port.md](llm-port.md) and `pmu diagnose` with
+[compat/symptoms.toml](compat/symptoms.toml) (54 rows, each with a sample line its tests match).

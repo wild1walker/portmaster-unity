@@ -21,9 +21,10 @@ RS_ROOT=${RS_ROOT:-$B} RS_MOUNTS= RS_MEM=${RS_MEM:-3g} "$HERE/rs.sh" "$PM" bash 
   # folder of the target volume for this checkout alone, /target/<checkout>-release: every checkout is
   # copied to the same /build/setup-rs with the times of its files kept, and a folder shared by
   # checkouts took older sources of one for unchanged ones of another, build scripts included.
-  # No apostrophes in this single-quoted script.)
+  # No apostrophes in this single-quoted script. pmu diagnose embeds docs/compat/symptoms.toml: copied
+  # beside the copy, at the same place relative to it.)
   export CARGO_TARGET_DIR=$CARGO_TARGET_DIR-release
-  T=aarch64-unknown-linux-musl; O=/tmp/out; mkdir -p $O /build; cp -a . /build/setup-rs; cd /build/setup-rs
+  T=aarch64-unknown-linux-musl; O=/tmp/out; mkdir -p $O /build; cp -a . /build/setup-rs; mkdir -p /build/docs/compat; cp ../docs/compat/symptoms.toml /build/docs/compat/; cd /build/setup-rs
   command -v "${TC_CXX:-none}" >/dev/null || { echo "ua-rust has no GCC 10 (TC_CXX; setup-rs/docker/Dockerfile.gcc10): the ASTC blocks would not all match" >&2; exit 1; }
   cargo build -q --locked --release --target $T -p pmu >&2
   cp $CARGO_TARGET_DIR/$T/release/pmu $O/

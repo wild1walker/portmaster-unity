@@ -555,6 +555,7 @@ dependencies = [
  "libc",
  "pkgzip",
  "port",
+ "regex",
  "serde_json",
  "shaderx",
  "unityfs",

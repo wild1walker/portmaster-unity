@@ -1,0 +1,525 @@
+# Known failures as data: what `pmu diagnose <log file | port dir>` matches (docs/llm-port.md, step 0).
+#
+# One [[symptom]] per failure that was found and solved once. Every new fix adds its row in the same
+# push (docs/porting.md, "Rules for every port"). Fields:
+#   id         unique, kebab-case
+#   signature  a regex (Rust's regex crate) on one log line; with kind = "path", on a file's path
+#              relative to the port folder given to diagnose (/ separated)
+#   kind       "log" (default) or "path"
+#   cause      what it is, one sentence
+#   fix        the command, switch or config key that fixes it (or "none: harmless")
+#   doc        the doc anchor, relative to docs/ (setup-rs's tests check that it exists)
+#   seen_in    the ports or corpus games it was found in
+#   ref        optional: the commit of the fix
+#   example    sample lines (or paths) the signature must match: setup-rs's unit tests run them
+# Keep each text short: diagnose prints cause, fix and doc on 1-3 lines.
+
+# ---- the game's data and the player
+
+[[symptom]]
+id = "data-version-mismatch"
+signature = '''Invalid serialized file version .*Expected version|Unable to initialize the Unity Engine'''
+cause = "The data names another patch release than the donor's player, which opens only its own version."
+fix = "android-data --data-version player (the default: the setup retargets); a donor of the game's exact version (pmu port check names it)"
+doc = "android-data.md#4-unity-versions-56---60006"
+seen_in = ["corpus 2017.4.9f1 data on a 2017.4.40f1 player"]
+example = ["Invalid serialized file version /x/data.unity3d. Expected version: 2017.4.40f1. Actual version: 2017.4.9f1.", "Unable to initialize the Unity Engine"]
+
+[[symptom]]
+id = "bundle-build-target"
+signature = '''can't be loaded because it was not built with the right version or build target'''
+cause = "An asset bundle still says the desktop build target (macOS 2, Windows 5/19); the Android player refuses it."
+fix = "let the setup's android-data patch it (every UnityFS file in StreamingAssets); a bundle put in by hand: unityfs::platform::patch_bundle_platform(path, 13)"
+doc = "quality.md#scale-and-block-at-equal-memory-2026-11-28"
+seen_in = ["cuphead"]
+example = ["The AssetBundle 'atlas_player' can't be loaded because it was not built with the right version or build target."]
+
+[[symptom]]
+id = "realtime-gi-neon"
+signature = '''Failed opening GI file at relative path: '[^']*\.(iws|rsc)\.neo'''
+cause = "The scene's realtime GI (Enlighten) data is the desktop's SSE files; the ARM player opens .neo ones and the scene never finishes loading."
+fix = "android-data --realtime-gi neon (the default: ships each SSE file under its NEON name too); update the port's pmu"
+doc = "android-data.md#2-platform-differences"
+seen_in = ["corpus: Butterflies Episode 1 (2020.3)"]
+ref = "912a182"
+example = ["Failed opening GI file at relative path: '0f3a9c.iws.neo'"]
+
+[[symptom]]
+id = "netstandard-missing"
+signature = '''Could not load file or assembly 'netstandard, Version=2\.1|Unable to find type \[UnityEngine\.CoreModule\.dll\]'''
+cause = "The build ships no netstandard.dll; the Android player's CoreModule references netstandard 2.1, its types do not load and Mono crashes."
+fix = "pmu winbcl --player (the setup runs it: adds Unity's own netstandard facade of the game's version); port new + package again"
+doc = "compat/games.md#more-unity-versions"
+seen_in = ["corpus: DEEP (Beta), 6000.2.6f2"]
+ref = "f1c505b"
+example = ["Could not load file or assembly 'netstandard, Version=2.1.0.0, Culture=neutral'", "Unable to find type [UnityEngine.CoreModule.dll]UnityEngine.Object"]
+
+[[symptom]]
+id = "engine-module-typeload"
+signature = '''TypeLoadException.*(MovieTexture|UnityEngine\.[A-Za-z]+Module)'''
+cause = "A game assembly references a desktop-only engine type (MovieTexture in AudioModule) that the Android copy of the module lacks."
+fix = "android-data ships that module's desktop copy (it warns, naming the types); by hand: --managed-file UnityEngine.<X>Module.dll"
+doc = "android-data.md#4-unity-versions-56---60006"
+seen_in = ["corpus: Adventure Creator games (2017.2)"]
+example = ["TypeLoadException: Could not load type 'UnityEngine.MovieTexture' from assembly 'UnityEngine.AudioModule'"]
+
+[[symptom]]
+id = "runtime-critical-type"
+signature = '''Runtime critical type System\.RuntimeType not found'''
+cause = "A .NET 3.5 game of 2019.1 was packed as .NET 4.x (android-data took every 2019.x game as 4.x)."
+fix = "update the port's pmu (android-data reads the scripting runtime version); port new + package again"
+doc = "compat/games.md#macos-builds"
+seen_in = ["corpus: Liberal Crime Squad (2019.1.15f1)"]
+example = ["Runtime critical type System.RuntimeType not found"]
+
+[[symptom]]
+id = "realtime-features-json"
+signature = '''Can't find realtime_features\.json in APK'''
+cause = "A 2023.1+ player aborts without realtime_features.json / *.tflite, which an apk-route port did not serve from the APK."
+fix = "update ua_host (runtime/build.sh: runtime/android/asset_manager.c serves the APK's own entries) and package again"
+doc = "apk.md#what-these-games-need-that-converted-desktop-data-does-not"
+seen_in = ["corpus: a 2023.2 App Bundle"]
+example = ["Can't find realtime_features.json in APK"]
+
+[[symptom]]
+id = "il2cpp-metadata-obb"
+signature = '''Could not open .*global-metadata\.dat'''
+cause = "libunity 2020.3 lists the APK's Managed folder to copy it; with an OBB mounted the listing is empty and nothing is copied."
+fix = "one APK, no OBB: android-data --pack all with --il2cpp (data under 2 GiB)"
+doc = "il2cpp.md#unity-20212-bee"
+seen_in = ["corpus 2020.3 (il2cpp-arm64)"]
+example = ["Could not open /roms/ports/x/files/il2cpp/Metadata/global-metadata.dat"]
+
+[[symptom]]
+id = "libil2cpp-missing"
+signature = '''Failed to load Il2CPP\.'''
+cause = "libunity found no lib/libil2cpp.so (the mono-arm64 route's bridge, or the il2cpp-arm64 build) before it dlopens it."
+fix = "the setup did not finish or the lib/ folder is incomplete: run the setup again (remove the port's .setup_done) or reinstall the release"
+doc = "mono-arm64.md#why-it-works-the-feasibility-study-2026-10-23"
+seen_in = ["mono-arm64 route bring-up"]
+example = ["Failed to load Il2CPP."]
+
+[[symptom]]
+id = "stack-trace-every-log"
+signature = '''\(Filename: .* Line: \d+\)'''
+cause = "The player keeps a script stack trace for every log line (m_StackTraceTypes 1 for each type); a chatty game spends its slow frames on ExtractStacktrace."
+fix = "[convert.settings] stack_trace_types = [1, 1, 0, 0, 1, 1] (traces for errors, asserts, exceptions only; only the log's text changes)"
+doc = "porting.md#small-handhelds-1-gb"
+seen_in = ["blasphemous"]
+ref = "f93ee98"
+example = ["(Filename: ./Runtime/Export/Debug/Debug.bindings.h Line: 35)"]
+
+[[symptom]]
+id = "il2cpp-temp-path"
+signature = '''/data/local/tmp'''
+cause = "With no TMPDIR, IL2CPP's Path.GetTempPath() is Android's /data/local/tmp, missing on a handheld (saves through GetTempFileName fail)."
+fix = "update ua_host (it sets TMPDIR=/tmp when TMPDIR, TMP and TEMP are unset)"
+doc = "runtime.md#what-a-desktop-game-sees"
+seen_in = ["gungeon"]
+example = ["IOException: Could not find a part of the path \"/data/local/tmp/tmp1a2b.tmp\""]
+
+[[symptom]]
+id = "streaming-assets-system-io"
+signature = '''(DirectoryNotFoundException|FileNotFoundException|Could not find a part of the path).*jar:file:'''
+cause = "The game reads StreamingAssets with System.IO; on the Android player that path is jar:file://<archive>!/assets, which only Unity's own APIs open."
+fix = "port.toml android_data.streaming_assets = \"both\" (\"loose\" above 256 MB; pmu port check suggests it)"
+doc = "android-data.md#6-streamingassets-files-the-game-reads-saves"
+seen_in = ["corpus: Liberal Crime Squad, a 2018.3 localization game"]
+example = ["DirectoryNotFoundException: Could not find a part of the path \"/x/jar:file:/x/main.obb!/assets/Localization\""]
+
+[[symptom]]
+id = "gles-shader-platform"
+signature = '''Desired shader compiler platform 9 is not available in shader blob'''
+cause = "The shaders have no GLES 3 programs (shader platform 9); the player draws them magenta."
+fix = "the convert step shaders (in convert.steps; GLES 3 twins of the OpenGL Core programs, bundles included); D3D11-only: pmhlslcc, Vulkan-only: pmspirvcross"
+doc = "shaders.md#what-the-converter-does"
+seen_in = ["box64 route survey", "every converted desktop game"]
+example = ["Desired shader compiler platform 9 is not available in shader blob"]
+
+# ---- plugins, services, network
+
+[[symptom]]
+id = "fmod-dll-not-found"
+signature = '''DllNotFoundException: (lib)?fmod(studio|L)?\b'''
+cause = "The game's FMOD integration finds no FMOD library (the port never ships FMOD); every call throws and RuntimeManager never initializes."
+fix = "plugins.map stub fmod (ua_host's built-in FMOD, the default), or the FMOD player with the setup's fmod step (fmod-player.md)"
+doc = "plugins.md#fmod"
+seen_in = ["blasphemous", "corpus: White Mirror"]
+example = ["DllNotFoundException: fmodstudio", "DllNotFoundException: fmod"]
+
+[[symptom]]
+id = "fmod-output-2017-arm64"
+signature = '''FMOD failed to initialize the output device|An error occured that wasn't supposed to'''
+cause = "Unity 2017.4's arm64 FMOD asks for a mixer thread stack below glibc's aarch64 minimum, so the thread was never created."
+fix = "update ua_host (runtime/build.sh) and package again (fixed in the loader)"
+doc = "il2cpp.md#tested"
+seen_in = ["corpus 2017.4.40 arm64"]
+example = ["FMOD failed to initialize the output device.", "An error occured that wasn't supposed to"]
+
+[[symptom]]
+id = "csteamworks-entry-point"
+signature = '''EntryPointNotFoundException: SteamClient_'''
+cause = "An old Steamworks.NET calls through CSteamworks, which the plain Steam stub's flat API lacks."
+fix = "plugins.map stub csteamworks (Init false, accessors NULL: the game sees a PC without Steam)"
+doc = "plugins.md#other-sdks"
+seen_in = ["corpus 2017.2.0f3 (Adventure Creator, CSteamworks)"]
+example = ["EntryPointNotFoundException: SteamClient_"]
+
+[[symptom]]
+id = "discord-not-running"
+signature = '''Failed to initialize Discord: NotRunning'''
+cause = "The Discord stub answers as a PC without Discord."
+fix = "none: harmless, the game goes on"
+doc = "compat/README.md#plugins-and-services-emulated-rig"
+seen_in = ["corpus 2022.3.62f2"]
+example = ["Failed to initialize Discord: NotRunning"]
+
+[[symptom]]
+id = "unitytls-not-trusted"
+signature = '''UNITYTLS_X509VERIFY_FLAG_NOT_TRUSTED|Curl error 60'''
+cause = "libunity's TLS (2018.4+) found no CA bundle it trusts for the server's certificate."
+fix = "UA_CA_BUNDLE=<pem> (or SSL_CERT_FILE / SSL_CERT_DIR); the setup sets SSL_CERT_FILE when it finds the system's bundle"
+doc = "plugins.md#https"
+seen_in = ["corpus 2021.1 analytics"]
+example = ["Curl error 60: Cert verify failed: UNITYTLS_X509VERIFY_FLAG_NOT_TRUSTED"]
+
+[[symptom]]
+id = "ssl-2017-issuer"
+signature = '''SSL certificate problem: unable to get local issuer certificate'''
+cause = "Unity 2017.4 requests through the system's libcurl (UA_HTTP=1) without a CA bundle that signs the server."
+fix = "UA_CA_BUNDLE=<pem> / SSL_CERT_FILE; or leave UA_HTTP unset (requests fail at once, as offline)"
+doc = "plugins.md#https"
+seen_in = ["corpus 2017.4.40"]
+example = ["SSL certificate problem: unable to get local issuer certificate"]
+
+# ---- input
+
+[[symptom]]
+id = "mouse-current-null"
+signature = '''used with no null check in \d+ methods'''
+cause = "The game reads the Input System's Mouse.current / Pointer.current without a null check: null on a handheld, a NullReferenceException every frame."
+fix = "UA_POINTER=1 in [runtime] (and UA_POINTER_CURSOR=0 when the game draws its own cursor)"
+doc = "input.md#the-input-systems-mousecurrent"
+seen_in = ["corpus: Hey, Listen! (2023.1)"]
+example = ["Mouse.current: 4 reads, used with no null check in 2 methods (CursorHandler.Update, CompanionVisual.Update)"]
+
+# ---- the runtime's own lines
+
+[[symptom]]
+id = "lock-joined-thread"
+signature = '''\[bionic\] thread .* goes on without the lock'''
+cause = "A thread holding a mutex joined a thread waiting for it (2017.4's VideoPlayer); the loader let the waiter go on after 250 ms instead of hanging."
+fix = "none: the hang was avoided; if the game still stops, dump its threads (pmu-dev stacks) and look for pthread_join against a lock"
+doc = "runtime.md#waits-the-games-own-code-can-leave-hanging"
+seen_in = ["corpus 2017.4 VideoPlayer game"]
+example = ["[bionic] thread 1234 goes on without the lock"]
+
+[[symptom]]
+id = "pthread-create-retry"
+signature = '''\[loader\] pthread_create: '''
+cause = "pthread_create failed for lack of room (the default stack is ulimit -s); the loader retries once with a 1 MB stack."
+fix = "none if the game goes on; else lower memory use (runtime_lowmem) and check ulimit -s"
+doc = "runtime.md#waits-the-games-own-code-can-leave-hanging"
+seen_in = ["32-bit builds (address space)"]
+ref = "f379fa5"
+example = ["[loader] pthread_create: Resource temporarily unavailable (address space 2900 MB)"]
+
+[[symptom]]
+id = "present-thread-wayland"
+signature = '''\[display\] UA_PRESENT_THREAD: not on SDL's wayland driver'''
+cause = "An older ua_host kept the present thread off under Wayland (ROCKNIX's sway) only because it had not been checked there."
+fix = "update ua_host (a933cfd: the present thread and UA_GL_REC=auto on wayland too) and package again"
+doc = "runtime.md#display"
+seen_in = ["tester's Powkiddy X55 (ROCKNIX)"]
+ref = "a933cfd"
+example = ["[display] UA_PRESENT_THREAD: not on SDL's wayland driver"]
+
+[[symptom]]
+id = "native-crash"
+signature = '''\[crash\]|FORTIFY|abort message|UnityMain thread exits'''
+cause = "The player crashed or aborted (the rehearsal's run summary greps for these lines)."
+fix = "read the lines around it: an unresolved symbol -> the loader's [so] lines and runtime/loader/hybris_compat.c; a missing Java class -> FJ_DUMP=1 / FJ_TRACE=1"
+doc = "porting.md#9-by-hand"
+seen_in = ["every bring-up"]
+example = ["[crash] SIGSEGV at 0x0 in libunity.so", "Abort message: 'FORTIFY: pthread_mutex_lock called on a destroyed mutex'"]
+
+# ---- the setup on the handheld (pmu)
+
+[[symptom]]
+id = "patch-fail"
+signature = '''PATCH_FAIL_MSG:'''
+cause = "The setup stopped; PortMaster's patcher shows the message."
+fix = "run pmu diagnose on patchlog.txt: the lines before it name the step"
+doc = "porting.md#4-the-setup-on-the-handheld"
+seen_in = ["every port"]
+example = ["PATCH_FAIL_MSG: Could not convert the game (see patchlog.txt)"]
+
+[[symptom]]
+id = "could-not-unpack"
+signature = '''Could not unpack .*\(see patchlog\.txt\)'''
+cause = "PortMaster's 7-Zip could not unpack the game's installer: a download or copy that stopped early."
+fix = "copy the installer again (compare its size with the store's); the setup takes it as it is"
+doc = "rust-setup.md#bad-conditions"
+seen_in = ["hollowknight"]
+example = ["Could not unpack hollow_knight_linux.sh (see patchlog.txt)"]
+
+[[symptom]]
+id = "card-full"
+signature = '''not enough free space to convert'''
+cause = "The card has no room for the converted file (and the textures step's scratch); the setup exits 3 before a file is begun."
+fix = "free space on the card and launch again: the setup goes on from its journal"
+doc = "rust-setup.md#bad-conditions"
+seen_in = ["every port"]
+example = ["ERROR: not enough free space to convert resources.assets: 300 MB free, 820 MB needed"]
+
+[[symptom]]
+id = "no-space-left"
+signature = '''No space left on device \(os error 28\)'''
+cause = "A write ran out of room on the card part way."
+fix = "free space and launch again (the journal resumes); update the port's pmu (it counts the textures step's objects.spill since 2026-11-19)"
+doc = "rust-setup.md#bad-conditions"
+seen_in = ["blasphemous"]
+example = ["Error: No space left on device (os error 28)"]
+
+[[symptom]]
+id = "second-setup-running"
+signature = '''another pmu convert is converting this folder'''
+cause = "A second launch while a setup still runs; convert and android-data lock the data folder."
+fix = "wait for the first setup to end, then launch again"
+doc = "rust-setup.md#bad-conditions"
+seen_in = ["every port"]
+example = ["/roms/ports/x/gamedata/Game_Data: another pmu convert is converting this folder (a setup still running?): wait for it to end, then launch again"]
+
+[[symptom]]
+id = "open-file-limit"
+signature = '''No file descriptors available \(os error 24\)|Too many open files'''
+cause = "dArkOS's EmulationStation gives a setup a soft limit of 1024 open files; an older pmu unpack held every file of data.unity3d open."
+fix = "update the port's pmu (adf709c) and package again; rehearse with the container's 1024 limit (REHEARSE_NOFILE)"
+doc = "rust-setup.md#bad-conditions"
+seen_in = ["blasphemous (BattleXP G350)"]
+ref = "adf709c"
+example = ["Error: No file descriptors available (os error 24)", "Too many open files (os error 24)"]
+
+[[symptom]]
+id = "setup-oom-killed"
+signature = '''Out of memory: Kill(ed)? process \d+ \((pmu|ua_host|asmpatch)\)|line \d+: +\d+ Killed +'''
+cause = "The kernel killed the setup (or the game) for memory: a 1 GB handheld without swap (the G350: about 600-800 MB for the setup)."
+fix = "update the port's pmu (cdb0509: textures spill and one texture at a time); find the peak first with REHEARSE_MEMLOG=1 in a 600 MB container"
+doc = "rust-setup.md#bad-conditions"
+seen_in = ["blasphemous (BattleXP G350)"]
+ref = "cdb0509"
+example = ["Out of memory: Killed process 4321 (pmu) total-vm:1200000kB", "./setup/patchscript: line 212:  4321 Killed                  \"$PMU\" convert"]
+
+[[symptom]]
+id = "data-folder-read-only"
+signature = '''\.pmunity\.json\.tmp: Permission denied'''
+cause = "The game's data folder is read-only (a card mounted read-only, or files owned by another user)."
+fix = "make gamedata/ writable (copy the game again as the handheld's user) and launch again"
+doc = "rust-setup.md#bad-conditions"
+seen_in = ["robustness tests"]
+example = ["/roms/ports/x/gamedata/Game_Data/.pmunity.json.tmp: Permission denied (os error 13)"]
+
+[[symptom]]
+id = "not-unity-data"
+signature = '''no globalgamemanagers, mainData or data\.unity3d'''
+cause = "The folder given is not a Unity data folder (the wrong level of the game's folder in gamedata/)."
+fix = "put the game as the port's PUT_GAME_FILES_HERE.txt says: the folder with <Game>_Data (or the .app, or the installer)"
+doc = "rust-setup.md#bad-conditions"
+seen_in = ["robustness tests"]
+example = ["/roms/ports/x/gamedata: no globalgamemanagers, mainData or data.unity3d (not a Unity data folder?)"]
+
+[[symptom]]
+id = "game-copy-cut"
+signature = '''\.resS: No such file or directory|not enough image data|: not a serialized file'''
+cause = "The game was copied in part (a stream file missing, a file cut short)."
+fix = "copy the game again, whole; launch again"
+doc = "rust-setup.md#bad-conditions"
+seen_in = ["robustness tests"]
+example = ["/x/sharedassets10.assets.resS: No such file or directory (os error 2)", "resources.assets: texture ui_0003 (path id 305): not enough image data", "/x/level3: not a serialized file"]
+
+[[symptom]]
+id = "installer-incomplete"
+signature = '''is incomplete: \d+ of \d+ bytes'''
+cause = "A GOG .pkg or an add-on stopped early in its download or copy (macpkg and patch-obb exit 3)."
+fix = "download or copy it again"
+doc = "rust-setup.md#bad-conditions"
+seen_in = ["cuphead (the DLC installer)"]
+ref = "ac7cd5e"
+example = ["dlc_cut.pkg is incomplete: 150000000 of 1650520319 bytes (a download or copy that stopped early); download or copy it again"]
+
+[[symptom]]
+id = "bad-zip"
+signature = '''BadZipFile: File is not a zip file'''
+cause = "zip-extract was given a cut or wrong file."
+fix = "copy the archive again"
+doc = "rust-setup.md#bad-conditions"
+seen_in = ["robustness tests"]
+example = ["zipfile.BadZipFile: File is not a zip file"]
+
+[[symptom]]
+id = "appledouble-files"
+kind = "path"
+signature = '''(^|/)\._[^/]+$'''
+cause = "macOS's AppleDouble files (._<name>) from a copy through a Mac (exFAT, tar): readers take them for the game's files."
+fix = "delete them (find <dir> -name '._*' -delete, or dot_clean); port package and the apk setup leave them out"
+doc = "porting.md#6-package"
+seen_in = ["every port copied from the Mac"]
+example = ["gamedata/Game_Data/._resources.assets", "._Hollow Knight.sh"]
+
+# ---- the porter's computer
+
+[[symptom]]
+id = "unzip-extra-bytes"
+signature = '''extra bytes at beginning or within zipfile'''
+cause = "unzip on GOG's Linux installer (a shell script with a zip appended): exit status 1 is harmless, but stops a set -e script."
+fix = "7zz x -tzip <installer>.sh -o<dir> (the game is <dir>/data/noarch/game)"
+doc = "porting.md#before-you-start"
+seen_in = ["hollowknight", "blasphemous"]
+example = ["warning [game.sh]:  1234567 extra bytes at beginning or within zipfile"]
+
+[[symptom]]
+id = "exec-format-error"
+signature = '''Exec format error'''
+cause = "A Mac program (dotnet, asmpatch's .NET) was run inside the arm64 container."
+fix = "run pmu through setup-rs/tools/pmu.sh: it runs builds and asmpatch on the computer ($PMU_HOST_EXEC)"
+doc = "rust-setup.md#the-port-packager-pmu-port-new-pmu-port-package"
+seen_in = ["pmu port bring-up"]
+example = ["[Errno 8] Exec format error: 'dotnet'"]
+
+[[symptom]]
+id = "no-checkout"
+signature = '''no portmaster-unity checkout \(setup-rs/templates\)'''
+cause = "pmu port found no checkout above the program or the working folder."
+fix = "PMUNITY_REPO=<portmaster-unity checkout>, or run setup-rs/tools/pmu.sh from the checkout"
+doc = "rust-setup.md#the-port-packager-pmu-port-new-pmu-port-package"
+seen_in = ["pmu port"]
+example = ["pmu port: no portmaster-unity checkout (setup-rs/templates): set PMUNITY_REPO"]
+
+[[symptom]]
+id = "donors-missing"
+signature = '''takes Unity's player from donors, and no donor folder was given|the release would ship no player for them'''
+cause = "port package needs the donor APKs the route names (player.donors) and was given none, or not all."
+fix = "tools/donor/build.sh <editor> MonoArmv7|Il2cppArm64 <dir> for each named donor, then port package --donors <dir> (or DONORS=<dir>)"
+doc = "porting.md#5-donors-build-unitys-player-for-the-port"
+seen_in = ["every mono-arm64 port"]
+example = ["this port's setup takes Unity's player from donors, and no donor folder was given: --donors DIR (or $DONORS) with donor-2017.4.40f1-mono-armv7.apk", "donors has no donor-6000.0.61f1-il2cpp-arm64.apk: the release would ship no player for them"]
+
+[[symptom]]
+id = "stale-build"
+signature = '''is older than .*: the release has it as it was built'''
+cause = "A build port package takes from the checkout (setup/pmu, ua_host, asmpatch, the Mono bridge) is older than its sources (a pull after it was built)."
+fix = "run the build the line names, then package again"
+doc = "porting.md#6-package"
+seen_in = ["every port"]
+example = ["warning: runtime/host/out/arm64/ua_host is older than runtime/host/host.c and 3 more: the release has it as it was built; build it again (runtime/build.sh) and package again"]
+
+[[symptom]]
+id = "armhf-in-release"
+signature = '''the release would carry armhf \(32-bit ARM\) files|route \(an armhf setup and player'''
+cause = "The port folder or a build output is 32-bit; releases are aarch64 only since 2026-11-28."
+fix = "pmu port new <name> --data <game> again (takes the mono-arm64 route); drop armhf files from build.outputs"
+doc = "porting.md#rules-for-every-port"
+seen_in = ["ports made before 2026-11-28"]
+example = ["the release would carry armhf (32-bit ARM) files: x/lib/libfoo.so", "this port folder was made for the android route (an armhf setup and player; armhf was removed, tag last-armhf)"]
+
+[[symptom]]
+id = "rehearsal-no-sdl"
+signature = '''libSDL2-2\.0\.so\.0'''
+cause = "In the rehearsal container the launcher tries to start the game after the setup; the container has no SDL (exit 127)."
+fix = "none: expected; the game runs in the emulated rig next (rehearse.sh's [emu seconds])"
+doc = "porting.md#7-rehearsal"
+seen_in = ["every rehearsal"]
+example = ["./ua_host: error while loading shared libraries: libSDL2-2.0.so.0: cannot open shared object file: No such file or directory"]
+
+[[symptom]]
+id = "adb-killed-by-editor"
+signature = '''terminated due to being run from another SDK'''
+cause = "Unity's editor (2021.3, Unity 6) kills every adb not from its SDK when a donor build starts: every handheld on adb drops."
+fix = "build donors when nobody uses adb, or SDK=<the SDK the running adb comes from> (build.sh stops otherwise; ADB_KILL_OK=1 builds anyway)"
+doc = "porting.md#5-donors-build-unitys-player-for-the-port"
+seen_in = ["donor builds 2021.3, 6000.0"]
+example = ["adb server killed: terminated due to being run from another SDK"]
+
+[[symptom]]
+id = "ndk-not-found"
+signature = '''Android NDK not found'''
+cause = "2021.3 and Unity 6 editors want the NDK for a Mono donor too."
+fix = "NDK=<the NDK the editor lists> tools/donor/build.sh ... (2021.3.27f1: r21d; 6000.0: r27c)"
+doc = "porting.md#5-donors-build-unitys-player-for-the-port"
+seen_in = ["donor builds 2021.3, 6000.0"]
+example = ["Android NDK not found"]
+
+[[symptom]]
+id = "il2cpp-map-file-parser"
+signature = '''DirectoryNotFoundException: .*il2cpp/MapFileParser'''
+cause = "Unity 2018.1 - 2018.3's il2cpp builds MapFileParser from sources the installer does not carry."
+fix = "update pmu (pmu il2cpp passes --map-file-parser=/bin/true for 2018.1 - 2018.3)"
+doc = "il2cpp.md#notes-per-version"
+seen_in = ["corpus 2018.3"]
+ref = "43c1795"
+example = ["DirectoryNotFoundException: /opt/x/il2cpp/MapFileParser"]
+
+[[symptom]]
+id = "il2cpp-compiler-oom"
+signature = '''compiler\(s\) were killed by a signal \(137\)|failed \(exit -9\) \(killed: out of memory\?\)'''
+cause = "The kernel's OOM killer stopped a compiler, the conversion or UnityLinker during pmu il2cpp."
+fix = "run again (objects are kept; the build goes on with one job at a time); stop the frontend and other processes for the build"
+doc = "il2cpp.md#when-memory-runs-out"
+seen_in = ["il2cpp on the handheld"]
+example = ["2 compiler(s) were killed by a signal (137) ...: out of memory, most likely", "UnityLinker failed (exit -9) (killed: out of memory?)"]
+
+[[symptom]]
+id = "il2cpp-culture-c"
+signature = '''CultureNotFoundException: Culture name c is not supported'''
+cause = "IL2CPP reads the process locale; with LANG unset it is C, and it falls back to the invariant culture."
+fix = "none: harmless (caught by IL2CPP itself)"
+doc = "il2cpp.md#tested"
+seen_in = ["corpus 2018.4 il2cpp"]
+example = ["CultureNotFoundException: Culture name c is not supported."]
+
+[[symptom]]
+id = "mono64-granule-quoting"
+signature = '''MONO64_GRANULE must be 8 or 16'''
+cause = "build-mono.sh's container script broke on an apostrophe in a comment (every build stopped with this line)."
+fix = "pull: fixed in 4b8fddf"
+doc = "mono-arm64.md#the-runtime-unitys-mono-for-aarch64-linux"
+seen_in = ["tools/mono64 builds"]
+ref = "4b8fddf"
+example = ["MONO64_GRANULE must be 8 or 16"]
+
+[[symptom]]
+id = "cargo-dependency-graph"
+signature = '''failed to create dependency graph'''
+cause = "Cargo's incremental cache broke on Docker's bind mounts."
+fix = "build through setup-rs/tools/rs.sh (CARGO_INCREMENTAL=0, builds in a Docker volume)"
+doc = "rust-setup.md#building-and-testing"
+seen_in = ["setup-rs builds"]
+ref = "b340829"
+example = ["error: failed to create dependency graph"]
+
+[[symptom]]
+id = "docker-not-running"
+signature = '''Cannot connect to the Docker daemon'''
+cause = "pmu.sh, rs.sh, rehearse.sh and the runtime's builds run in Docker, which is not running."
+fix = "start Docker Desktop and run the command again"
+doc = "porting.md#before-you-start"
+seen_in = ["every port"]
+example = ["Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?"]
+
+[[symptom]]
+id = "no-ua-host-built"
+signature = '''no ua_host at .*: build it first|: build the runtime first \(runtime/build\.sh\)'''
+cause = "The runtime is not built in this checkout."
+fix = "runtime/build.sh"
+doc = "porting.md#6-package"
+seen_in = ["every port"]
+example = ["no ua_host at /x/runtime/host/out/arm64/ua_host: build it first (docs/building.md)", "/x/runtime/host/out/arm64/ua_host: build the runtime first (runtime/build.sh)"]
+
+[[symptom]]
+id = "device-unreachable"
+signature = '''cannot reach .* \(ssh must work without a password prompt'''
+cause = "tools/device/test.sh could not log in to the handheld (no key, the handheld off or on another address)."
+fix = "an SSH key or an open ControlMaster connection (SSH_OPTS), DEVICE=adb for Knulli; check the device's lock and address"
+doc = "porting.md#9-by-hand"
+seen_in = ["device tests"]
+example = ["cannot reach root@handheld (ssh must work without a password prompt; adb: adb devices lists it)"]

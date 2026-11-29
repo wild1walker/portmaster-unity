@@ -22,6 +22,7 @@ wwise = { path = "../crates/wwise" }
 fmod = { path = "../crates/fmod" }
 libc = "0.2"
 serde_json = "1"
+regex = { version = "1", default-features = false, features = ["std", "perf", "unicode"] }   # (pmu diagnose)
 
 [dev-dependencies]   # (tests/port_parity.rs: the synthetic donors, the setup's Python bundle, images)
 flate2 = { version = "1", default-features = false, features = ["zlib-rs", "runtime_detection"] }
