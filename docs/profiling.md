@@ -1097,6 +1097,14 @@ the same. The same pattern (a game singleton's `FindObjectOfType` on a hit, a bo
 Dragun above) is worth looking for in every 2017.x game: a static census of the calls reachable from `Update`, then
 `UA_HITCH_TRACE` to see which ones run.
 
+The same frame cost, once a floor: `StickyFrictionManager.Instance` (asked by `HealthHaver.ApplyDamage` on every hit)
+calls `FindObjectOfType(typeof(StickyFrictionManager))` while its static is null, i.e. at a floor's first hit, and a
+manager is usually alive then (so counting live objects, as dragun-baby does, saves nothing: the port's first version
+did that and still asked Unity every time). The port's `sticky-find` answers from the managers' own list instead (an
+`Awake` added, `OnDestroy` takes it out): of those alive and active in the hierarchy, the lowest instance ID, which is
+what `FindObjectOfType` returns. Check build on muOS: 2 calls with a live manager (the Hollow, Bullet Hell), 0 wrong;
+the Hollow's longest frame 151 -> 81 ms.
+
 ### dfGUI's per-frame upkeep (Enter the Gungeon, 2026-11-16)
 
 After `hud-half` the HUD still costs every frame: each of its ~246 dfGUI controls has an `Update` and a `LateUpdate`
