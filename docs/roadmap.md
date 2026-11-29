@@ -21,6 +21,8 @@ are 32-bit ARM in every version.
 
 ## Work items
 
+0. **Fast porting**: a finished port in about 5 hours of agent time, token-efficient ([fast-porting.md](fast-porting.md)).
+
 1. **64-bit runtime** (arm64-v8a players): ELF64/AArch64 relocations (RELA, packed Android
    relocations, RELR), bionic arm64 TLS (stack guard slot at tpidr_el0+0x28), setjmp/longjmp,
    64-bit bionic structure layouts, JNI calls with AAPCS64 (no softfp), a native aarch64 host
