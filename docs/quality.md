@@ -337,6 +337,34 @@ another session's builds running), 0.5625 @ 8x8 23.5 s, 0.75 @ 8x8 46.2 / 49.5 s
 4x4 blocks are a third written by the guided pass (fitted 29.9 %), which fits 4x4 only; 8x8 at 0.75 encodes four
 times the texels through astc-encoder: about 2 - 5x the step's time.
 
+On the handheld (Knulli RG34XX-SP, 64-bit build, 2026-11-28): Cuphead's Forest Follies with its three atlas bundles
+(`atlas_platformingforestlevel`, `atlas_forest_common`, `atlas_player`) converted from the Mac data at A = 0.375 @ 4x4
+and B = 0.75 @ 8x8 (the port's other settings), each put into a copy of the installed main OBB; R = the installed
+release. One hold, R A B A B, each run cooled to 50 C, deterministic (`CUPHEAD_TEST_DETERMINISTIC=1`, seed 1), god
+mode, right + shoot for 45 s, a 30 s measure (profrun.sh), Unity's own level shots at frames 120 and 300 compared
+with `picdiff frames` against R:
+
+| run | fps | frames over 50 ms | level load | rss | Mali pages | lowest MemAvailable | hottest | picture against R (level shots) |
+|---|---|---|---|---|---|---|---|---|
+| R (release) | 59.54 | 0 | 6006 ms | 515 MB | 152 MB | 413 MB | 63 C | - |
+| A1 | 59.54 | 0 | 5860 ms | 486 MB | 131 MB | 445 MB | 63 C | SSIM 0.9981, 52.5 dB, max 30 |
+| B1 | 59.54 | 0 | 5894 ms | 487 MB | 132 MB | 449 MB | 65 C | SSIM 0.9824 - 0.9837, 42.0 - 42.2 dB, max 62: sharper outlines, no broken blocks |
+| A2 | 59.54 | 0 | 5880 ms | 487 MB | 133 MB | 449 MB | 64 C | as A1 |
+| B2 | 59.54 | 0 | 5896 ms | 486 MB | 132 MB | 455 MB | 65 C | as B1 |
+
+The same frame rate (the scene runs at the panel's 60 here; the GPU's clock stayed at 420 MHz in every run), the same
+memory, a level load 0.5 % longer (within the runs' spread). The installed release holds 21 MB more of Mali pages than
+A at the "same" settings: the release's atlases were converted with other settings than the sample's config here
+(not followed). Cuphead is not changed by this: its texture step would take 2 - 5x as long, and that is the player's
+setup time; the picture gain is worth proposing to its owner with these frames.
+
+A first try loaded nothing: bundles converted from the Mac's data say build target 2 (macOS) in their serialized
+files, and the Android player refuses them ("The AssetBundle 'atlas_player' can't be loaded because it was not built
+with the right version or build target", then a NullReferenceException in AssetBundleLoader; the game sat on its
+start screens). A bundle put into an Android port by hand needs android-data's platform patch
+(`unityfs::platform::patch_bundle_platform(path, 13)`, android-data.md), as the setup does. The helper also reads
+`animclips.txt` beside the OBB (`UA_OBB_DIR`).
+
 Pictures (Mac work drive, not in the repository): <work>/texfmt/shots-cup/<texture>__0.667.ppm
-(source | 0.375 @ 4x4 | 0.75 @ 8x8 | 0.5625 @ 8x8, on the screen's size over grey); the tables
+(source | 0.375 @ 4x4 | 0.75 @ 8x8 | 0.5625 @ 8x8, on the screen's size over grey); the handheld runs and their level shots <work>/texfmt/kn/ab1/ (pic/cmp-*/worst-crop.png); the tables
 <work>/texfmt/{hk-med,cup-sub-nomips,cup-sub-v667}.tsv, summaries *-agg*.txt.
