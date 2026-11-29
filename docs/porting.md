@@ -56,6 +56,11 @@ These hold for every port made with these tools, whichever game and whichever ha
   name without a measurement that shows it costs something elsewhere.
 - **Game play is never changed**, and the setup offers no heavier picture
   ([quality.md](quality.md)).
+- **Every fix adds a row to [compat/symptoms.toml](compat/symptoms.toml) in the same push**: the
+  log line (or file state) it showed, the cause, the fix (a command, switch or config key), the doc
+  anchor and the port it was seen in, with a sample line (setup-rs's tests check that it matches and
+  that the anchor exists). `pmu diagnose <log | port dir>` prints the rows a log matches; a new
+  agent starts from [llm-port.md](llm-port.md).
 
 ## Before you start
 
