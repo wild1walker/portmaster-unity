@@ -1073,6 +1073,30 @@ three). A check build that asks Unity every time and compares: 60 calls in the f
 76.2 -> 43.4 ms, 40 -> 13; 50.01 -> 51.17 fps, 61.1 -> 39.4 ms, 34 -> 6. The BattleXP G350 (perfmax, ES stopped): 32.94 -> 37.16 fps, 101.8 -> 53.6 ms, 54 -> 26; 34.63 -> 36.76 fps,
 87.5 -> 59.9 ms, 50 -> 28. muOS (2026-11-10, one pair): 53.09 -> 53.83 fps, p99 63.0 -> 50.8 ms, frames over 50 ms 38 -> 10.
 
+### The Mines' cart search every 5 s (Enter the Gungeon, 2026-11-28)
+
+The Black Powder Mine's busiest room stalled 200 - 450 ms about every 5 s on both handhelds (BattleXP G350: 21 - 25
+frames over 100 ms a minute; muOS: 20 - 23) with no collection and no program link. `UA_STALL_TRACE` showed the game
+thread "sleeping" and was no help; `UA_HITCH_TRACE` named it: `RideInCartsBehavior.Update` (enemies that ride carts)
+calls `GetAvailableMineCart` every 5 s of game time per enemy (`m_findNewCartTimer = 5`), which is
+`RoomHandler.GetComponentsInRoom<MineCartController>()`, which is `Object.FindObjectsOfType<MineCartController>()` and a
+room test. Unity 2017.4 answers `FindObjectsOfType` for a script class by collecting every MonoBehaviour of the scene,
+sorting them all by instance ID (`std::__introsort_loop<..., CompareInstanceID>`) and keeping the class's
+(`MonoScriptManager::FindRuntimeScript` per object): with a floor's thousands of scripts that costs 100 - 300 ms on a
+Cortex-A35, whatever the answer (the busiest room had no cart at all).
+
+The port's `cart-list` (gungeonpatch, exact): the carts keep a list (each adds itself first thing in its `Awake` and
+takes itself out first thing in its `OnDestroy`; `MineCartController` has no subclass), and `GetAvailableMineCart`
+rebuilds `FindObjectsOfType`'s answer from it: the listed carts that are alive and whose GameObject is active in the
+hierarchy, in ascending instance ID, then the game's own room test. A check build compares, on every call, the room's
+answer and the whole floor's `FindObjectsOfType<MineCartController>()` with the list's, element by element and in
+order: 78 calls, 0 differ (the floor's 2 active carts, and 1 listed inactive cart left out as Unity leaves it out).
+G350, the Mines' busiest room, warm program cache, A B A B: fps 29.6 / 33.0 / 29.6 / 33.4, p99 151 / 46 / 160 / 46 ms,
+frames over 100 ms a minute 22.5 / 0 / 25.5 / 1.3, longest 317 / 85 / 303 / 233 ms; MemAvailable and the pictures
+the same. The same pattern (a game singleton's `FindObjectOfType` on a hit, a boss's once-a-second search: the High
+Dragun above) is worth looking for in every 2017.x game: a static census of the calls reachable from `Update`, then
+`UA_HITCH_TRACE` to see which ones run.
+
 ### dfGUI's per-frame upkeep (Enter the Gungeon, 2026-11-16)
 
 After `hud-half` the HUD still costs every frame: each of its ~246 dfGUI controls has an `Update` and a `LateUpdate`
@@ -2208,6 +2232,24 @@ and the sampled threads often not answering (samples about 100 ms apart instead 
 one stopped thread holding what the other waits for). The second launch, sampled the same way,
 walked at once. Time program work with `UA_GL_PROGLOG`, not with the sampler, and read a sampled
 frame's length only as an upper bound.
+
+### `Shader.WarmupAllShaders()` at a load's black frame: rejected (Enter the Gungeon, 2026-11-28)
+
+A tester's first visit to a room links its programs in the fight (G350: 52 links, 241 ms). The candidate: call
+`Shader.WarmupAllShaders()` on the frame whose picture is a floor load's black fade (gungeonpatch's
+`GameManager.UaLoadBlack`), from a test-only bench hook. muOS, RC 64-bit, Bullet Hell's busiest room, the program
+cache emptied before each run (`data/cache` kept on the computer and put back), `UA_GL_PROGLOG=1`:
+
+| | links in the run | links after the warp (ms) | fight fps | >100 ms a min | longest | lowest MemAvailable | `data/cache` after |
+|---|---|---|---|---|---|---|---|
+| plain | 285 | 19 (1,191 ms) | 46.3 | 2.6 | 205 ms | 268 MB | 72 MB, 285 programs |
+| warm-up at the black frame | 957 | 4 (172 ms) | 43.9 (10 s measured) | 0 | 37 ms | 173 MB | 240 MB, 957 programs |
+
+The call took 59 s on the black frame: Unity 2017.4's GLES warm-up builds every variant of every loaded shader,
+not the ones the floor draws (3.4 times the programs), holds about 95 MB more (the driver's programs), and the cache
+it writes does not fit a nearly full card. Not adopted; the shipped answer stays the host's program cache
+(`UA_GL_PROGCACHE`), which makes a room's links once per handheld. A warm-up limited to the variants a floor draws
+would need a per-game list, which a port may not ship (it is derived from the game's data).
 
 ## GPU, pass by pass
 

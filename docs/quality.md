@@ -205,6 +205,13 @@ NOT changed: Enter the Gungeon's Breach "FACE COOKIE" spot light went Auto -> Im
 30.5 % of the room's pixels differently (max 107), since an Auto light at the game's own pixel light count can be the
 one that was per vertex. (The data's rule, an Auto spot, shadowed or cookie light made Important where the pixel light
 count is lowered, stays for the data's lights.)
+How that was seen: inside one muOS run, the frame frozen (`UA_LOCKSTEP=hash` with `UA_LOCKSTEP_FREEZE=<file>`,
+`UA_LOCKSTEP_SETTLE=0`), screenshots with a test-only bench hook switching `light_edit`'s rule on and off for every
+loaded light (`Resources.FindObjectsOfTypeAll<Light>`): frozen frames with the same setting 0 pixels apart, the toggle
+46,870 of 153,600 in the Breach and 0 in the Keep's busiest room (its 5 changed spot lights not drawn). Gungeon's
+replays are not deterministic (lockstep.md), so a picture change of one setting is checked this way, within a run.
+With the shadow resolution cap only, no Gungeon bundle light changes (none has its own resolution over Medium): the
+set-up install is byte for byte RC f's in every bundle.
 Bomb Rush Cyberfunk's prelude and square suns had their own Very High resolution over the capped quality level: a
 4096x2048 shadow map of 48 MB on the 1 GB G350 (render textures in the first level 57 -> 12 MB).
 
