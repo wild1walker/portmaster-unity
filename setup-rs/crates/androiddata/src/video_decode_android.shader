@@ -19,6 +19,12 @@
 //   1: H.264 / HEVC, decoded by the system there into NV12 pictures and converted by Unity's NV12
 //      pass (BT.709, limited range): macOS and Windows builds' clips.
 //
+// Zero-copy pictures (runtime/media/um_surface.c, UM_ZEROCOPY: a hardware decoder's NV12 dma-buf
+// imported into EGL as the external texture itself) are sampled as RGB, converted by the driver with
+// the clip's colour space and limited range as hints. The runtime tells them apart by frame
+// coordinates moved 2 to the right (getTransformMatrix's x offset): x in 2 .. 3 is a zero-copy picture
+// at x - 2. A port's android_package.json says "video_zero_copy": 1 when its shader has this.
+//
 // Two programs, each one Unity program (vertex and fragment in one source, "#ifdef VERTEX" /
 // "#ifdef FRAGMENT"), separated by "//// pass <name>" lines: the passes Unity looks up by name.
 
@@ -88,6 +94,13 @@ vec3 rgb(vec3 s)
 }
 void main()
 {
+    if (vs_TEXCOORD0.x > 1.5) {
+        // a zero-copy picture (frame coordinates 2 to the right): the texture is the decoder's NV12
+        // picture, converted to RGB by the driver
+        SV_Target0.xyz = texture(_MainTex, vs_TEXCOORD0.xy - vec2(2.0, 0.0)).xyz;
+        SV_Target0.w = _AlphaParam;
+        return;
+    }
     SV_Target0.xyz = rgb(yuv(vs_TEXCOORD0.xy));
     // Ordinary video has no separate alpha plane; this pass is opaque. Unity 2021.1 does not
     // initialise the copied desktop shader's _AlphaParam, which leaves the frame invisible.
@@ -161,6 +174,13 @@ vec3 rgb(vec3 s)
 void main()
 {
     // colour in the left half of the picture, alpha as luma in the right half (limited range)
+    if (vs_TEXCOORD0.x > 1.5) {
+        // zero-copy (see the other pass): the driver's RGB; alpha from the right half's grey
+        vec2 q = vs_TEXCOORD0.xy - vec2(2.0, 0.0);
+        SV_Target0.xyz = texture(_MainTex, vec2(q.x * 0.5, q.y)).xyz;
+        SV_Target0.w = texture(_MainTex, vec2(q.x * 0.5 + 0.5, q.y)).y;
+        return;
+    }
     SV_Target0.xyz = rgb(yuv(vs_TEXCOORD0.xy * vec2(0.5, 1.0)));
     float a = texture(_MainTex, vec2(vs_TEXCOORD0.x * 0.5 + 0.5, vs_TEXCOORD0.y * (2.0 / 3.0))).x;
     SV_Target0.w = (a + -0.0627449974) * 1.15625;

@@ -122,8 +122,23 @@ typedef struct um_frame {
     int64_t pts_us;
     size_t cap;
     uint8_t *data;
+    /* a decoder's own picture (zero-copy, data NULL): NV12 in a dma-buf, given back by release(rel)
+       when the frame is put (um_surface puts it once the GPU is done with it) */
+    int dmabuf_fd;                  /* -1: data holds the packed picture */
+    uint32_t fourcc;                /* DRM fourcc (NV12) */
+    uint32_t offset[2], pitch[2];   /* Y and UV planes, the visible area's first byte */
+    int bt709;                      /* the colour space the clip's codec stands for (H.264 / HEVC) */
+    void (*release)(void *rel);
+    void *rel;
 } um_frame;
 um_frame *um_frame_get(int width, int height);   /* pooled */
+/* a zero-copy frame for a decoder's dma-buf picture (not pooled): um_frame_put calls release(rel) */
+um_frame *um_frame_dmabuf(int width, int height, int fd, uint32_t fourcc, const uint32_t offset[2],
+                          const uint32_t pitch[2], int bt709, void (*release)(void *rel), void *rel);
+/* the zero-copy path (UM_ZEROCOPY=1, set by ua_host where the port's VideoDecodeAndroid shader
+   takes it): on, and turned off for the rest of the run when the GL side cannot import a picture */
+int       um_zerocopy(void);
+void      um_zerocopy_off(const char *why);
 void      um_frame_put(um_frame *f);
 int       um_frame_pool_count(void);             /* pictures kept for reuse (tests) */
 /* copy planes into a packed frame (odd sizes and padding: the last row / column repeated) */

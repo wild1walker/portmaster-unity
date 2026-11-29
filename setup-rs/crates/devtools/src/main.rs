@@ -28,6 +28,7 @@ mod typetrees;
 mod uatest;
 mod unityhooks;
 mod util;
+mod vshader;
 
 type Run = fn(&[String]) -> Result<u8, String>;
 
@@ -39,6 +40,7 @@ const TOOLS: &[(&str, &str, Run)] = &[
     ("census3d", "what a 3D game's frames are made of, per scene, from its data: census3d <Game_Data> [--json out.json] [--top N] [--bundles REGEX]", census3d::run),
     ("fontgen", "runtime/host/osk_font.h from an X11 PCF font: fontgen <font.pcf[.gz]>", |a| ok(fontgen::run(a))),
     ("glrec-gen", "runtime/host/glrec_gen.h from Khronos' GLES headers: glrec-gen <dir with gl32.h and gl2ext.h>", |a| ok(glrec_gen::run(a))),
+    ("vshader", "an installed port's Hidden/VideoDecodeAndroid rebuilt from this version's shader: vshader <unity_builtin_extra> <out> [bt709]", |a| ok(vshader::run(a))),
     ("profsum", "a UA_PROF recording summed up: profsum <prof-N.txt> [--syms DIR] [--lib FILE] [--thread T] [--top N] ...", profsum::run),
     ("benchsum", "tools/device/profbench.sh runs summed up: benchsum [--syms DIR] [--top N] [--brief] <run folder>...", benchsum::run),
     ("hitchsum", "UA_HITCH_TRACE / UA_GL_PROGLOG / UA_PROF_EVERY lines summed up: hitchsum <log> [--each] [--glprog] [--prof] ...", hitchsum::run),

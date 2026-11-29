@@ -246,17 +246,19 @@ static void fill(um_frame *f, const uint8_t *y, int ys, const uint8_t *u, int us
     else um_frame_fill_nv12(f, y, ys, u, us);
 }
 
-static int emit_picture(void *cp, const uint8_t *y, int ys, const uint8_t *u, int us, const uint8_t *v, int vs,
-                        int width, int height, int64_t pts)
+/* pre: a zero-copy frame (um_frame_dmabuf) instead of planes: only to a surface (1: declined) */
+static int emit_picture_pre(void *cp, um_frame *pre, const uint8_t *y, int ys, const uint8_t *u, int us,
+                            const uint8_t *v, int vs, int width, int height, int64_t pts)
 {
     um_codec *c = cp;
-    um_frame *f = um_frame_get(width, height);
-    if (!f) return -1;
-    f->pts_us = pts;
     pthread_mutex_lock(&c->mu);
     int to_surface = c->surface != NULL;
     pthread_mutex_unlock(&c->mu);
-    if (to_surface) fill(f, y, ys, u, us, v, vs);
+    if (pre && !to_surface) return 1;
+    um_frame *f = pre ? pre : um_frame_get(width, height);
+    if (!f) return -1;
+    f->pts_us = pts;
+    if (to_surface && !pre) fill(f, y, ys, u, us, v, vs);
     pthread_mutex_lock(&c->mu);
     int32_t ow = -1, oh = -1;
     um_format *announce = NULL;
@@ -306,6 +308,17 @@ static int emit_picture(void *cp, const uint8_t *y, int ys, const uint8_t *u, in
     pthread_mutex_unlock(&c->mu);
     UM_TRACE("codec %s: frame %lld", c->ent->name, (long long)pts);
     return 0;
+}
+
+static int emit_picture(void *cp, const uint8_t *y, int ys, const uint8_t *u, int us, const uint8_t *v, int vs,
+                        int width, int height, int64_t pts)
+{
+    return emit_picture_pre(cp, NULL, y, ys, u, us, v, vs, width, height, pts);
+}
+
+static int emit_video_frame(void *cp, um_frame *f)
+{
+    return emit_picture_pre(cp, f, NULL, 0, NULL, 0, NULL, 0, f->width, f->height, f->pts_us);
 }
 
 static int emit_video(void *cp, const uint8_t *y, int ys, const uint8_t *u, int us, const uint8_t *v, int vs,
@@ -498,6 +511,7 @@ int um_codec_configure(um_codec *c, const um_format *f, um_surface *surface)
     c->buffers_changed = 0;
     c->emit.video = emit_video;
     c->emit.video_nv12 = emit_video_nv12;
+    c->emit.video_frame = emit_video_frame;
     c->emit.audio = emit_audio;
     c->emit.codec = c;
     c->state = ST_CONFIGURED;

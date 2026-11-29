@@ -262,12 +262,49 @@ um_frame *um_frame_get(int width, int height)
     f->next = NULL;
     f->width = width; f->height = height; f->pw = pw; f->ph = ph;
     f->pts_us = 0;
+    f->dmabuf_fd = -1; f->release = NULL; f->rel = NULL;
     return f;
+}
+
+um_frame *um_frame_dmabuf(int width, int height, int fd, uint32_t fourcc, const uint32_t offset[2],
+                          const uint32_t pitch[2], int bt709, void (*release)(void *rel), void *rel)
+{
+    um_frame *f = calloc(1, sizeof *f);
+    if (!f) return NULL;
+    f->width = width; f->height = height; f->pw = (width + 1) & ~1; f->ph = (height + 1) & ~1;
+    f->dmabuf_fd = fd; f->fourcc = fourcc; f->bt709 = bt709;
+    f->offset[0] = offset[0]; f->offset[1] = offset[1]; f->pitch[0] = pitch[0]; f->pitch[1] = pitch[1];
+    f->release = release; f->rel = rel;
+    return f;
+}
+
+static int zc_state = -1;       /* -1 not read, 0 off, 1 on */
+int um_zerocopy(void)
+{
+    int z = __atomic_load_n(&zc_state, __ATOMIC_ACQUIRE);
+    if (z < 0) {
+        const char *e = getenv("UM_ZEROCOPY");
+        z = e && *e == '1';
+        int want = -1;
+        __atomic_compare_exchange_n(&zc_state, &want, z, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+        z = __atomic_load_n(&zc_state, __ATOMIC_ACQUIRE);
+        if (z) um_log("video: zero-copy pictures (the hardware decoder's dma-buf imported into EGL; UM_ZEROCOPY=0: copies)");
+    }
+    return z;
+}
+void um_zerocopy_off(const char *why)
+{
+    if (__atomic_exchange_n(&zc_state, 0, __ATOMIC_ACQ_REL) != 0) um_log("video: zero-copy off (%s): pictures are copied", why);
 }
 
 void um_frame_put(um_frame *f)
 {
     if (!f) return;
+    if (f->dmabuf_fd >= 0 || f->release) {
+        if (f->release) f->release(f->rel);
+        free(f);
+        return;
+    }
     pthread_mutex_lock(&pool_mu);
     if (pool_idle) ;                                    /* freed below */
     else if (pool_n < POOL_MAX) { f->next = pool; pool = f; pool_n++; f = NULL; }

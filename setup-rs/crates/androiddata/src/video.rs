@@ -379,6 +379,24 @@ pub fn add_to_builtin_extra(
     Ok(Some(pid))
 }
 
+/// rebuild_in_builtin_extra: an existing Hidden/VideoDecodeAndroid (an earlier setup's) made again
+/// from this version's programs, in place (its path id); None if the file has none or no template.
+/// For pmu-dev vshader (testing a shader change on an installed port).
+pub fn rebuild_in_builtin_extra(sf: &mut SerializedFile, bt709: bool) -> Result<Option<i64>, Stop> {
+    let names = shader_names(sf)?;
+    let (Some(pid), Some(tp)) = (
+        names.iter().find(|(_, n)| n == NAME).map(|x| x.0),
+        names.iter().find(|(_, n)| n == TEMPLATE).map(|x| x.0),
+    ) else {
+        return Ok(None);
+    };
+    let t = build(&sf.read_typetree(tp)?, bt709)?;
+    let tt = sf.typetree_of(tp)?;
+    let data = sf.write_value(&tt, &t)?;
+    sf.set_raw(pid, data)?;
+    Ok(Some(pid))
+}
+
 /// map_shader: globalgamemanagers' ScriptMapper maps the name to the shader in
 /// unity_builtin_extra. Returns whether it changed.
 pub fn map_shader(

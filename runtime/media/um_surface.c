@@ -22,6 +22,7 @@
 #include "um_internal.h"
 
 #include <dlfcn.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -59,6 +60,29 @@ typedef int EGLint;
 #define EGL_IMAGE_PRESERVED_KHR 0x30D2
 #define EGL_TRUE 1
 #define EGL_NONE 0x3038
+#define EGL_NO_CONTEXT ((EGLContext)0)
+#define EGL_LINUX_DMA_BUF_EXT 0x3270
+#define EGL_WIDTH 0x3057
+#define EGL_HEIGHT 0x3056
+#define EGL_LINUX_DRM_FOURCC_EXT 0x3271
+#define EGL_DMA_BUF_PLANE0_FD_EXT 0x3272
+#define EGL_DMA_BUF_PLANE0_OFFSET_EXT 0x3273
+#define EGL_DMA_BUF_PLANE0_PITCH_EXT 0x3274
+#define EGL_DMA_BUF_PLANE1_FD_EXT 0x3275
+#define EGL_DMA_BUF_PLANE1_OFFSET_EXT 0x3276
+#define EGL_DMA_BUF_PLANE1_PITCH_EXT 0x3277
+#define EGL_YUV_COLOR_SPACE_HINT_EXT 0x327B
+#define EGL_SAMPLE_RANGE_HINT_EXT 0x327C
+#define EGL_YUV_CHROMA_HORIZONTAL_SITING_HINT_EXT 0x327D
+#define EGL_YUV_CHROMA_VERTICAL_SITING_HINT_EXT 0x327E
+#define EGL_ITU_REC601_EXT 0x327F
+#define EGL_ITU_REC709_EXT 0x3280
+#define EGL_YUV_NARROW_RANGE_EXT 0x3283
+#define EGL_YUV_CHROMA_SITING_0_EXT 0x3284
+#define EGL_SYNC_FENCE_KHR 0x30F9
+#define EGL_SYNC_FLUSH_COMMANDS_BIT_KHR 0x0001
+#define EGL_CONDITION_SATISFIED_KHR 0x30F6
+typedef void *EGLSyncKHR;
 
 static struct {
     int tried, ok;
@@ -72,6 +96,7 @@ static struct {
     void (*PixelStorei)(GLenum, GLint);
     void (*BindBuffer)(GLenum, GLuint);
     GLenum (*GetError)(void);
+    void (*Finish)(void);
     const GLubyte *(*GetString)(GLenum);
     void (*EGLImageTargetTexture2DOES)(GLenum, void *);
     EGLDisplay (*eglGetCurrentDisplay)(void);
@@ -79,6 +104,9 @@ static struct {
     EGLImageKHR (*eglCreateImageKHR)(EGLDisplay, EGLContext, GLenum, EGLClientBuffer, const EGLint *);
     int (*eglDestroyImageKHR)(EGLDisplay, EGLImageKHR);
     const char *(*eglQueryString)(EGLDisplay, EGLint);
+    EGLSyncKHR (*eglCreateSyncKHR)(EGLDisplay, GLenum, const EGLint *);
+    EGLint (*eglClientWaitSyncKHR)(EGLDisplay, EGLSyncKHR, EGLint, uint64_t);
+    int (*eglDestroySyncKHR)(EGLDisplay, EGLSyncKHR);
     void *(*eglGetProcAddress)(const char *);
     int es3;
 } gl;
@@ -109,8 +137,13 @@ static int gl_load(void)
     gl.eglDestroyImageKHR = gl.eglGetProcAddress ? gl.eglGetProcAddress("eglDestroyImageKHR") : NULL;
     if (!gl.eglCreateImageKHR) EG(eglCreateImageKHR);
     if (!gl.eglDestroyImageKHR) EG(eglDestroyImageKHR);
+    if (gl.eglGetProcAddress) {
+        gl.eglCreateSyncKHR = gl.eglGetProcAddress("eglCreateSyncKHR");
+        gl.eglClientWaitSyncKHR = gl.eglGetProcAddress("eglClientWaitSyncKHR");
+        gl.eglDestroySyncKHR = gl.eglGetProcAddress("eglDestroySyncKHR");
+    }
     GG(GetIntegerv); GG(BindTexture); GG(GenTextures); GG(DeleteTextures); GG(TexImage2D); GG(TexSubImage2D);
-    GG(TexParameteri); GG(PixelStorei); GG(BindBuffer); GG(GetError); GG(GetString);
+    GG(TexParameteri); GG(PixelStorei); GG(BindBuffer); GG(GetError); GG(GetString); GG(Finish);
     gl.EGLImageTargetTexture2DOES = gl.eglGetProcAddress ? gl.eglGetProcAddress("glEGLImageTargetTexture2DOES") : NULL;
 #undef EG
 #undef GG
@@ -144,7 +177,100 @@ struct um_surface {
     int detach;
     int dropped;
     uint64_t latched;
+    /* zero-copy: the latched decoder picture (its EGLImage on the external texture), and the ones before
+       it, given back once the GPU passed the fence made when they were replaced */
+    int zc;                     /* the latched picture is one (the matrix tells the shader) */
+    um_frame *zf;
+    EGLImageKHR zimg;
+    EGLDisplay zdpy;
+    struct retired { struct retired *next; um_frame *f; EGLImageKHR img; EGLDisplay dpy; EGLSyncKHR sync; } *ret;
+    int nret;
 };
+
+/* every retired picture whose fence passed (wait: until each has, up to 50 ms apiece) given back */
+static void reap(um_surface *s, int wait)
+{
+    for (struct retired **pp = &s->ret; *pp; ) {
+        struct retired *r = *pp;
+        int done = !r->sync;
+        if (r->sync)
+            done = gl.eglClientWaitSyncKHR(r->dpy, r->sync, EGL_SYNC_FLUSH_COMMANDS_BIT_KHR,
+                                           wait ? 50000000ull : 0) == EGL_CONDITION_SATISFIED_KHR;
+        if (!done && !wait) { pp = &r->next; continue; }
+        if (r->sync) gl.eglDestroySyncKHR(r->dpy, r->sync);
+        if (r->img) gl.eglDestroyImageKHR(r->dpy, r->img);
+        um_frame_put(r->f);
+        *pp = r->next;
+        free(r);
+        s->nret--;
+    }
+}
+
+/* the latched zero-copy picture replaced: given back after the GPU's work so far */
+static void retire_zc(um_surface *s)
+{
+    if (!s->zf) return;
+    struct retired *r = calloc(1, sizeof *r);
+    EGLSyncKHR sync = gl.eglCreateSyncKHR(s->zdpy, EGL_SYNC_FENCE_KHR, NULL);
+    if (!r || !sync) {                          /* no fence: the GPU drained first */
+        if (sync) gl.eglDestroySyncKHR(s->zdpy, sync);
+        free(r);
+        if (gl.Finish) gl.Finish();
+        gl.eglDestroyImageKHR(s->zdpy, s->zimg);
+        um_frame_put(s->zf);
+    } else {
+        r->f = s->zf; r->img = s->zimg; r->dpy = s->zdpy; r->sync = sync;
+        r->next = s->ret; s->ret = r; s->nret++;
+    }
+    s->zf = NULL; s->zimg = NULL;
+}
+
+/* a decoder's NV12 dma-buf picture as an EGLImage on the external texture: 0, or -1 (not importable) */
+static int latch_zc(um_surface *s, um_frame *f)
+{
+    EGLDisplay dpy = gl.eglGetCurrentDisplay();
+    static int checked;
+    if (!checked) {
+        checked = 1;
+        const char *x = gl.eglQueryString ? gl.eglQueryString(dpy, EGL_EXTENSIONS) : NULL;
+        if (!x || !strstr(x, "EGL_EXT_image_dma_buf_import")) { um_zerocopy_off("EGL has no EGL_EXT_image_dma_buf_import"); return -1; }
+        if (!gl.eglCreateSyncKHR || !gl.eglClientWaitSyncKHR || !gl.eglDestroySyncKHR || !strstr(x, "EGL_KHR_fence_sync")) {
+            um_zerocopy_off("EGL has no EGL_KHR_fence_sync"); return -1;
+        }
+    }
+    EGLint a[] = {
+        EGL_WIDTH, f->width, EGL_HEIGHT, f->height, EGL_LINUX_DRM_FOURCC_EXT, (EGLint)f->fourcc,
+        EGL_DMA_BUF_PLANE0_FD_EXT, f->dmabuf_fd, EGL_DMA_BUF_PLANE0_OFFSET_EXT, (EGLint)f->offset[0],
+        EGL_DMA_BUF_PLANE0_PITCH_EXT, (EGLint)f->pitch[0],
+        EGL_DMA_BUF_PLANE1_FD_EXT, f->dmabuf_fd, EGL_DMA_BUF_PLANE1_OFFSET_EXT, (EGLint)f->offset[1],
+        EGL_DMA_BUF_PLANE1_PITCH_EXT, (EGLint)f->pitch[1],
+        EGL_YUV_COLOR_SPACE_HINT_EXT, f->bt709 ? EGL_ITU_REC709_EXT : EGL_ITU_REC601_EXT,
+        EGL_SAMPLE_RANGE_HINT_EXT, EGL_YUV_NARROW_RANGE_EXT,
+        EGL_YUV_CHROMA_HORIZONTAL_SITING_HINT_EXT, EGL_YUV_CHROMA_SITING_0_EXT,
+        EGL_YUV_CHROMA_VERTICAL_SITING_HINT_EXT, EGL_YUV_CHROMA_SITING_0_EXT,
+        EGL_NONE };
+    while (gl.GetError() != GL_NO_ERROR) {}
+    EGLImageKHR img = gl.eglCreateImageKHR(dpy, EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT, NULL, a);
+    if (!img) { um_zerocopy_off("EGL refused the decoder's NV12 dma-buf"); return -1; }
+    gl.BindTexture(GL_TEXTURE_EXTERNAL_OES, s->tex);
+    gl.EGLImageTargetTexture2DOES(GL_TEXTURE_EXTERNAL_OES, img);
+    GLenum err = gl.GetError();
+    if (err != GL_NO_ERROR) {
+        gl.eglDestroyImageKHR(dpy, img);
+        char why[64]; snprintf(why, sizeof why, "binding the picture failed: GL error 0x%x", err);
+        um_zerocopy_off(why);
+        return -1;
+    }
+    gl.TexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    gl.TexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    gl.TexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    gl.TexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    retire_zc(s);
+    s->zf = f; s->zimg = img; s->zdpy = dpy;
+    static int logged;
+    if (!logged++) um_log("surface: zero-copy pictures (%dx%d NV12 dma-buf as an EGLImage)", f->width, f->height);
+    return 0;
+}
 
 /* GL objects of released surfaces, freed by the next update on a GL thread */
 static pthread_mutex_t zombie_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -178,6 +304,10 @@ void um_surface_unref(um_surface *s)
     pthread_mutex_unlock(&s->mu);
     if (left > 0) return;
     while (s->q) { um_frame *f = s->q; s->q = f->next; um_frame_put(f); }
+    if (s->zf || s->ret) {                     /* the GPU may still read them: after its fences */
+        if (s->zf) retire_zc(s);
+        reap(s, 1);
+    }
     if (s->src || s->img) {
         struct zombie *z = calloc(1, sizeof *z);
         if (z) {
@@ -322,6 +452,23 @@ int um_surface_update(um_surface *s)
         gl.es3 = v && strstr(v, "OpenGL ES ") && v[10] >= '3' ? 1 : -1;
     }
     free_zombies();
+    if (s->ret) reap(s, s->nret > 3);
+    if (f->dmabuf_fd >= 0) {
+        GLint bext0 = 0;
+        gl.GetIntegerv(GL_TEXTURE_BINDING_EXTERNAL_OES, &bext0);
+        int zr = latch_zc(s, f);
+        gl.BindTexture(GL_TEXTURE_EXTERNAL_OES, bext0);
+        if (zr == 0) {
+            s->zc = 1;
+            s->detach = 1;                      /* a copied picture after it binds its own image again */
+            UM_TRACE("surface %u: latched %lld us (%dx%d) zero-copy", s->tex, (long long)f->pts_us, f->width, f->height);
+            return 1;
+        }
+        um_frame_put(f);                        /* lost: the next pictures are copied */
+        return 0;
+    }
+    if (s->zf) retire_zc(s);
+    s->zc = 0;
     /* what the upload touches, to restore */
     GLint b2d = 0, bext = 0, align = 4, rowlen = 0, skiprows = 0, skippix = 0, pbo = 0;
     gl.GetIntegerv(GL_TEXTURE_BINDING_2D, &b2d);
@@ -369,12 +516,15 @@ void um_surface_matrix(um_surface *s, float m[16])
 {
     memset(m, 0, 16 * sizeof(float));
     float sx = 1, sy = 1;
-    if (s && s->pw > 0 && s->ph > 0) { sx = (float)s->w / s->pw; sy = (float)s->h / s->ph; }
+    if (s && s->pw > 0 && s->ph > 0 && !s->zc) { sx = (float)s->w / s->pw; sy = (float)s->h / s->ph; }
     m[0] = sx;
     m[5] = -sy;
     m[10] = 1;
     m[13] = sy;
     m[15] = 1;
+    /* a zero-copy picture: the external texture is the picture itself (the driver converts it to RGB),
+       told to the shader by frame coordinates 2 to the right (x 2 .. 3) */
+    if (s && s->zc) m[12] = 2;
 }
 
 int64_t um_surface_timestamp(um_surface *s) { return s ? s->ts_ns : 0; }

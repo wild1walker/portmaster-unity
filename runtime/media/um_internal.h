@@ -67,6 +67,10 @@ typedef struct {
     /* video as NV12 (Y + interleaved UV), from hardware decoders */
     int (*video_nv12)(void *codec, const uint8_t *y, int ys, const uint8_t *uv, int uvs, int width, int height,
                       int64_t pts_us);
+    /* video as a zero-copy frame (um_frame_dmabuf; pts in f->pts_us): 0 taken, 1 declined (the codec
+       writes into buffers, not a surface: the caller copies the picture instead), -1 an error (the
+       frame is put either way unless taken) */
+    int (*video_frame)(void *codec, um_frame *f);
     void *codec;
 } um_emit;
 

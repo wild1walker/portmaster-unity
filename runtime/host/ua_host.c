@@ -88,6 +88,7 @@ static char libdir[512];
 static char pj_package[256], pj_build_id[128], pj_apk[256], pj_version_name[128], pj_source[32], pj_unity[32];
 static char pj_scripting[16];                  // "mono": a Mono game on the IL2CPP player (mono64.c)
 static char pj_quality[256];                   // the quality step's caps, "msaa=0,pixel_lights=1,..." (quality.c)
+static int pj_video_zero_copy;                 // the port's video shader samples zero-copy pictures (media/um_surface.c)
 static int pj_compute_group;                   // the largest work group of the converter's split kernels (glhooks.c)
 static int pj_version_code, pj_min_sdk, pj_target_sdk, pj_gc_slice;
 static char pj_meta[4096];                      // "key=value;key=value"
@@ -172,6 +173,7 @@ static void read_package_json(const char *root)
     pj_gc_slice = json_int(js, "gc_time_slice_ms");
     json_str(js, "quality", pj_quality, sizeof pj_quality);
     pj_compute_group = json_int(js, "compute_group");
+    pj_video_zero_copy = json_int(js, "video_zero_copy");
 }
 
 // Build.VERSION.SDK_INT. Converted desktop data: 5.1 (API 22) (64-bit Android starts at API 21),
@@ -648,6 +650,8 @@ int main(int argc, char **argv)
     // glhooks.c -> the driver
     const so_shim *trace = gltrace_table();    // UA_GL_TRACE
     glhooks_set_compute_group(pj_compute_group);   // UA_COMPUTE_GROUP
+    // hardware-decoded video pictures straight to the GPU where the port's shader takes them (UM_ZEROCOPY=0: copied)
+    if (pj_video_zero_copy > 0) setenv("UM_ZEROCOPY", "1", 0);
     g_hook_shims = glhooks_table();            // UA_SHADER_DUMP/OVERRIDE, UA_COMPUTE_GROUP, UA_SWAP_INTERVAL
     int msaa = msaa_fix();                     // UA_MSAA_FIX: also a single-sampled window
     g_msaa_shims = msaafix_table(msaa, gltrace_wrapper);
