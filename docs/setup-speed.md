@@ -804,6 +804,7 @@ config> --target medium`, 2 h on the Mac) cut the textures step:
 |---|---|---|
 | the whole game, Mac (arm64 container, 2 CPUs) | 1720 s | 479 s (-72 %) |
 | the 80-texture sample, BattleXP G350 (over ssh, the idle governors; A B A B) | 79.0 / 84.0 s | 59.9 / 56.7 s (-30 %) |
+| the whole game, BattleXP G350 (over ssh, the idle governors; 8 chunks of about 470 MB, each without and with the guide in one hold, the order alternating) | 1770 s (29.5 min) | 1272 s (21.2 min, -28 %) |
 | the 80-texture sample, all texels (picdiff tex) | 34.212 dB | 34.259 dB |
 | the whole game, all texels | 35.350 dB | 35.404 dB |
 
