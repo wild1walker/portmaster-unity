@@ -673,7 +673,8 @@ and the sprites' pixels per unit, against the lines the port draws), and the blo
 Unity names square footprints only (4x4 - 12x12). Hollow Knight (1115 texels a height drawn at 360 lines: 0.33)
 is there already: 0.375 @ 6x6 beats 0.5 @ 8x8 and 0.25 @ 4x4 at the same bytes. Cuphead (720 texels a height
 drawn at 480: 0.67) magnifies its 0.375 @ 4x4 textures 1.8x: 0.75 @ 8x8 at the same memory is +4.6 dB on the
-screen (SSIM 0.967 -> 0.984), 0.5625 @ 8x8 +1.4 dB at 56 % of it; the texture step takes 2 - 5x as long. A
+screen (SSIM 0.967 -> 0.984), 0.5625 @ 8x8 +1.4 dB at 56 % of it, the same fps and memory on the handheld; but the
+texture step takes 5x (3.5x) as long on the G350, so Cuphead stays at 0.375 @ 4x4 until encoding gets cheaper. A
 per-texture choice (rate-distortion over the same set) bought 0.01 - 0.07 dB: not built. Without mipmaps
 (`mips = "drop"`) do not scale far above the screen's density: the texture aliases.
 
