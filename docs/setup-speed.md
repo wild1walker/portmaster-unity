@@ -814,7 +814,7 @@ picdiff counts: the crops show the same picture over the checkerboard). The guid
 (`setup/astc_guide_medium.bin`, `guide = "{setup}/astc_guide_medium.bin"`: patchscript replaces `{setup}`); levels it
 does not know (another build of the game) are searched at medium as before. With the port's Low answer
 (`textures.quality = "fast"`) the medium guide applies too (quality is not one of the guide's keys): Low then gives
-High's blocks, at the guided time, which is shorter than Low's was. With the guide, astc-encoder is 174 s of the Mac's
+High's blocks, at the guided time, which is shorter than Low's was. (Suggested: drop the High/Low texture question for Hollow Knight; kept as it is for now.) With the guide, astc-encoder is 174 s of the Mac's
 478 (2 cores), the files' opening and reading most of the rest.
 
 **Blasphemous (4x4 at full size, medium): not worth one.** Its guide (2455 levels, 6.0 M hard blocks, 2.1 MB) left
