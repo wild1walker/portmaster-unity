@@ -401,6 +401,33 @@ At start the log names the decoders (`[media] decoders: vp8 (libvpx-vp8), ...`);
 tracks and decoders. `umbench <file> [offset size]` (`runtime/media/out/umbench`, a device check)
 decodes a clip as fast as it goes and prints the cost per frame.
 
+### Hardware pictures without a copy (`UM_ZEROCOPY`)
+
+Where pmhwdec decodes on the video engine, the pictures can go to the GPU without the CPU copying them:
+each linear NV12 picture is lent as a dma-buf, `um_surface` imports it with
+`EGL_EXT_image_dma_buf_import` onto the clip's external texture, and an EGL fence returns it once
+the GPU has drawn it. `"video_zero_copy": 1` in `android_package.json` makes `ua_host` set
+`UM_ZEROCOPY=1`; `UM_ZEROCOPY_MAX` (default 3) is how many pictures may be out at once. Blasphemous
+on muOS with its 1080p clips at full size: 53-76 % of the pictures shown against 0.2-40 % with
+the copy, game fps 46-49 during a clip against about 52, same picture (SSIM 0.992-1.0). Halving the
+clips at setup (`video.on_hardware = "smaller"`) still shows more (about 90 %), so Blasphemous keeps it.
+
+A decoder closed with pictures still lent must close at once. Unity keeps the last picture on
+a surface it never draws again, so a decoder kept open until every picture came back held the
+video engine for good, and the next clip's decoder waited or fell back to libvpx: 60-223 s game
+hangs and `Timeout while trying to pause` in Blasphemous. The lent pictures stay valid after the close
+(the GPU's import holds its own dma-buf reference) and are freed when returned, never put back.
+The traces `pmhwdec: closed with N pictures still on the screen` (`UM_TRACE=1`) and
+`pmhwdec: one send took N ms` (always, over 500 ms) show it.
+
+Building: `host/build.sh` links `media/out/<arch>/libuamedia.a` but does not rebuild it; after
+a change in `runtime/media`, run `ARCH=arm64 bash media/build.sh` first (check with
+`strings host/out/arm64/ua_host | grep <new log text>`).
+
+Comparing pictures of a playing clip: screenshots at fixed times catch different pictures when
+two variants show different shares of the clip (a crossfade gave SSIM 0.67 with identical colours).
+Compare the same decoded picture (by its pts) instead.
+
 Profiling on the device (`UA_PROF`, the bench `tools/device/profbench.sh`): [profiling.md](profiling.md).
 Debugging on the device: `pmu-dev stacks <pid> [thread]` (each thread's syscall and the
 libunity return addresses on its stack; name them with `pmu-dev sym`), and gdb attaches to the
