@@ -436,7 +436,7 @@ their blocks could cut.
 
 **Not needed, or not the setup's**: the profile's 53 texture batches were the profiler's own (each
 a pmu run of six files, `TEXB`); the setups run the textures step in one pmu. GPU encoding: no gain
-at the same picture (worktree gpu-astc).
+at the same picture ([below](#gpu-encoding-with-a-cpu-fallback-2026-11-19-measured-not-worth-it)).
 
 ## Big textures with mip levels on every core (2026-11-25)
 
@@ -789,6 +789,46 @@ above.
   every core; the bundle's scratch files (`stream.new`, spilled nodes) are shared with the next file's.
 - *A whole setup in the container*: the arm64 container shares the Mac with other helpers' builds; its
   textures step times moved 2-8x between runs, so only its digests are used here.
+
+## GPU encoding with a CPU fallback (2026-11-19): measured, not worth it
+
+The idea: the handheld's Mali-G31 encodes ASTC with GPU-ASTC (JanTrueno's GLES 3.1 compute encoder with
+Knifethrower's PR #1, used with their permission; about 3 dB under astc-encoder's fast preset, ~20x pmu's CPU
+encode), every GPU block is decoded and measured against the source, and the blocks that miss pmu's error bar are
+encoded on the CPU as today. It was built (`pmu-gpu`, a glibc helper pmu talks to through pipes; `textures.gpu` /
+`PMU_GPU=1`; `PMU_GPU_COMPARE=<file>` for the error at a list of bounds) and measured; the code is commit 021d4f4 in the
+worktree gpu-astc, not merged: it does not pay.
+
+On the RG34XX-SP under muOS (Arm's driver r20p0), samples of Cuphead (56 levels, 8.26 M 4x4 blocks, 2.20 M hard,
+fast with the guide) and Hollow Knight (78 levels, 6x6 at 0.375, medium, 223 k hard blocks): the hard blocks whose
+GPU encoding is within each bound (summed squared error for 16 texels), and what keeping them does to the textures:
+
+| bound | Cuphead: hard blocks kept | worst texture | textures worse | Hollow Knight: kept | worst texture | worse |
+|---|---|---|---|---|---|---|
+| 0 (exact) | 3 blocks | 0 | 0 / 56 | 5.4 % | 0 | 0 / 78 |
+| 4 | 0.2 % | -0.00004 dB | 16 / 56 | 12.5 % | -0.011 dB | 6 / 78 |
+| 16 | 0.5 % | -0.0005 dB | 7 / 56 | 15.0 % | -0.043 dB | 8 / 78 |
+| 64 (the guided pass's own bound) | 1.9 % | -0.145 dB | 9 / 56 | 18.9 % | -0.176 dB | 22 / 78 |
+| 128 | 8.3 % | -1.23 dB | 49 / 56 | 21.0 % | -0.296 dB | 47 / 78 |
+| 256 | 18.0 % | -4.36 dB | 54 / 56 | 23.5 % | -0.827 dB | 65 / 78 |
+
+The textures step on the samples, each run from a cool handheld:
+
+| | CPU only | GPU, bound 0 | GPU, bound 64 |
+|---|---|---|---|
+| Cuphead | 184 s (astc-encoder 68.9 s) | 219 s (3 blocks kept; the GPU 18.0 s, decoding and checking its blocks 10.9 s) | |
+| Hollow Knight | 71 s (astc-encoder 85.3 s over the workers) | 74 s | 74 s (astc-encoder 84.8 s) |
+
+Why: the guided pass already writes every block a one-line fit gets within its bound, and the guide gives each hard
+block the cheapest astc-encoder tier that reaches the preset; what is left is hard for GPU-ASTC too (its
+two-partition and dual-plane searches are narrower). The blocks the GPU does get right are the cheap ones, which
+astc-encoder finishes fastest anyway: taking 19 % of Hollow Knight's hard blocks away saved 0.5 s of 85 s. The GPU is
+fast (Cuphead's 2.2 M hard blocks in 18 s), but replacing the encoder outright costs 1 - 4 dB on the worst textures.
+
+The BattleXP G350 (dArkOS, the min-spec handheld) cannot use it at all: Arm's GBM driver offers no EGL display
+without the screen, and opening the GBM render node (`/dev/dri/renderD128`, `DRM_IOCTL_SET_VERSION`) oopsed its
+Rockchip 4.4 kernel and left the helper unkillable until a power cycle. So the min-spec handheld encodes on the CPU
+in any case, and setup time has to come from the CPU path (guides, a direct fit of more blocks, fewer texels).
 
 ## Our own encoder and container against astc-encoder and LZ4 (2026-11-28)
 
