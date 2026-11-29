@@ -1423,3 +1423,17 @@ where the frame-time exit used to collect after them. Bullet Hell and the Forge 
 BattleXP G350 through ES from a fresh setup: Breach 57.7 fps; the Keep 37.6 fps with no collection in its fight (the
 arrival's 4.8 MB forgotten 5 s after the load); the Forge 37.5 fps and 153 MB available; Bullet Hell 29.7 fps, 162 MB;
 no frame of the fights waited on the disk (UA_STALL_TRACE).
+
+### Boehm's parallel marking: crashes on 2017.4 (FastCopy null read) (2026-11-29)
+
+A full collection stops the world for its mark; on Enter the Gungeon's floors that is about 4 ms per MB of
+pointer-holding live heap on muOS's H700 and 5 ms on the BattleXP G350 (GC_PRINT_STATS: 83 - 105 MB in use, 333 - 422 ms
+on muOS; 438 - 523 ms on the G350), and a boss fight that allocates about 25 MB since the floor's arrival collects in
+it (the Keep's boss: 506 ms on the G350). Unity's players build bdwgc without parallel marking. `build-mono.sh`'s
+`MONO64_PARALLEL_MARK=1` builds 2017.4 with it (Mono's `--enable-parallel-mark` does not reach external/bdwgc, which
+Mono's make builds: the switch adds `-DPARALLEL_MARK` to its flags; `GC_mark_thread` and `GC_help_marker` are then in).
+With `GC_MARKERS=4` the game stops 4 frames after the start on muOS: SIGSEGV (a read at 0x2c) in
+`ves_icall_System_Array_FastCopy` on UnityMain, twice in two launches; the same runtime without the define runs.
+Not usable as it is: Unity's bdwgc fork and Mono 2017.4's collector glue (thread registration, thread-local
+allocation) would need work first. The other route is a smaller live heap (the census, below).
+

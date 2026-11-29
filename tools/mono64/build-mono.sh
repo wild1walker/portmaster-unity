@@ -73,6 +73,13 @@ cp "$D/.fetched" "$W/out/$B/SOURCE.txt"         # which commits the libraries we
 # minutes on 8 cores. The images it compiles load in the plain runtime (same sources: same version).
 # (MONO64_RUNTIME_VOLUME: another docker volume for the build tree, or an absolute path: a folder of the host)
 VOL=${MONO64_RUNTIME_VOLUME:-ua-mono64}; OUT=$W/out/$B; LLVMCONF=; LLVMDIR=
+# MONO64_PARALLEL_MARK=1 (a measurement; CRASHES ON 2017.4: FastCopy null read, below): Boehm's parallel marking (--enable-parallel-mark: marker threads share a
+# collection's mark work; GC_MARKERS=<n> at run time sets how many) in a build tree of its own (VOL ua-mono64-pm,
+# <work>/out/<branch>-pm). Unity's players build without it. 2017.4 (2026-11-29): built (GC_mark_thread, GC_help_marker
+# in), but Enter the Gungeon stops 4 frames in with a SIGSEGV in ves_icall_System_Array_FastCopy (GC_MARKERS=4, muOS):
+# not usable as is (docs/mono-arm64.md).
+PM=--disable-parallel-mark
+if [ "${MONO64_PARALLEL_MARK:-0}" = 1 ]; then PM=--enable-parallel-mark; VOL=${MONO64_RUNTIME_VOLUME:-ua-mono64-pm}; OUT=$W/out/$B-pm; mkdir -p "$OUT"; fi
 case "$VOL" in /*) mkdir -p "$VOL" ;; esac
 if [ "${MONO64_LLVM:-0}" = 1 ]; then
   VOL=ua-mono64-llvm; OUT=$W/out/$B-llvm; mkdir -p "$OUT"; cp "$D/.fetched" "$OUT/SOURCE.txt"
@@ -194,6 +201,8 @@ if [ "$(cat .ua-patchset 2>/dev/null)" != "$WANT$WANTSUM" ]; then
   echo "$WANT$WANTSUM" > .ua-patchset
   rm -f mono/mini/.libs/libmonobdwgc-2.0.so* mono/mini/.libs/libmonoboehm-2.0.so* mono/mini/libmono*-2.0.la
 fi
+# (MONO64_PARALLEL_MARK: bdwgc is built by the Mono make with these flags, not by its own configure: the define)
+[ "'"${MONO64_PARALLEL_MARK:-0}"'" = 1 ] && GCFLAGS="$GCFLAGS -DPARALLEL_MARK"
 case "$WANT" in *managed-alloc*) [ $B = unity-2017.4-mbe ] && GCFLAGS="$GCFLAGS -DTHREAD_LOCAL_ALLOC" ;; esac
 # --- (end of the source patches)
 if [ "$(cat .ua-gcflags 2>/dev/null)" != "$GCFLAGS" ]; then
@@ -207,7 +216,7 @@ GC=--enable-boehm; grep -q "AC_ARG_ENABLE(bdwgc" configure.ac && GC=--disable-bo
 if [ ! -f config.status ]; then
   NOCONFIGURE=1 ./autogen.sh > /out/autogen.log 2>&1 || { tail -30 /out/autogen.log; exit 1; }
   ./configure --prefix=/b/$B-inst --host=aarch64-pc-linux-gnu --disable-mcs-build --with-mcs-docs=no \
-    --with-glib=embedded --disable-nls --disable-btls --with-monotouch=no --disable-parallel-mark \
+    --with-glib=embedded --disable-nls --disable-btls --with-monotouch=no '"$PM"' \
     --with-sgen=no $GC '"$LLVMCONF"' > /out/configure.log 2>&1 || { tail -40 /out/configure.log; exit 1; }
 fi
 : > /out/make.log
