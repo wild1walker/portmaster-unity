@@ -790,6 +790,43 @@ above.
 - *A whole setup in the container*: the arm64 container shares the Mac with other helpers' builds; its
   textures step times moved 2-8x between runs, so only its digests are used here.
 
+## ASTC guides for every port (2026-11-29)
+
+An ASTC guide (above, "ASTC guide files") records on a PC, for each hard block of each texture level, the cheapest
+astc-encoder tier that reaches the target preset's error; the setup then encodes each hard block at that tier only.
+Until now only Cuphead shipped guides (4x4 fast and medium). Measured for the others:
+
+**Hollow Knight (6x6 at 0.375, medium): ships one.** The guide for the whole game (GOG's Linux build: 3481 texture
+levels, 4.0 M hard blocks, 1.55 MB; `pmu-dev astc-guide <Data> astc_guide_medium.bin --config <the port's convert
+config> --target medium`, 2 h on the Mac) cut the textures step:
+
+| | without the guide | with it |
+|---|---|---|
+| the whole game, Mac (arm64 container, 2 CPUs) | 1720 s | 479 s (-72 %) |
+| the 80-texture sample, BattleXP G350 (over ssh, the idle governors; A B A B) | 79.0 / 84.0 s | 59.9 / 56.7 s (-30 %) |
+| the 80-texture sample, all texels (picdiff tex) | 34.212 dB | 34.259 dB |
+| the whole game, all texels | 35.350 dB | 35.404 dB |
+
+Per texture over the whole game: 10 of 3432 textures lower by more than 0.01 dB, 2 by more than 0.1 (worst
+`sharedassets21` 5: 52.29 -> 51.97 dB, `sharedassets190` 2: 30.49 -> 30.37 dB); 206 have a lower worst 1 % of blocks,
+the largest drops in fully transparent blocks (RGB under alpha 0, which the encoder's alpha weighting ignores and
+picdiff counts: the crops show the same picture over the checkerboard). The guide is the port's
+(`setup/astc_guide_medium.bin`, `guide = "{setup}/astc_guide_medium.bin"`: patchscript replaces `{setup}`); levels it
+does not know (another build of the game) are searched at medium as before. With the port's Low answer
+(`textures.quality = "fast"`) the medium guide applies too (quality is not one of the guide's keys): Low then gives
+High's blocks, at the guided time, which is shorter than Low's was. With the guide, astc-encoder is 174 s of the Mac's
+478 (2 cores), the files' opening and reading most of the rest.
+
+**Blasphemous (4x4 at full size, medium): not worth one.** Its guide (2455 levels, 6.0 M hard blocks, 2.1 MB) left
+the step where it was (Mac, 4 CPUs: 1273 s without, 1385 s with): 70 % of its blocks are one colour and 21 % fitted
+by the guided pass, so the hard blocks are 9 % and the step's time is in decoding, reading and writing 5.3 GB of
+textures.
+
+**Cuphead** keeps its guides; Enter the Gungeon converts only its readable textures (4x4): not measured.
+
+The rule from this: a guide pays where the hard blocks are the cost, i.e. at 5x5 and larger footprints (no direct
+fit) and at medium; at 4x4 the guided pass already writes most blocks.
+
 ## GPU encoding with a CPU fallback (2026-11-19): measured, not worth it
 
 The idea: the handheld's Mali-G31 encodes ASTC with GPU-ASTC (JanTrueno's GLES 3.1 compute encoder with
