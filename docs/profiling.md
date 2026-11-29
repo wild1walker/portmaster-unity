@@ -2266,6 +2266,36 @@ Why: Unity's `CappedSemaphore::Signal` already counts its waiting workers and po
 bionic's single wake-all became one wake per post: the same threads were woken, in more calls, at the same cost.
 The code stays on branch `cupg350` (89955e4), not on main.
 
+**The swap wall and `UA_PRESENT_THREAD=full` (2026-11-29, not a default yet).** In the boss, UnityMain is blocked 40 % of
+the time in `GfxDeviceClient::BeginFrame`, waiting for the render thread. The render thread is blocked about 35 % of its
+time in `SDL_GL_SwapWindow`, where Mali's GBM driver waits for the GPU (the wall `UA_PRESENT_THREAD` fixed for Hollow
+Knight). `CompleteFenceInternal` on UnityMain is a job wait, not this. Cuphead draws at the panel's own 640x480, so it
+gets a present thread only with `full` (Unity's frame copied 1:1, nearest). G350, A B and B A, `[fps]` lines over
+level frames 300 - 900:
+
+| | off | `UA_PRESENT_THREAD=full` |
+|---|---|---|
+| boss, fps | 37.0, 37.2 | 46.0, 47.1 |
+| boss, frame p50 / p90 | 26.6 / 30.9 ms | 20.8 / 27.5 ms |
+| run-and-gun, fps | 35.6, 35.3 | 36.7, 37.1 |
+| GPU load | 41 - 51 % | 57 - 71 % |
+| Mali memory; lowest MemAvailable | 217 MB; 268 MB (boss) | +10 - 13 MB; about 20 MB lower |
+
+The picture:
+- The window shows Unity's frame unchanged: a window screenshot (`wshot`) equals Unity's (`shot`) in every run.
+- But Unity's own frames change in run-and-gun: 10 - 68 pixels a frame (at most 0.02 %), each off by 1 in a single
+  channel, in 2 - 3 pixel clusters over the game area. SSIM (luma, 7x7) is 0.9999996 - 1.0000000. The change is the
+  same in every run.
+- Ruled out: the formats (the window's EGL config is RGBA 8888, the present thread's framebuffer a GL_RGBA8 texture,
+  neither sRGB) and dithering. `UA_GL_DITHER=0` (branch `cupg350`, a measurement: GL_DITHER off on Unity's contexts)
+  leaves the window path's frames as they were, and the present thread's still differ by the same pixels. Which pass
+  rounds differently is not found.
+- The boss's frames differ from frame 60 under `full`, also with no input at all in the level: a foreground plant
+  shows at frame 60 in one and not the other, and the genie's projectiles are elsewhere by frame 600. Off runs with
+  input already split into two outcomes the same way. So the level's replay follows wall-clock frame pacing, which
+  `CUPHEAD_TEST_DETERMINISTIC` (1/60 s of game time a frame) does not cover. Until the replay is identical under any
+  pacing, gameplay identity under `full` is not shown, and it is not a default.
+
 **The picture check on these two levels.** Two things are not deterministic, and the comparison (cupg350's
 `piccmp.py`) allows exactly these:
 - **Platforming_Level_1_2.** Cuphead stands still in the deterministic hold. The edge of an animated foreground leaf
