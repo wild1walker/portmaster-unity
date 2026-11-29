@@ -2220,6 +2220,63 @@ of the route itself, every 5 s by wall clock, from title to the results screen: 
 "screen bugs" during these runs was another handheld's test (the Knulli's, whose bundles had been built for the
 Mac). Every timed run since carries the 8 fixed frames, compared pixel for pixel against the A run's.
 
+### Cuphead 64-bit on the G350: where the frame goes, and two misses (2026-11-29)
+
+The same 64-bit route as above on the BattleXP G350 (dArkOS, RK3326, 4x A35, Mali-G31, 640x480): census2's APK and
+libraries with the RC's main OBB, in a test folder. Every run was launched by EmulationStation (a test entry, so
+under dArkOS's own `perfmax performance`), silent, `CUPHEAD_TEST_DETERMINISTIC=1` with the 8 fixed level frames, and
+the menu presses driven from the log. Level frames 300 - 900 are the plain window: per-thread CPU from `/proc`,
+GPU load each second, the `[fps]` lines. `UA_PROF=200` runs for 20 s from frame 900. origin/main 3480e92.
+
+| | G350 run-and-gun (Platforming_Level_1_2) | G350 boss (FlyingGenie) | muOS, the same deterministic run-and-gun |
+|---|---|---|---|
+| fps | 37.9 | 36.1 | 58.3 |
+| frame p50 / p90, frames over 50 ms | 26.6 / 33.5 ms, 5 | 25.6 / 30.7 ms, 2 | — |
+| UnityMain CPU, ms a frame | 20.7 | 12.6 | ~17.5 (on a CPU 87.7 %) |
+| render thread, ms a frame | 13.6 | 14.0 | — |
+| FMOD mixer / job workers, ms a frame | 16.0 / 4.1 | 11.7 / 4.0 | — |
+| GPU load | 59 % | 46 % | — |
+| lowest MemAvailable, rss, Mali | 325 MB, 523 MB, 146 MB | 258 MB, 591 MB, 217 MB | — |
+| SoC, highest | 80 C | 80.8 C | ~76 C |
+| UnityMain's largest areas, ms | animation 5.3, waits 3.9, cameras 3.2, coroutines 3.1, Update 3.0, FixedUpdate 2.8, 2D step 2.4 | waits 11.4, cameras 3.2, animation 3.2 | animation 4.5, Update 1.9, FixedUpdate 1.8, 2D step 1.7 |
+
+Run-and-gun is held by UnityMain. The boss is held by the hand-off: UnityMain waits for the render thread
+(`CompleteFenceInternal`, ~2 ms a frame) and the render thread sleeps ~40 % of the time. One item is the G350's own:
+the futex wake under `Semaphore::Signal` (`JobQueue::ScheduleGroup` -> `CappedSemaphore::Signal` -> `sem_post`)
+costs UnityMain 2.0 ms a frame in run-and-gun and 2.7 ms in the boss. That is 8.5 and 17.7 % of its on-CPU samples;
+on muOS it is about 4 %. A CPU-only probe on the G350 measured the waker's cost: 11 us to wake one sleeping thread,
+29 - 32 us to wake three.
+
+**Miss: `UA_FUTEX_SPIN=50`.** Run-and-gun 37.9 -> 34.4 fps, boss 36.1 -> 36.6, the frames identical. The watching
+workers take cores from UnityMain, the render thread and the mixer, and `Semaphore::Signal`'s share grew.
+
+**Miss: `UA_SEM_WAKE` (one sleeper woken a post).** bionic's `sem_post` (and our copy of it) wakes every thread asleep
+on the word, because the word keeps no count of them. `UA_SEM_WAKE` counted the sleepers in sem_t's first reserved
+word, so that a post wakes one. It was exact: tokens and results were bionic's, `check` found 0 lost wakeups in about
+1 M posts on the G350, and a model test of the job queue's pattern passed. But it gave no gain:
+
+| | off | `UA_SEM_WAKE=1` |
+|---|---|---|
+| run-and-gun, fps over level frames 300 - 900 | 36.1, 34.8 | 36.0, 34.7 |
+| the same, UnityMain ms a frame | 21.8, 23.0 | 22.0, 23.1 |
+| boss, fps (`[fps]` lines) | 36.2, 37.0, 37.1 | 36.8, 37.0 |
+| `Semaphore::Signal`, share of UnityMain's samples (boss) | 14.9 - 18.1 % | 16.3 - 17.2 % |
+
+Why: Unity's `CappedSemaphore::Signal` already counts its waiting workers and posts once per worker it releases.
+bionic's single wake-all became one wake per post: the same threads were woken, in more calls, at the same cost.
+The code stays on branch `cupg350` (89955e4), not on main.
+
+**The picture check on these two levels.** Two things are not deterministic, and the comparison (cupg350's
+`piccmp.py`) allows exactly these:
+- **Platforming_Level_1_2.** Cuphead stands still in the deterministic hold. The edge of an animated foreground leaf
+  over the rock right of the tree hollow (screen box (510,350) - (572,398) at 640x480) has 2 - 6 pixels that differ
+  by 1 in about one run in six, also between two runs of the same build. A frame passes if at most 8 pixels differ,
+  all inside that box and none by more than 1; anything else fails.
+- **FlyingGenie.** The run has two outcomes. Each repeats bit for bit, and runs of the same build land in either
+  (switch off: two runs in one, one in the other; on: one in each; `check`: both runs in the second). They part at frame 60
+  around the player's plane: the first input seems to reach the level one frame apart. The press log is the same
+  in every run. A boss run passes only if it equals one of the two outcomes exactly.
+
 ### The 32-bit-only hooks on the 64-bit players (2026-11-28)
 
 When armhf went (tag `last-armhf`), eight libunity speedups went with it because their rows were only for the ARMv7
