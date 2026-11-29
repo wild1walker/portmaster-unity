@@ -110,15 +110,34 @@ static long mem_total_kb(void)
 }
 
 // ---- egl_host_display callbacks (Unity's threads) ----------------------------------------------
+// UA_GL_DITHER=0|1 (a measurement, unset: GLES's own default, dithering on): GL_DITHER set on each of Unity's
+// contexts as it is made current (Unity never changes it). For the 1-LSB differences between Unity's frames drawn
+// into the window surface and into the present thread's renderbuffer (docs/profiling.md, Cuphead on the G350).
+static void set_dither(void *ctx)
+{
+    static int want = -2;
+    static void (*en)(unsigned), (*dis)(unsigned);
+    if (want == -2) {
+        const char *e = getenv("UA_GL_DITHER");
+        want = e && *e ? atoi(e) != 0 : -1;
+        en = (void (*)(unsigned))SDL_GL_GetProcAddress("glEnable"); dis = (void (*)(unsigned))SDL_GL_GetProcAddress("glDisable");
+        if (want >= 0) fprintf(stderr, "[display] UA_GL_DITHER=%d: GL_DITHER %s on Unity's contexts\n", want, want ? "on" : "off");
+    }
+    if (want < 0 || !ctx || !en || !dis) return;
+    (want ? en : dis)(0x0BD0);
+}
 static int sdl_make_current(void *user, void *ctx)
 {
     (void)user;
     if (g_pt) {                                 // the window is the present thread's: Unity's context without a surface
         if (!E.MakeCurrent(g_dpy, NULL, NULL, ctx)) return -1;
         glpresent_made_current(ctx);
+        set_dither(ctx);
         return 0;
     }
-    return SDL_GL_MakeCurrent(g_win, (SDL_GLContext)ctx);   // NULL: release (SDL then forgets the window)
+    int r = SDL_GL_MakeCurrent(g_win, (SDL_GLContext)ctx);   // NULL: release (SDL then forgets the window)
+    if (r == 0) set_dither(ctx);
+    return r;
 }
 
 static int sdl_swap(void *user)
