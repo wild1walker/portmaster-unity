@@ -818,6 +818,23 @@ does not know (another build of the game) are searched at medium as before. With
 High's blocks, at the guided time, which is shorter than Low's was. (Suggested: drop the High/Low texture question for Hollow Knight; kept as it is for now.) With the guide, astc-encoder is 174 s of the Mac's
 478 (2 cores), the files' opening and reading most of the rest.
 
+The whole setup and the game from it, on the RG34XX-SP (Knulli; the release candidate's setup as the launcher runs it,
+TEXTURE_QUALITY=medium, A without and B with the guide, each from the same copy of GOG's game folder, run in slices of
+at most 13 minutes that the setup continues; the times from patchlog.txt's own clock): the whole setup 25.0 -> 19.7 min,
+the conversion 18.9 -> 13.7 min, the packing 6.0 / 5.9 min, the lowest MemAvailable 588 / 551 MB. Then the game from each,
+the City of Tears save continued (profrun.sh, A1 B1 A2 B2 in one hold, each from 50 C, two screenshots at fixed points):
+
+| run | fps | frames over 50 ms | scene load | rss | lowest MemAvailable | hottest | log errors |
+|---|---|---|---|---|---|---|---|
+| A1 / A2 (no guide) | 58.29 / 58.08 | 0 / 0 | 4251 / 4973 ms | 579 / 576 MB | 322 / 324 MB | 70 / 71 C | 8 / 8 (the same lines) |
+| B1 / B2 (the guide) | 58.37 / 58.23 | 0 / 0 | 4258 / 4834 ms | 580 / 577 MB | 324 / 323 MB | 71 / 71 C | 8 / 8 |
+
+The picture: the bar set before the comparison was the game's own run-to-run noise, A1 against A2 (the scene moves:
+particles around the bench): SSIM 0.9932 / 0.9916, 38.8 / 37.7 dB; B1 against B2 0.9934 / 0.9908. A against B at the
+same points: A1-B1 0.9951 / 0.9958, A2-B2 0.9971 / 0.9937, A1-B2 0.9926 / 0.9915, A2-B1 0.9927 / 0.9893: within the noise
+(the lowest pair as low as B1-B2's own). The worst region of every pair is the same: the moving light particles at the
+bench (crops: /Volumes/Unity3/work/texfmt/kn/hk/pic/cmp-*/worst-crop.png); no block anywhere shows.
+
 **Blasphemous (4x4 at full size, medium): not worth one.** Its guide (2455 levels, 6.0 M hard blocks, 2.1 MB) left
 the step where it was (Mac, 4 CPUs: 1273 s without, 1385 s with): 70 % of its blocks are one colour and 21 % fitted
 by the guided pass, so the hard blocks are 9 % and the step's time is in decoding, reading and writing 5.3 GB of
