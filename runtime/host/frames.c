@@ -311,6 +311,7 @@ static void on_swap(void *ctx)
         int m = n < MAX_WIN ? n : MAX_WIN;
         qsort(g_win, m, sizeof g_win[0], cmp_float);
         float p99 = g_win[(int)(m * 0.99) < m ? (int)(m * 0.99) : m - 1];
+        float p50 = g_win[m / 2], p90 = g_win[(int)(m * 0.90) < m ? (int)(m * 0.90) : m - 1];
         if (!mono_gc_count)                   // once Unity has loaded Mono (never loads it here)
         {
             void *h = mono_runtime_lib();
@@ -326,9 +327,9 @@ static void on_swap(void *ctx)
         if (fbdev_take_stats(&shown_avg, &shown_max, &waited, &queued) > 0)
             snprintf(shown, sizeof shown, ", shown %.1f avg / %.1f worst ms after the swap (%d buffers, queue %.1f, gate %.1f ms a frame)",
                      shown_avg, shown_max, fbdev_buffers(), queued / n, waited / n);
-        fprintf(stderr, "[fps] %.1f fps, frame %.1f avg / %.1f p99 / %.1f worst ms, late %d hitch %d, gc %d heap %lld MB (%d frames, %d total, %.0f s) rss %ld MB%s\n",
+        fprintf(stderr, "[fps] %.1f fps, frame %.1f avg / %.1f p99 / %.1f worst ms, late %d hitch %d, gc %d heap %lld MB (%d frames, %d total, %.0f s) rss %ld MB%s, p50 %.1f p90 %.1f ms\n",
                 n / sum, 1000 * sum / n, p99, 1000 * worst, late, hitch, gc_prev >= 0 && gc >= 0 ? gc - gc_prev : 0,
-                mono_heap ? (long long)(mono_heap() >> 20) : -1LL, n, total, t - g_t_start, rss_pages * (sysconf(_SC_PAGESIZE) >> 10) >> 10, shown);
+                mono_heap ? (long long)(mono_heap() >> 20) : -1LL, n, total, t - g_t_start, rss_pages * (sysconf(_SC_PAGESIZE) >> 10) >> 10, shown, p50, p90);
         gc_prev = gc;
         t0 = t; sum = 0; worst = 0; n = 0; late = 0; hitch = 0;
     }
