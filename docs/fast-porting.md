@@ -99,4 +99,8 @@ uptime went back (and undoes its ES settings from its own record).
 The second hold (pong again, screenshots only in the warm-up): A1 and B1 60.3 fps, p90 16.8 ms, no
 frame over 50 ms, pictures the same as A1's; the G350 restarted during B2 again (as in the first
 hold), so on the G350 the third EmulationStation launch of a hold has now restarted the handheld
-twice: open, not run again until it is understood.
+twice. Both hangs came 4 s after the second run's game ended, when the third run restarted ES
+(gap64hunt's synced logger; nothing in the kernel log, no persistent journal or pstore). With gap64's
+pattern (ES started once a hold, one A a run, perfnorm plus 20 s between runs) the third hold ran
+A1 B1 B2 A2 whole: 60.2 - 60.3 fps, p90 16.8 ms, 0 frames over 50 ms, every picture the same as A1's,
+the copy deleted and ES put back.
