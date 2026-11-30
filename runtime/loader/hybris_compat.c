@@ -236,6 +236,8 @@ static int bionic_signalfd(int fd, const bionic_sigset_t *set, int flags) { sigs
 #define BSEM_MINUS_ONE 0xfffffffeu
 #define BSEM_VALUE_MAX 0x3fffffff
 #define BSEM_VAL(w) ((int)(w) >> 1)
+#define BSEM_SLEEPERS(w) ((atomic_uint *)(w) + 1)   /* bionic arm64 sem_t: the first of its three reserved words */
+#define BSEM_PENDING(w) ((atomic_uint *)(w) + 2)    /* the second: UA_SEM_WAKE=handoff's wakes in flight */
 static int bsem_futex(atomic_uint *w, int op, unsigned val, const struct timespec *t, int bits)
 {
     if (!(atomic_load_explicit(w, memory_order_relaxed) & BSEM_SHARED)) op |= FUTEX_PRIVATE_FLAG;
@@ -269,10 +271,89 @@ static int bsem_trydec(atomic_uint *w)  /* old value; decrements only a positive
 static int bionic_sem_init(void *s, int pshared, unsigned v)
 {
     if (v > BSEM_VALUE_MAX) { errno = EINVAL; return -1; }
+    atomic_store(BSEM_SLEEPERS(s), 0);
+    atomic_store(BSEM_PENDING(s), 0);
     atomic_store((atomic_uint *)s, (v << 1) | (pshared ? BSEM_SHARED : 0));
     return 0;
 }
 static int bionic_sem_destroy(void *s) { (void)s; return 0; }
+/* UA_SEM_WAKE=1|check|toggle:<s>|0 (default on; docs/runtime.md, docs/profiling.md "Cuphead 64-bit on the G350"):
+ * a post wakes one sleeper, not all of them. bionic's semaphore keeps no count of its sleepers ("-1" only says
+ * "0 with waiters"), so its sem_post wakes every thread asleep on the word (INT_MAX), and all but one find the
+ * value 0 again and go back to sleep. Unity 2017.4's job queue (CappedSemaphore::Signal -> Semaphore::Signal(n))
+ * posts exactly once per worker it means to release, so each job group it schedules woke all its sleeping
+ * workers; on the G350 (kernel 4.4, A35) the waker pays ~10 us per thread woken (11 us for one, 30 for three).
+ * With it each waiter counts itself in the semaphore's first reserved word (bionic's arm64 sem_t is 16 bytes, the
+ * three words after the value unused; our sem_init zeroes it, zeroed memory is a count of 0) before it marks the
+ * word and sleeps, and leaves after it took a token. A post wakes one thread iff a thread is counted (the post's
+ * add and the count's read against the waiter's count and its own read of the word are both seq_cst RMWs or
+ * loads: a waiter the post does not see sees the post's token). A take that leaves 0 while other waiters are
+ * counted leaves "-1" (waiters), as a sleeper's own mark would, so a thread asleep always has either the mark or a
+ * wake in flight. Tokens and every call's result are bionic's: only how many threads the kernel wakes changes.
+ * check: as 1, but sleeps end after 100 ms: a sleeper whose word holds a token then is a lost wakeup (counted,
+ * must stay 0); toggle:<s>: posts alternate between this and bionic's wake-all every <s> seconds (the counts are
+ * kept either way); handoff (and handoff,check): a post wakes one only when no wake is already in flight, and the
+ * woken thread wakes what the tokens left need (bsem_handoff below). [sem] lines every 10 s with UA_SEM_WAKE set. */
+static int g_sem_wake;                       /* 0 bionic's, 1 one per post, 2 check, 3 toggle */
+static int g_sem_handoff;                    /* UA_SEM_WAKE=handoff (with g_sem_wake 1, or 2 for handoff,check) */
+static double g_sem_toggle_s;
+static atomic_ullong g_sw_posts, g_sw_wake1, g_sw_wakeall, g_sw_none, g_sw_lost, g_sw_tmo, g_sw_last_log;
+static atomic_ullong g_sw_handed, g_sw_hwakes, g_sw_hwoke;   /* handoff: posts that left their wake to one in flight; hand-off wakes, threads */
+static double sw_now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec * 1e-9; }
+static void sem_wake_init(void)
+{
+    const char *e = getenv("UA_SEM_WAKE");
+    if (!e || !*e || !strcmp(e, "0")) return;           /* (off until measured) */
+    if (!strcmp(e, "1") || !strcmp(e, "one")) g_sem_wake = 1;
+    else if (!strcmp(e, "check")) g_sem_wake = 2;
+    else if (!strcmp(e, "handoff")) { g_sem_wake = 1; g_sem_handoff = 1; }
+    else if (!strcmp(e, "handoff,check")) { g_sem_wake = 2; g_sem_handoff = 1; }
+    else if (!strncmp(e, "toggle:", 7) && atof(e + 7) > 0) { g_sem_wake = 3; g_sem_toggle_s = atof(e + 7); }
+    else { fprintf(stderr, "[sem] UA_SEM_WAKE=%s: not 1, check, handoff, handoff,check or toggle:<s>; off\n", e); return; }
+    fprintf(stderr, "[sem] UA_SEM_WAKE=%s: %s\n", e, g_sem_handoff
+            ? "a post wakes one counted sleeper unless a wake is already in flight; the woken thread wakes the sleepers the tokens left need"
+            : "a semaphore post wakes one counted sleeper (bionic's: all of them)");
+}
+static int sw_ours_now(void)
+{
+    if (g_sem_wake != 3) return 1;
+    static double t0;
+    double t = sw_now();
+    if (!t0) t0 = t;
+    return ((long)((t - t0) / g_sem_toggle_s) & 1) == 0;
+}
+static void sw_log(void)
+{
+    if (!getenv("UA_SEM_WAKE")) return;
+    unsigned long long now = (unsigned long long)sw_now(), last = atomic_load_explicit(&g_sw_last_log, memory_order_relaxed);
+    if (now < last + 10 || !atomic_compare_exchange_strong(&g_sw_last_log, &last, now)) return;
+    if (!last) return;                       /* (the first call only starts the clock) */
+    fprintf(stderr, "[sem] posts %llu: woke one %llu, woke all %llu, no sleeper %llu, left to a wake in flight %llu; hand-offs %llu woke %llu;"
+            " check: timeouts %llu, lost wakeups %llu\n",
+            atomic_load(&g_sw_posts), atomic_load(&g_sw_wake1), atomic_load(&g_sw_wakeall), atomic_load(&g_sw_none),
+            atomic_load(&g_sw_handed), atomic_load(&g_sw_hwakes), atomic_load(&g_sw_hwoke), atomic_load(&g_sw_tmo), atomic_load(&g_sw_lost));
+}
+void bionic_sem_wake_stats(unsigned long long *wake1, unsigned long long *lost, unsigned long long *tmo)
+{
+    *wake1 = atomic_load(&g_sw_wake1); *lost = atomic_load(&g_sw_lost); *tmo = atomic_load(&g_sw_tmo);
+}
+/* the counted take: as bsem_dec / bsem_trydec (old value returned), but a take that would leave 0 while another
+ * waiter is counted leaves -1; self: whether the caller itself is counted */
+static int bsem_take(atomic_uint *w, int self, int mark_zero)
+{
+    unsigned old = atomic_load(w);
+    for (;;) {
+        int v = BSEM_VAL(old);
+        unsigned nw;
+        if (v > 0) {
+            int nv = v - 1;
+            if (nv == 0 && (int)atomic_load(BSEM_SLEEPERS(w)) - self > 0) nv = -1;
+            nw = ((unsigned)nv << 1) | (old & BSEM_SHARED);
+        } else if (v == 0 && mark_zero) nw = BSEM_MINUS_ONE | (old & BSEM_SHARED);
+        else return v;
+        if (atomic_compare_exchange_weak(w, &old, nw)) return v;
+    }
+}
 /* UA_FUTEX_STATS (runtime/host/futex.c): posts, the wakes they made and the threads those woke, and the sleeps, per
  * thread in futex.c's [futex] lines (weak: absent in the loader's own tests) */
 int ua_futex_sem_stats(void) __attribute__((weak));
@@ -285,20 +366,116 @@ static inline int sem_stats(void)
     if (__builtin_expect(g_sem_stats < 0, 0)) g_sem_stats = ua_futex_sem_stats && ua_futex_sem_stats() ? 1 : 0;
     return g_sem_stats;
 }
+/* a wake, counted for UA_FUTEX_STATS when it is on (n: how many it may wake) */
+static long bsem_wake(atomic_uint *w, unsigned n)
+{
+    if (!sem_stats()) return bsem_futex(w, FUTEX_WAKE, n, NULL, 0);
+    uint64_t t0 = ua_futex_now();
+    long r = bsem_futex(w, FUTEX_WAKE, n, NULL, 0);
+    ua_futex_note_sem_post(r < 0 ? 0 : r, t0, ua_futex_now());
+    return r;
+}
+/* UA_SEM_WAKE=handoff: the third word of bionic's arm64 sem_t counts the wakes in flight (made, the woken thread not
+ * yet back from its futex wait). A post wakes one counted sleeper only when no wake is in flight (P 0 -> 1); else
+ * the thread on its way wakes, once it has its token, as many more as the tokens left need: min(tokens, sleepers
+ * not already being woken), in one call. So the poster pays one wake for a burst of posts (Unity 2017.4's
+ * CappedSemaphore::Signal(n) is n sem_posts), and the rest is paid by a woken worker.
+ * No lost wakeup: a post leaves its wake only after its seq_cst add made the token and a seq_cst read found P > 0;
+ * a thread back from its wait decrements P (seq_cst) before its take reads the word (seq_cst): a store-buffering
+ * pair, so either the post sees P == 0 and wakes, or that thread sees the post's token (and hands it on). P is never
+ * left above the number of threads still to come back: a wake that found fewer sleepers in the kernel than it asked
+ * for gives the difference back at once; any return from the wait (a timeout, a spurious one) decrements it, never
+ * below 0 (a low P only costs a wake more). Tokens and every call's result stay bionic's. */
+static void sub_upto(atomic_uint *p, unsigned n)
+{
+    unsigned v = atomic_load(p);
+    while (v && n && !atomic_compare_exchange_weak(p, &v, v > n ? v - n : 0)) ;
+}
+static void bsem_handoff(atomic_uint *w)
+{
+    for (;;) {
+        int v = BSEM_VAL(atomic_load(w));
+        unsigned p = atomic_load(BSEM_PENDING(w));
+        int sl = (int)atomic_load(BSEM_SLEEPERS(w)) - (int)p;
+        int n = v < sl ? v : sl;
+        if (n <= 0) return;
+        if (!atomic_compare_exchange_strong(BSEM_PENDING(w), &p, p + (unsigned)n)) continue;
+        long r = bsem_wake(w, (unsigned)n);
+        atomic_fetch_add_explicit(&g_sw_hwakes, 1, memory_order_relaxed);
+        if (r > 0) atomic_fetch_add_explicit(&g_sw_hwoke, (unsigned long long)r, memory_order_relaxed);
+        if (r < n) sub_upto(BSEM_PENDING(w), (unsigned)(n - (r > 0 ? r : 0)));
+        return;
+    }
+}
 static int bionic_sem_post(void *s)
 {
     atomic_uint *w = s;
     int old = bsem_inc(w);
-    if (old < 0) {
-        if (sem_stats()) {
-            uint64_t t0 = ua_futex_now();
-            long r = bsem_futex(w, FUTEX_WAKE, INT_MAX, NULL, 0);
-            ua_futex_note_sem_post(r < 0 ? 0 : r, t0, ua_futex_now());
-        } else bsem_futex(w, FUTEX_WAKE, INT_MAX, NULL, 0);
+    if (old == BSEM_VALUE_MAX) { errno = EOVERFLOW; return -1; }
+    if (!g_sem_wake) {
+        if (old < 0) bsem_wake(w, INT_MAX);
+        else if (sem_stats()) ua_futex_note_sem_post(-1, 0, 0);
+        return 0;
     }
-    else if (old == BSEM_VALUE_MAX) { errno = EOVERFLOW; return -1; }
-    else if (sem_stats()) ua_futex_note_sem_post(-1, 0, 0);
-    return 0;
+    atomic_fetch_add_explicit(&g_sw_posts, 1, memory_order_relaxed);
+    if (g_sem_handoff) {
+        if (atomic_load(BSEM_SLEEPERS(w)) > 0) {
+            unsigned z = 0;
+            if (atomic_compare_exchange_strong(BSEM_PENDING(w), &z, 1)) {
+                if (bsem_wake(w, 1) < 1) sub_upto(BSEM_PENDING(w), 1);
+                atomic_fetch_add_explicit(&g_sw_wake1, 1, memory_order_relaxed);
+            } else atomic_fetch_add_explicit(&g_sw_handed, 1, memory_order_relaxed);
+        } else atomic_fetch_add_explicit(&g_sw_none, 1, memory_order_relaxed);
+        return 0;
+    }
+    if (sw_ours_now()) {
+        if (atomic_load(BSEM_SLEEPERS(w)) > 0) { bsem_wake(w, 1); atomic_fetch_add_explicit(&g_sw_wake1, 1, memory_order_relaxed); }
+        else atomic_fetch_add_explicit(&g_sw_none, 1, memory_order_relaxed);
+    } else if (old < 0) { bsem_wake(w, INT_MAX); atomic_fetch_add_explicit(&g_sw_wakeall, 1, memory_order_relaxed); }
+    else atomic_fetch_add_explicit(&g_sw_none, 1, memory_order_relaxed);
+    return 0;           /* (no logging here: Mono posts from signal handlers) */
+}
+/* a sleep on the word, counted for UA_FUTEX_STATS when it is on; returns the futex call's result */
+static int bsem_sleep(atomic_uint *w, int op, unsigned mark, const struct timespec *t, int bits)
+{
+    if (!sem_stats()) return bsem_futex(w, op, mark, t, bits);
+    uint64_t t0 = ua_futex_now();
+    int r = bsem_futex(w, op, mark, t, bits);
+    int e = errno;
+    ua_futex_note_sem_wait(t0, ua_futex_now());
+    errno = e;
+    return r;
+}
+/* the counted wait (sem_wait, sem_timedwait with abstime): 0 or -1 with errno ETIMEDOUT */
+static int bsem_wait_counted(atomic_uint *w, const struct timespec *abstime)
+{
+    if (bsem_take(w, 0, 0) > 0) return 0;
+    atomic_fetch_add(BSEM_SLEEPERS(w), 1);
+    int r = 0;
+    for (;;) {
+        if (bsem_take(w, 1, 1) > 0) break;
+        unsigned mark = BSEM_MINUS_ONE | (atomic_load_explicit(w, memory_order_relaxed) & BSEM_SHARED);
+        int tmo = 0, chk = 0;
+        if (abstime)
+            tmo = bsem_sleep(w, FUTEX_WAIT_BITSET | FUTEX_CLOCK_REALTIME, mark, abstime, FUTEX_BITSET_MATCH_ANY) == -1 && errno == ETIMEDOUT;
+        else if (g_sem_wake == 2) {
+            struct timespec t = { 0, 100000000 };
+            chk = bsem_sleep(w, FUTEX_WAIT, mark, &t, 0) == -1 && errno == ETIMEDOUT;
+        } else bsem_sleep(w, FUTEX_WAIT, mark, NULL, 0);
+        if (g_sem_handoff) sub_upto(BSEM_PENDING(w), 1);     /* (seq_cst, before the take reads the word) */
+        if (chk) {
+            atomic_fetch_add_explicit(&g_sw_tmo, 1, memory_order_relaxed);
+            if (BSEM_VAL(atomic_load(w)) > 0) atomic_fetch_add_explicit(&g_sw_lost, 1, memory_order_relaxed);
+        }
+        if (tmo) {
+            if (bsem_take(w, 1, 0) > 0) break;
+            errno = ETIMEDOUT; r = -1; break;
+        }
+    }
+    atomic_fetch_sub(BSEM_SLEEPERS(w), 1);
+    if (g_sem_handoff && !r) bsem_handoff(w);
+    sw_log();
+    return r;
 }
 /* UA_FUTEX_SPIN=<us> (runtime/host/futex.c, opt-in): sem_wait on a semaphore at 0 first watches it
  * for up to <us> microseconds (the timer's counter, armtimer.h) and takes a post made meanwhile;
@@ -331,7 +508,7 @@ static int bionic_sem_wait(void *s)
     if ((g_sem_spin || g_sem_spin_loops) && BSEM_VAL(atomic_load_explicit(w, memory_order_relaxed)) == 0) {
         uint64_t end = g_sem_spin ? armtimer_ticks() + g_sem_spin : 0, n = 0;
         do {
-            if (BSEM_VAL(atomic_load_explicit(w, memory_order_relaxed)) > 0 && bsem_trydec(w) > 0) {
+            if (BSEM_VAL(atomic_load_explicit(w, memory_order_relaxed)) > 0 && (g_sem_wake ? bsem_take(w, 0, 0) : bsem_trydec(w)) > 0) {
                 atomic_fetch_add_explicit(&g_sem_spun, 1, memory_order_relaxed);
                 return 0;
             }
@@ -339,19 +516,16 @@ static int bionic_sem_wait(void *s)
         } while (g_sem_spin ? armtimer_ticks() < end : ++n < g_sem_spin_loops);
         atomic_fetch_add_explicit(&g_sem_slept, 1, memory_order_relaxed);
     }
+    if (g_sem_wake) return bsem_wait_counted(w, NULL);
     for (;;)
     {
         if (bsem_dec(w) > 0) return 0;
-        if (sem_stats()) {
-            uint64_t t0 = ua_futex_now();
-            bsem_futex(w, FUTEX_WAIT, BSEM_MINUS_ONE | (atomic_load_explicit(w, memory_order_relaxed) & BSEM_SHARED), NULL, 0);
-            ua_futex_note_sem_wait(t0, ua_futex_now());
-        } else
-            bsem_futex(w, FUTEX_WAIT, BSEM_MINUS_ONE | (atomic_load_explicit(w, memory_order_relaxed) & BSEM_SHARED), NULL, 0);
+        bsem_sleep(w, FUTEX_WAIT, BSEM_MINUS_ONE | (atomic_load_explicit(w, memory_order_relaxed) & BSEM_SHARED), NULL, 0);
     }
 }
 static int bionic_sem_trywait(void *s)
 {
+    if (g_sem_wake) { if (bsem_take(s, 0, 0) > 0) return 0; errno = EAGAIN; return -1; }
     if (bsem_trydec(s) > 0) return 0;
     errno = EAGAIN;
     return -1;
@@ -359,8 +533,9 @@ static int bionic_sem_trywait(void *s)
 static int bionic_sem_timedwait(void *s, const struct timespec *abstime)   /* CLOCK_REALTIME */
 {
     atomic_uint *w = s;
-    if (bsem_trydec(w) > 0) return 0;
+    if (g_sem_wake ? bsem_take(w, 0, 0) > 0 : bsem_trydec(w) > 0) return 0;
     if (!abstime || abstime->tv_nsec < 0 || abstime->tv_nsec >= 1000000000) { errno = EINVAL; return -1; }
+    if (g_sem_wake) return bsem_wait_counted(w, abstime);
     for (;;)
     {
         if (bsem_dec(w) > 0) return 0;
@@ -1287,6 +1462,7 @@ const so_shim *bionic_compat_table(void)
     init_tables();
     fastclock_init();
     sem_spin_init();
+    sem_wake_init();
     size_t n = 0, k = 0;
     for (const so_shim *s = ours; s->name; s++) n++;
     const struct _hook *lists[] = { hooks_properties, hooks_common };
