@@ -553,6 +553,7 @@ dependencies = [
  "fmod",
  "il2cpp",
  "libc",
+ "miniz_oxide",
  "pkgzip",
  "port",
  "regex",
