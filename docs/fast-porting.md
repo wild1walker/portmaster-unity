@@ -211,3 +211,9 @@ the frames presented before Unity's `Time.frameCount` starts differ between runs
 before each shot until every frame given is shown). The baseline masks stay for what the clock cannot reach (a video,
 particles); on these three nothing needed one.
 
+`UA_PIC` (like `UA_LOCKSTEP*` and `UA_FRAME_HASH*`) fixes the game's clock and seeds its `Random`, so it never reaches a
+player: only `pmu test`'s run.sh sets it, for one run; `port new` refuses it in `[runtime*]` and in a question's `env`,
+`port package` refuses a port folder whose port.env, answers.env or launcher sets one, every launcher template unsets
+them after sourcing port.env and answers.env, and `port auto`'s `apply` refuses one (crates/port config.rs
+`TEST_ONLY_ENV`; tests: port's `check_switches_never_in_a_port`, pmu's `auto_rows_apply_parse`).
+

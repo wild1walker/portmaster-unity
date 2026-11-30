@@ -97,6 +97,9 @@ export UA_FPS=${UA_FPS:-10}                     # a line of frame statistics eve
 # the game's options (port.env), and the setup's answers that apply when the game runs
 [ -f "$GAMEDIR/port.env" ] && source "$GAMEDIR/port.env"
 [ -f "$GAMEDIR/answers.env" ] && source "$GAMEDIR/answers.env"
+# a check's switches never reach a player (they fix the game's clock, seed its Random or read every frame back:
+# pmu test sets them for one run; docs/runtime.md, UA_PIC)
+unset UA_PIC ${!UA_PIC_*} ${!UA_LOCKSTEP*} ${!UA_FRAME_HASH*}
 # ua_host's layers that leave the picture and the play as they are (docs/runtime.md; port.env or the
 # environment wins, an empty value turns one off): the methods a run compiled, compiled at the next launch
 # over the title and the first load; dynamic geometry in ranges of one buffer; Unity's GLES buffer pool in

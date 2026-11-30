@@ -237,6 +237,46 @@ fn validate_errors() {
     }
 }
 
+/// A check's switches (UA_PIC fixes the game's clock and seeds its Random) never reach a player: port new refuses them,
+/// package refuses a port folder that sets one, the launchers unset them.
+#[test]
+fn check_switches_never_in_a_port() {
+    use port::config::{test_only_assignments, test_only_env};
+    for k in ["UA_PIC", "UA_PIC_TEST_PIXEL", "UA_PIC_DONE", "UA_LOCKSTEP", "UA_LOCKSTEP_FREEZE", "UA_FRAME_HASH", "UA_FRAME_HASH_SHOTS"] {
+        assert!(test_only_env(k), "{k}");
+    }
+    for k in ["UA_PICTURE", "UA_PICK", "UA_FPS", "UA_LOCK"] {
+        assert!(!test_only_env(k), "{k}");
+    }
+    let sh = "# UA_PIC=1 in a comment\nexport UA_FPS=5\nUA_PIC=300,600 ./ua_host\n[ -n \"${UA_LOCKSTEP+x}\" ] || export UA_LOCKSTEP=hash\nX=\"$UA_PIC_DONE\"\nexport UA_PICTURE=high\n";
+    assert_eq!(test_only_assignments(sh), vec!["UA_PIC".to_string(), "UA_LOCKSTEP".to_string()]);
+    // port new: [runtime] and a question's env
+    for extra in ["[runtime]\nUA_PIC = '300'\n", "[runtime_low]\nUA_LOCKSTEP = 'hash'\n", "[[questions]]\nid = 'q'\nquestion = '?'\noptions = [['a', 'A']]\nenv = 'UA_PIC_TEST_PIXEL'\n"] {
+        let msg = err_text(validate(&cfg_of("g", &format!("[game]\nunity_versions = ['2020.3.1f1']\n{extra}"))));
+        assert!(msg.contains("a check's switch"), "{extra}: {msg}");
+    }
+    assert!(validate(&cfg_of("g", "[game]\nunity_versions = ['2020.3.1f1']\n[runtime]\nUA_PICTURE = 'high'\n")).is_ok());
+    // package: a hand-edited port.env or launcher
+    let t = tmp("checksw");
+    put(&t.0.join("g/port.env"), "export UA_FPS=5\n[ -n \"${UA_PIC+x}\" ] || export UA_PIC='300'\n");
+    put(&t.0.join("G.sh"), "#!/bin/bash\nUA_FRAME_HASH=/tmp/h ./ua_host\n");
+    assert_eq!(port::package::test_only_in_port(&t.0, "g", "G"), vec!["g/port.env: UA_PIC".to_string(), "G.sh: UA_FRAME_HASH".to_string()]);
+    // the launchers: every template unsets them after port.env and answers.env, UA_PICTURE kept
+    let tdir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../templates");
+    for route in ["mono-arm64", "il2cpp-arm64", "apk", "box64"] {
+        let l = std::fs::read_to_string(tdir.join(route).join("launcher.sh")).unwrap();
+        let (env_at, unset_at) = (l.find("source \"$GAMEDIR/port.env\"").unwrap(), l.find("unset UA_PIC ${!UA_PIC_*} ${!UA_LOCKSTEP*} ${!UA_FRAME_HASH*}").unwrap_or(0));
+        assert!(unset_at > env_at, "{route}: no unset after port.env");
+        assert!(l.find("source \"$GAMEDIR/answers.env\"").is_none_or(|a| a < unset_at), "{route}: answers.env after the unset");
+        let out = Command::new("bash")
+            .arg("-c")
+            .arg("UA_PIC=1 UA_PIC_DONE=x UA_LOCKSTEP=hash UA_FRAME_HASH_SHOTS=3 UA_PICTURE=high; unset UA_PIC ${!UA_PIC_*} ${!UA_LOCKSTEP*} ${!UA_FRAME_HASH*}; echo \"[$UA_PIC$UA_PIC_DONE$UA_LOCKSTEP$UA_FRAME_HASH_SHOTS|$UA_PICTURE]\"")
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "[|high]");
+    }
+}
+
 #[test]
 fn shell_files() {
     let cfg = cfg_of(
