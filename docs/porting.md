@@ -1607,6 +1607,7 @@ script whose first line never ran; 2026-11-17, twice). Put another command after
 > run.out 2>&1 < /dev/null; sleep 1; echo started`) and check that the run started (its log exists)
 before waiting for it to end: test.sh and profbench.sh run theirs through `dev_sh`, which appends its
 marker line.
+Finding and stopping a run's game afterwards (not `pgrep -x`, which misses `./ua_host` on muOS): [profiling.md](profiling.md#the-device-bench).
 
 ## 9. By hand
 
