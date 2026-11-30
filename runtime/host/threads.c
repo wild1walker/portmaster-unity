@@ -12,11 +12,19 @@
 // carry their creator's name until they set their own). Each change is logged once
 // ("[threads] ..."). Nothing runs unless one of the two variables is set: a tool for measuring
 // thread placement, not a default.
+//
+// A new thread inherits its creator's cores and its name until it renames itself, so threads that
+// Unity's main thread starts would follow a "UnityMain" rule. Every thread made through pthread_create
+// (the loader's: runtime/loader/so_loader.c, which every library binds to) therefore gets the '*' rule
+// at its start (so_thread_born), and the watcher applies a named rule to such a thread only once its
+// name differs from the one it was born with (an explicit rename); until then it keeps the '*' rule.
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <errno.h>
 #include <pthread.h>
 #include <sched.h>
+#include <stdatomic.h>
+#include <sys/prctl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -35,6 +43,30 @@ static struct rule rules[MAXRULES];
 static int nrules;
 static struct { int tid; char comm[16]; } seen[MAXSEEN];
 static int nseen;
+static int g_on;
+
+// threads born through pthread_create, with the name they inherited (open addressing by tid; freed by
+// the watcher when the thread is gone)
+#define BORN 2048
+static struct { _Atomic int tid; char comm[16]; } born[BORN];
+static int born_comm(int tid, char out[16])
+{
+    for (unsigned i = 0, h = (unsigned)tid * 2654435761u; i < 32; i++, h++) {
+        int t = atomic_load_explicit(&born[h & (BORN - 1)].tid, memory_order_acquire);
+        if (t == tid) { memcpy(out, born[h & (BORN - 1)].comm, 16); return 1; }
+        if (!t) return 0;
+    }
+    return 0;
+}
+static void born_forget_missing(const int *live, int nlive)
+{
+    for (int i = 0; i < BORN; i++) {
+        int t = atomic_load(&born[i].tid), k;
+        if (t <= 0) continue;
+        for (k = 0; k < nlive && live[k] != t; k++) ;
+        if (k == nlive) atomic_store(&born[i].tid, -1);       // a tombstone: probing goes on past it
+    }
+}
 
 static int parse_cpus(const char *s, cpu_set_t *set)
 {
@@ -123,29 +155,62 @@ static void apply(int tid, const char *comm)
     fprintf(stderr, "[threads] %d %s:%s\n", tid, comm, what);
 }
 
+static const struct rule *default_rule(void)
+{
+    for (int i = 0; i < nrules; i++) if (rules[i].prefix && !rules[i].name[0]) return &rules[i];
+    return NULL;
+}
+
+// (in the new thread, from the loader's thread start) the '*' rule's cores and nice, not the creator's
+void so_thread_born(void)
+{
+    if (!g_on) return;
+    int tid = (int)syscall(SYS_gettid);
+    char comm[16] = "";
+    prctl(PR_GET_NAME, comm, 0, 0, 0);
+    for (unsigned i = 0, h = (unsigned)tid * 2654435761u; i < 32; i++, h++) {
+        int z = 0, t = atomic_load(&born[h & (BORN - 1)].tid);
+        if (t == -1) { if (!atomic_compare_exchange_strong(&born[h & (BORN - 1)].tid, &t, -2)) continue; }
+        else if (t || !atomic_compare_exchange_strong(&born[h & (BORN - 1)].tid, &z, -2)) continue;
+        memcpy(born[h & (BORN - 1)].comm, comm, 16);
+        atomic_store_explicit(&born[h & (BORN - 1)].tid, tid, memory_order_release);
+        break;
+    }
+    const struct rule *d = default_rule();
+    if (d && d->has_cpus) sched_setaffinity(0, sizeof d->cpus, &d->cpus);
+    if (d && d->has_nice) setpriority(PRIO_PROCESS, (id_t)tid, d->nice);
+}
+
 static void scan(void)
 {
     DIR *d = opendir("/proc/self/task");
     if (!d) return;
     int self = (int)syscall(SYS_gettid);
+    static int live[1024];
+    int nlive = 0;
     struct dirent *e;
     while ((e = readdir(d))) {
         int tid = atoi(e->d_name);
-        if (tid <= 0 || tid == self) continue;
-        char path[64], comm[16] = "";
+        if (tid <= 0) continue;
+        if (nlive < 1024) live[nlive++] = tid;
+        if (tid == self) continue;
+        char path[64], comm[16] = "", bc[16];
         snprintf(path, sizeof path, "/proc/self/task/%d/comm", tid);
         FILE *f = fopen(path, "r");
         if (!f) continue;
         if (fgets(comm, sizeof comm, f)) comm[strcspn(comm, "\n")] = 0;
         fclose(f);
+        // born with this name and never renamed: it keeps the '*' rule it got at its start
+        if (born_comm(tid, bc) && !strcmp(bc, comm)) continue;
         int i;
         for (i = 0; i < nseen && seen[i].tid != tid; i++) ;
         if (i < nseen && !strcmp(seen[i].comm, comm)) continue;
-        if (i == nseen) { if (nseen == MAXSEEN) continue; seen[nseen++].tid = tid; }
+        if (i == nseen) { if (nseen == MAXSEEN) { nseen = 0; i = 0; } seen[nseen++].tid = tid; }
         snprintf(seen[i].comm, sizeof seen[i].comm, "%s", comm);
         apply(tid, comm);
     }
     closedir(d);
+    if (nlive < 1024) born_forget_missing(live, nlive);
 }
 
 static void *watcher(void *arg)
@@ -165,6 +230,7 @@ void threads_init(void)
     parse("UA_AFFINITY", 0);
     parse("UA_NICE", 1);
     if (!nrules) return;
+    g_on = 1;
     pthread_t t;
     pthread_attr_t a;
     pthread_attr_init(&a);
