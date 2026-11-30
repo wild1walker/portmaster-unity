@@ -104,3 +104,8 @@ twice. Both hangs came 4 s after the second run's game ended, when the third run
 pattern (ES started once a hold, one A a run, perfnorm plus 20 s between runs) the third hold ran
 A1 B1 B2 A2 whole: 60.2 - 60.3 fps, p90 16.8 ms, 0 frames over 50 ms, every picture the same as A1's,
 the copy deleted and ES put back.
+muOS and Knulli (the same pong, A B B A, 45 s runs, both on the first try, no change needed): muOS
+(RG34XX-SP, ssh -p 2222, its game mode) 106.4 - 106.5 fps, p90 10.7 ms; Knulli (adb, EmulationStation
+stopped for each run and started again) 59.6 fps, p50 16.8 ms, p90 17.8 - 18.1 ms (its panel's own
+59.5 Hz); 0 frames over 50 ms and every picture the same as A1's on both; copies deleted, the frontends
+back.
