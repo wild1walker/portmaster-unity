@@ -63,6 +63,9 @@ pub struct RunStats {
     pub ended: String,
     /// the panel's refresh (Hz): measured from the flips, else the display's mode; None: not logged
     pub refresh_hz: Option<f64>,
+    /// the panel's own refresh when ua_host paces the flips below it (`[fbdev] flips paced at 60.0 fps (refresh 69.8 Hz`):
+    /// a paced frame is shown for one or two of its periods, so its frame times jitter by one panel period
+    pub panel_hz: Option<f64>,
     /// the frames over 50 ms in the measured window, with their causes
     pub hitches: Vec<Hitch>,
 }
@@ -228,6 +231,21 @@ pub fn let_go_line(log: &str) -> Option<usize> {
     log.lines().position(|l| l.starts_with("[picture] ") && l.contains("let go after"))
 }
 
+/// The panel's refresh a paced run's flips go out on (the paced line's `refresh <Hz>`), unless pacing let go later.
+pub fn panel_hz(log: &str) -> Option<f64> {
+    let (u, p) = (
+        log.lines().rev().position(|l| l.contains("[fbdev] flips no longer paced")),
+        log.lines().rev().position(|l| l.contains("[fbdev] flips paced at ")),
+    );
+    if let (Some(u), Some(p)) = (u, p) {
+        if u < p {
+            return None;
+        }
+    }
+    let l = log.lines().rev().find(|l| l.contains("[fbdev] flips paced at "))?;
+    num_after(l, "(refresh").filter(|h| *h > 20.0 && *h < 250.0)
+}
+
 pub fn stats(log: &str, samp: &str, thr: &str, from_s: f64) -> RunStats {
     let mut st = RunStats { mem_min_mb: -1, rss_max_mb: -1, ..Default::default() };
     // (a run with UA_PIC: only the windows after the one the fixed clock was let go in)
@@ -292,6 +310,7 @@ pub fn stats(log: &str, samp: &str, thr: &str, from_s: f64) -> RunStats {
     st.cpu_mhz = median(&mut mhz);
     st.threads = thread_cpu(thr);
     st.refresh_hz = refresh_hz(log);
+    st.panel_hz = panel_hz(log);
     st.ended = log
         .lines()
         .rev()
@@ -387,6 +406,9 @@ mod tests {
         assert_eq!(refresh_hz(paced), Some(60.0));
         let let_go = format!("{paced}[fbdev] flips no longer paced (refresh 107.4 Hz)\n[fbdev] refresh 107.50 Hz measured from the flips\n");
         assert_eq!(refresh_hz(&let_go), Some(107.5));
+        // (the panel under paced flips: Unsung Warriors on muOS, 2026-11-30)
+        assert_eq!(panel_hz(paced), Some(69.7));
+        assert_eq!((panel_hz(&let_go), panel_hz("[fbdev] mode refresh 59.97 Hz\n")), (None, None));
     }
 
     #[test]

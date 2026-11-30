@@ -217,3 +217,29 @@ player: only `pmu test`'s run.sh sets it, for one run; `port new` refuses it in 
 them after sourcing port.env and answers.env, and `port auto`'s `apply` refuses one (crates/port config.rs
 `TEST_ONLY_ENV`; tests: port's `check_switches_never_in_a_port`, pmu's `auto_rows_apply_parse`).
 
+### Unsung Warriors again, with all three (2026-11-30)
+
+`pmu port auto <game> --device muos --secs 150 --pic 600,1500,2100` (the game's frames 600, 1500 and 2100: the intro
+video, then the title twice). The rehearsal's run.log matched `stack-trace-every-log` (the intro video's warnings with
+script stack traces); port auto set `[convert.settings] stack_trace_types` in port.toml itself, ran new, package and
+the rehearsal again (16 min in all), and the next log had no script stack frame (6 before, 0 after). The row's
+signature first matched the `(Filename: ... Line: n)` line every native warning prints with or without a trace, so
+port auto reported it "still in the log" after its fix: it now matches the script frames themselves.
+
+muOS (RG34XX-SP), two 150 s runs: the fixed clock let go at the game's frame 2130 (48 s after the start: about 15 s of
+start-up and load, the intro video, the title), then **60.0 fps, 0 frames over 50 ms** at the title in both runs;
+p50 18.5, p90 20.1 ms: ua_host paces the flips at 60 on that panel (`flips paced at 60.0 fps (refresh 69.8 Hz)`), so a
+frame shows for one or two panel periods, and the verdict now allows one panel period of jitter for paced flips
+(it said "below" before). The stutters before the let-go, as `[hitch]` names them: the first scene's load 5.0 s (main
+3.8 s on a CPU, a collection, 15 programs linked in 418 ms, 5.9 MB read), the video's start 92-129 ms (shaders 51-56 ms,
+render thread), 118 ms in the video (main 29, render 41 ms: waiting, 91 preemptions: the decoder's threads), 82 ms at
+the title's start (main thread work 86 ms), and the picture check's own shots (120-131 ms each, in the warm-up).
+Picture: frame 600 (the intro video) differs between the A runs in 2.2 %, frames 1500 and 2100 (the title) in 18 %:
+the snowflakes and the swaying trees at its edges (particle systems' own random seeds, or an animation on unscaled
+time: what the fixed clock does not reach), masked; the logo, mountains, buttons and text are compared strictly.
+
+What still stands between it and the perfect bar: the G350 (its smoke test before: 57.4 fps, the hitches in the intro
+video, which VP8-decodes 1920x1080 slower than real time there: `this decoder cannot go faster`), and play itself: the
+smoke test sits at the title (no input script yet reaches a level), so the heaviest scenes and a 30-minute session are
+not measured.
+

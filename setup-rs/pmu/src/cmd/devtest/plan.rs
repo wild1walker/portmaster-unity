@@ -229,7 +229,10 @@ pub fn verdict(variants: &[Variant], runs: &[Run], g350: bool) -> String {
         let known: Vec<f64> = kept.iter().filter_map(|s| s.refresh_hz).collect();
         let hz = if known.is_empty() { 60.0 } else { mean(&known) };
         let period = 1000.0 / hz;
-        let ok = fps >= 0.99 * hz && p90 < (1.08 * period).max(period + 1.5) && hitches == 0;
+        // (flips paced below the panel's refresh: a frame shows for one or two panel periods, its time jitters by one)
+        let panels: Vec<f64> = kept.iter().filter_map(|s| s.panel_hz).filter(|p| *p > hz * 1.01).collect();
+        let jitter = if panels.is_empty() { 1.5 } else { 1000.0 / panels.iter().cloned().fold(f64::INFINITY, f64::min) };
+        let ok = fps >= 0.99 * hz && p90 < (1.08 * period).max(period + jitter) && hitches == 0;
         let what = match (g350, ok) {
             (true, true) => "meets the 60 fps bar".to_string(),
             (true, false) => "below the 60 fps bar".to_string(),
@@ -289,6 +292,7 @@ mod tests {
             threads: vec![("UnityMain".into(), 80.0), ("UnityGfxDeviceW".into(), 40.0)],
             ended: "ran the full 60 s: stopping the game".into(),
             refresh_hz: Some(60.0),
+            panel_hz: None,
             hitches: vec![],
         }
     }
@@ -366,6 +370,12 @@ mod tests {
         assert!(verdict(&vs, &[run("A1", 0, m.clone(), None)], false).starts_with("A: keeps up with its 107.5 Hz panel"));
         m.fps = 100.0;
         assert!(verdict(&vs, &[run("A1", 0, m, None)], false).starts_with("A: below its 107.5 Hz panel"));
+        // paced at 60 on a 69.8 Hz panel (muOS): p90 20.1 ms keeps up (16.7 + 14.3 ms); 32 ms does not
+        let mut pm = stats(60.0, 20.1, 0);
+        pm.panel_hz = Some(69.8);
+        assert!(verdict(&vs, &[run("A1", 0, pm.clone(), None)], false).starts_with("A: keeps up with its 60.0 Hz panel"));
+        pm.p90 = 32.0;
+        assert!(verdict(&vs, &[run("A1", 0, pm, None)], false).starts_with("A: below"));
         // no refresh in the log: 60 Hz, said so
         let mut u = stats(60.0, 16.8, 0);
         u.refresh_hz = None;
