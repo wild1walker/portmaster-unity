@@ -62,7 +62,7 @@ Most of it was not new work:
    and refuses a diff that has them. `diagnose` first: a fix already in the table is not sent again.
 
    Design of `pmu contribute [--repo <portmaster-unity checkout>] [--title T] [--yes-from-user]`
-   (Rust, setup-rs/pmu/src/cmd/contribute.rs; after diagnose's tests pass):
+   (Rust, setup-rs/pmu/src/cmd/contribute.rs; built 2026-11-29):
    - **Collect**: the working tree's changes against `origin/main` (`git diff` and the untracked
      files that `git status` lists, in the checkout only); it never stages files outside the repo.
    - **Known already**: each new `symptoms.toml` row's examples run through `diagnose`'s Matcher
@@ -89,5 +89,5 @@ Most of it was not new work:
 Order: 1 and 2 first (cheap, they pay on every port at once), then 4 (most device time), then 3, 5,
 6, then 7 on a new game after each step.
 
-Status (2026-11-29): 1 and 2 done: [llm-port.md](llm-port.md) and `pmu diagnose` with
+Status (2026-11-29): 1 and 2 done, and 8's `pmu contribute`: [llm-port.md](llm-port.md) and `pmu diagnose` with
 [compat/symptoms.toml](compat/symptoms.toml) (54 rows, each with a sample line its tests match).
