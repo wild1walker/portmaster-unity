@@ -380,9 +380,6 @@ fn hold(o: &Opts) -> Result<bool, String> {
                 if !t.contains("PREP-DONE") {
                     return Err(format!("es.sh prep: {t}"));
                 }
-                if t.contains("ADDED-SETTINGS") {
-                    let _ = fs::write(o.out.join("es-added-settings"), "");
-                }
             }
             Launch::MuosGameMode => {
                 d.ok("/mnt/mmc/uatest/muos-game.sh start", 120)?;
@@ -390,6 +387,9 @@ fn hold(o: &Opts) -> Result<bool, String> {
             Launch::AdbStopEs => {}
         }
         let up0 = uptime(&d);
+        if let Some(u) = up0 {
+            println!("== {} up {} min{}", d.name, u / 60, if u < 1800 { " (restarted lately: a hang or a restart before this hold)" } else { "" });
+        }
         let mut runs = Vec::new();
         for (vi, name) in &runs_planned {
             if let (Some(a), Some(b)) = (up0, uptime(&d)) {
@@ -452,10 +452,9 @@ fn hold(o: &Opts) -> Result<bool, String> {
     let undo = match d.launch {
         Launch::EsMenu => {
             // (es.sh again first: a restart may have lost the copy on the card)
-            let added = if o.out.join("es-added-settings").exists() { " added" } else { "" };
             let _ = d.sh(&format!("mkdir -p {rq}"), 30);
             let _ = d.run_local(&d.copy_argv(&[abs(&o.out.join("es.sh"))], &root, o.kbit), 120);
-            d.sh(&format!("[ -e {rq}/es.sh ] && bash {rq}/es.sh {rq} undo{added} || echo UNDO-NO-SCRIPT"), 180).map(|x| x.0)
+            d.sh(&format!("[ -e {rq}/es.sh ] && bash {rq}/es.sh {rq} undo || echo UNDO-NO-SCRIPT"), 180).map(|x| x.0)
         }
         Launch::MuosGameMode => d.sh("/mnt/mmc/uatest/muos-game.sh stop", 120).map(|x| x.0),
         Launch::AdbStopEs => Ok(String::new()),
@@ -463,6 +462,11 @@ fn hold(o: &Opts) -> Result<bool, String> {
     let gone = d.sh(&format!("pgrep -x ua_host >/dev/null && echo GAME-RUNS; rm -rf {rq}; [ -e {rq} ] && echo LEFT || echo DELETED; df -m {} | tail -1", sh_quote(d.uatest)), 300);
     drop(_hold);
     let runs = result?;
+    if let Ok(t) = &undo {
+        if let Some(l) = t.lines().find(|l| l.starts_with("ES-SETTINGS-LEFT")) {
+            println!("== {l}");
+        }
+    }
     println!("== put back: {}; copy {}", undo.map(|t| device::clip(t.lines().last().unwrap_or(""), 60)).unwrap_or_else(|e| format!("FAILED: {e}")), gone.map(|t| device::clip(&t.0, 80)).unwrap_or_else(|e| e));
     fetched.map_err(|e| format!("fetching the results: {e}"))?;
 

@@ -1,6 +1,6 @@
 #!/bin/bash
 # pmu test's EmulationStation launch on dArkOS (the BattleXP G350; setup-rs/pmu/src/cmd/test/es.sh):
-#   es.sh <test root> prep | launch | busy | uptime | undo [added]
+#   es.sh <test root> prep | launch | busy | uptime | undo
 # A run goes through ES as a player's does (`sudo perfmax ... ; <rom>; sudo perfnorm`: dArkOS's own
 # governors; never run here by hand). prep: one test entry "/roms/ports/0 pmu test.sh" that runs
 # <root>/target, ES started in the Ports list (two es_settings.cfg lines, only when they are not there),
@@ -36,16 +36,15 @@ launch)
 busy) [ -n "$(pl)" ] && echo ES-BUSY || echo ES-IDLE ;;
 uptime) awk '{print int($1)}' /proc/uptime ;;
 undo)
-  # (with "added" from pmu test's own record: its two settings lines go even when <root>/es was lost,
-  # e.g. to a restart before the card had it)
-  [ -e "$B/prepped" ] || [ -e "$E" ] || [ "${3:-}" = added ] || { echo UNDONE; exit 0; }
+  # (only what prep wrote down: without its record, es_settings.cfg is left as it is, since others'
+  # tools add the same two lines)
+  [ -e "$B/prepped" ] || [ -e "$E" ] || { echo UNDONE; exit 0; }
   [ -n "$(pl)" ] && { echo "UNDO-BUSY: an ES launch runs"; exit 1; }
   rm -f "$E"
-  if [ -e "$B/added-settings" ] || [ "${3:-}" = added ]; then
+  if [ -e "$B/added-settings" ] && [ -s "$B/es_settings.cfg" ]; then
     sudo systemctl stop emulationstation; sleep 3
-    if [ -s "$B/es_settings.cfg" ]; then cp -p "$B/es_settings.cfg" $ES/es_settings.cfg
-    else grep -vxF -e '<string name="StartupSystem" value="ports" />' -e '<bool name="StartupOnGameList" value="true" />' $ES/es_settings.cfg > $ES/es_settings.cfg.pmu && mv $ES/es_settings.cfg.pmu $ES/es_settings.cfg; fi
-  fi
+    cp -p "$B/es_settings.cfg" $ES/es_settings.cfg
+  elif [ ! -e "$B/prepped" ]; then echo "ES-SETTINGS-LEFT: no record of prep (lost to a restart?): es_settings.cfg not changed"; fi
   [ -s "$B/volume" ] && amixer -q sset Playback "$(cat "$B/volume")"
   sudo systemctl restart emulationstation; sleep 20
   ps -eo args | grep -q '[e]mulationstation/emulationstation$' && echo ES-UP
