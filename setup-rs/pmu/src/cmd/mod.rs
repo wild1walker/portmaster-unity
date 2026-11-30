@@ -6,6 +6,7 @@ mod arch_check;
 mod apk;
 mod apk_asmpatch;
 mod argp;
+mod contribute;
 mod convert;
 mod diagnose;
 mod il2cpp;
@@ -52,6 +53,7 @@ pub const NAMES: &[&str] = &[
     "port",
     "slim-donor",
     "diagnose",
+    "contribute",
 ];
 
 /// Runs a command, or None when it is not ported yet.
@@ -81,6 +83,7 @@ pub fn run(name: &str, args: &[String]) -> Option<ExitCode> {
         "port" => Some(port::run(args)),
         "slim-donor" => Some(slim_donor::run(args)),
         "diagnose" => Some(diagnose::run(args)),
+        "contribute" => Some(contribute::run(args)),
         _ => None,
     }
 }

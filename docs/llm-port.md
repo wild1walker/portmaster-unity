@@ -215,9 +215,11 @@ pull request to portmaster-unity in the same session, not afterwards:
    out under their GitHub account. Only on their yes: `gh pr create` from a fork branch. On a no,
    keep the branch and say where it is.
 
-`pmu contribute` (planned, [fast-porting.md](fast-porting.md)) will build the branch, refuse a diff
-with game/Unity files or personal data, and run `gh pr create` only after the user's yes; until then
-do the steps above by hand.
+`pmu contribute` does steps 2-5 for you: run it in the portmaster-unity checkout that holds the
+change. It refuses a diff with game/Unity files or personal data (exit 1, each file and line named)
+and a row the table already has, runs the tests, makes the branch `contrib/<row id>` (your checkout
+and its branch untouched) and prints the PR; after the user's yes, `pmu contribute --yes-from-user`
+pushes the branch and runs `gh pr create`.
 
 ## Read this only if you see that
 
