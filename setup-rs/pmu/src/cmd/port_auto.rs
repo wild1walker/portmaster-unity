@@ -234,7 +234,8 @@ impl Ctx<'_> {
         let prev = STEPS.iter().position(|s| *s == step).and_then(|i| i.checked_sub(1)).and_then(|i| self.state.get(STEPS[i])).unwrap_or("").to_string();
         let o = self.o;
         let parts = match step {
-            "check" => format!("{} {} {}", tree_key(Path::new(&o.game), &[]), env!("CARGO_PKG_VERSION"), diagnose::TABLE.len()),
+            // (the game's files and pmu's version: an edit of symptoms.toml or the docs keeps the cache)
+            "check" => format!("{} {}", tree_key(Path::new(&o.game), &[]), env!("CARGO_PKG_VERSION")),
             "new" => format!("{prev} {} {}", fs::read_to_string(self.port().join("port.toml")).map(|t| fnv(&t)).unwrap_or_default(), o.route.clone().unwrap_or_default()),
             "donors" => format!("{prev} {}", o.donors.as_ref().map(|d| tree_key(Path::new(d), &[])).unwrap_or_default()),
             "package" => format!("{prev} {} {}", tree_key(&self.port(), &["out", ".auto", ".git"]), tree_key(&self.repo.root.join("runtime/host/out/arm64"), &[])),
