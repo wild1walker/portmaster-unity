@@ -246,11 +246,11 @@ pub fn run(job: &mut Job) -> Result<()> {
         };
         let n = edit(&mut f, rel, &drop)?;
         if n > 0 {
-            job.write_with(rel, |tmp| Ok(f.write_to(tmp, false)?))?;
+            // (put in place with its batch: write_deferred)
+            job.write_deferred(STEP, rel, |tmp| Ok(f.write_to(tmp, false)?))?;
             nfiles += 1;
             total += n;
             std::mem::drop(f);
-            job.mark_done(STEP, rel)?;
         } else {
             std::mem::drop(f);
             job.mark_unchanged(STEP, rel)?;

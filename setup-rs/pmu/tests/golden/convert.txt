@@ -561,7 +561,7 @@ stdout
   | [t] == settings
   | [t] settings: graphics APIs [11, 17], mouse events off, input axes 6 -> 4
 stderr
-  | unknown step nope; steps: shaders, textures, settings, audio, quality, video, lazy, lazyref, exactindex, fmodcatalogs, animclips
+  | unknown step nope; steps: shaders, textures, settings, audio, quality, video, shadertrim, shadowmask, lazy, lazyref, exactindex, fmodcatalogs, animclips
   file Data/.pmunity.json 74 e6338744
   file Data/Resources/unity_builtin_extra 3140 7c99e66f
   file Data/StreamingAssets/AssetBundles/atlas_main 298646 22b9e07b

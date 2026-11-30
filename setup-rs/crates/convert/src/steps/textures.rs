@@ -2133,6 +2133,9 @@ pub fn run_with(job: &mut Job, args: &Args, mut enc: Box<dyn Codec>) -> Result<(
     let work = job.work_dir_lazy("textures")?;
     // (bundles left as they are: the summary's warnings)
     let mut skipped: Vec<(String, String)> = Vec::new();
+    // what cross_file_pass needs of each file this pass opened, so that it opens again only the files
+    // with sprites or atlases that can name a texture of another file
+    let mut survey: Survey = std::collections::HashMap::new();
     for (i, rel) in files.iter().enumerate() {
         if job.is_done("textures", rel) {
             continue;
@@ -2231,6 +2234,7 @@ pub fn run_with(job: &mut Job, args: &Args, mut enc: Box<dyn Codec>) -> Result<(
                 }
             }
             Ok(mut f) => {
+                survey.insert(rel.clone(), surveyed(&f));
                 // the converted textures' new bytes past spill_mb wait in a scratch file, not in
                 // memory: a file's inline image data can be more than a handheld has (Blasphemous's
                 // resources.assets: 534 MB of ASTC; the G350 ran out at 825 MB); the file comes out
@@ -2370,13 +2374,12 @@ pub fn run_with(job: &mut Job, args: &Args, mut enc: Box<dyn Codec>) -> Result<(
                             if let Some(sc) = job.state.setdefault("scaled", Json::dict()) {
                                 sc.set(rel, map);
                             }
-                            if pair.len() == 1 {
-                                job.save_state().map_err(|e| left(&work, e, false))?;
-                            }
                         }
-                        job.commit_then_mark(&pair)
+                        // (put in place with its batch, as a bundle: synced on the sync thread, one
+                        // write of the journal for the batch, the sizes journaled before its renames)
+                        job.defer_files("textures", rel, &pair, !sizes.is_empty())
                             .map_err(|e| left(&work, e, false))?;
-                        drop_memo = had_memo;
+                        deferred = true;
                     }
                     done = true;
                 } else if had_memo {
@@ -2410,7 +2413,7 @@ pub fn run_with(job: &mut Job, args: &Args, mut enc: Box<dyn Codec>) -> Result<(
     job.commit_deferred()?;
     super::texmemo::remove(job);
     if only.is_none() {
-        cross_file_pass(job, &mut stats)?;
+        cross_file_pass(job, &mut stats, &survey)?;
     }
     job.end_work(&work);
     job.log(&format!(
@@ -2479,13 +2482,33 @@ fn journaled_sizes(state: &Json) -> BTreeMap<String, BTreeMap<i64, [usize; 4]>> 
     out
 }
 
+/// What cross_file_pass needs of a file the main pass opened (rel -> it).
+type Survey = std::collections::HashMap<String, Surveyed>;
+
+struct Surveyed {
+    /// a bundle, or a serialized file of several (cross_file_pass leaves those)
+    bundle: bool,
+    /// it holds a Sprite or a SpriteAtlas (the objects fix_references changes)
+    sprites: bool,
+    /// the names of its external files, in order
+    externals: Vec<String>,
+}
+
+fn surveyed(f: &unityfs::DataFile) -> Surveyed {
+    Surveyed {
+        bundle: f.is_bundle || f.file_count() > 1,
+        sprites: objects(f).iter().any(|(_, c)| c == "Sprite" || c == "SpriteAtlas"),
+        externals: f.sf.externals.iter().map(|e| e.name()).collect(),
+    }
+}
+
 /// After every file's textures: the sprites and atlas entries of other plain files that use a
 /// scaled texture (a PPtr with m_FileID > 0, followed through the file's externals by name, in
 /// the same folder). fix_references covers a file's own textures only: a sprite sheet's sprites
 /// in another sharedassets file kept their full-size rectangles and were drawn from the wrong
 /// part of the scaled sheet. A file is marked (textures-refs) when it was changed, with the
 /// change (write_once): its values are scaled in place, so it must never be changed twice.
-fn cross_file_pass(job: &mut Job, stats: &mut Stats) -> Result<()> {
+fn cross_file_pass(job: &mut Job, stats: &mut Stats, survey: &Survey) -> Result<()> {
     let scaled = journaled_sizes(&job.state);
     if scaled.is_empty() {
         return Ok(());
@@ -2494,6 +2517,18 @@ fn cross_file_pass(job: &mut Job, stats: &mut Stats) -> Result<()> {
     for rel in texture_files(job, &all) {
         if job.is_done("textures-refs", &rel) {
             continue;
+        }
+        // (a file the main pass opened: not opened again when it is a bundle, has no sprite or atlas, or names no
+        // file with scaled textures: fix_references would change nothing in it)
+        if let Some(s) = survey.get(&rel) {
+            let dir = Path::new(&rel).parent().map(text).unwrap_or_default();
+            let names_scaled = s.externals.iter().any(|name| {
+                let key = if dir.is_empty() { name.clone() } else { format!("{dir}/{name}") };
+                key != rel && scaled.contains_key(&key)
+            });
+            if s.bundle || !s.sprites || !names_scaled {
+                continue;
+            }
         }
         let src = job.path_in(&rel);
         let mut f = match job.open(&src, unityfs::Options::default()) {
