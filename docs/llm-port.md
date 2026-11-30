@@ -199,8 +199,9 @@ memory on 1 GB ([performance.md](performance.md#2-memory-first-on-1-gb)), hitche
 
 `pmu test <port> --device g350` (launched through its own menu with its own profile, never retuned:
 no governor, clock or zram changes), with the port's defaults unchanged (the same profile as every
-device), driven into each scene with a recorded way in (`pmu test --record` once while a person plays, or `--monkey <seed>
---record` until one reaches a level; then `--replay <the run's input.rec>` on every run), the seeded monkey itself for
+device), driven into each scene with a recorded way in (`pmu test --record` once while a person plays to the level, or
+`--monkey <seed> --record` until a seed reaches one: random presses cannot type a profile name and can pick a menu's
+Quit; then `--replay <the run's input.rec>` on every run), the seeded monkey itself for
 soaks (`--monkey <seed> --secs 1800`), `--env UA_INPUT_SCRIPT=...` or the game's own test hooks:
 
 - the game's heaviest scenes (the busiest rooms, the boss fights, the biggest effects; how to find

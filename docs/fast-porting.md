@@ -261,3 +261,16 @@ video, which VP8-decodes 1920x1080 slower than real time there: `this decoder ca
 smoke test sits at the title (no input script yet reaches a level), so the heaviest scenes and a 30-minute session are
 not measured.
 
+Into play with the seeded monkey (muOS, 2026-11-30): `pmu test <install> --device muos --monkey 1 --record --secs 420
+--pic 600,1500,2100` (ua_host of 76b3b25 through `--ua-host`), A1 and A2 in one hold. The monkey pressed from the let-go
+on (about 200 presses each run, the same ones: both runs' main-thread spike came at the game's frame 4364 / 4365), and
+after 165 - 168 s the game quit itself (`nativeRender returned false`: its menu's Quit, reached by the d-pad and A), so
+no level was reached: Unsung's way in goes through a profile with a name (the on-screen keyboard), which random presses
+do not make. What the menus cost: 59.6 fps (59.2, 60.0), p90 19.6 ms, 5 frames over 50 ms in play: a 1.57 s stall and
+two of 55 - 60 ms with 300 - 1700 preemptions (another process had the CPU; a frontend or a sync during the run), two of
+70 - 78 ms of main-thread work at the same menu step in both runs; 0 load stalls (no scene load was asked for). Each
+run's input record (`A1-input.rec`, 409 lines) replays its presses at the same game frames (`--replay`). For a game
+like this the way in is a person's: `pmu test --record` while they play to the first level once, then `--replay` on
+every run; the monkey alone suits games whose menus lead into play without typing (and it can quit a game whose menu
+offers it).
+
