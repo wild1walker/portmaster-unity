@@ -2533,6 +2533,14 @@ fps 56.93, 55.37 off against 53.21, 55.68 with `UnityMain:3 *:0-2`; UnityMain's 
 the wait after each wake-up, plus the handheld's own processes (input, hotkey, audio scripts, kernel workers), is what
 `schedstat` counts; our own threads were not what kept it from its core. A tool, not a default.
 
+**`UA_FUTEX_SKIP` in game (Hollow Knight 6000.0, muOS, the City bench of the 64-bit rehearsal's save, `UA_FUTEX_STATS`):**
+the render thread's wakes 4,892 -> 1,938 a second (2,965 left out), UnityMain's 3,380 -> 2,298 (1,106 left out), the
+threads they woke about the same (913 / 1,009 and 782 / 731 a second), no requeue or PI operation seen (no switch-off),
+50 - 52 fps as before. About 4,000 system calls a second fewer, ~0.15 ms of CPU a frame across the two threads: too
+little to show in the frame rate here. Its proof, test_futex's stress mode, passed 1 h in the arm64 container (164 M tokens)
+and 100 min on the RG34XX-SP in 20-minute holds (five of 44 M tokens each), with no stall; a skip made to
+leave out a wake with one sleeper fails it in 3 s. It stays an option: the gain is too small to show.
+
 ## The render thread and GL submission: the GL thread on Cuphead (2026-11-30)
 
 Second in the census's ranking of common costs: Unity's render thread, at the GLES boundary every player reaches only
