@@ -917,6 +917,34 @@ Exact cuts in the order of the minutes they could save (estimates from these num
 
 Together about 5 of the 19.7 minutes; the encoder (with the guide) is the other 11 - 12.
 
+**Cuts 1 and 2, done (483150d; c6052ad carried only its test)**: the textures step's plain files (a serialized file with its new .resS) and the lazy
+step's files now go in place in batches as bundles, shaders and audio already did (`Job::defer_files`,
+`write_deferred`): written, moved to the batch's scratch folder, synced on the sync thread, and put in place with one
+write of the journal for the batch's renames (`pending`) and one for its marks, instead of a sync and two journal writes
+for each file. A batch waits for at most 32 files, 128 MB or 15 s. A textures file's scaled sizes are journaled before
+its batch's renames, as they were before its own rename. Every file of a whole conversion is main's: Hollow Knight (1625
+files, the journal included) and Cuphead (674), md5 for md5. `pmu/tests/kill_resume.rs` stops a made-up conversion at
+each of its 42 points where the card changes (`PMU_TEST_KILL_AT`: an abort, nothing more written) and the resumed run
+(stopped once more at another point, then to the end) leaves every file the uninterrupted run leaves.
+
+On the RG34XX-SP (Knulli), the whole guided setup of Hollow Knight, each run without a stop (main's pmu, then this one):
+
+| | main | the cuts | |
+|---|---|---|---|
+| textures step: commit / journal | 61.0 s (380) / 40.4 s (768) | 19.7 s (62) / 12.8 s (124) | -68.9 s |
+| lazy step: commit / journal | 15.5 s (499) / 26.8 s (500) | 5.7 s (34) / 4.4 s (69) | -32.2 s |
+| the conversion | 1021 s | 963 s | -58 s |
+| packing (unchanged) | 319 s | 305 s | (the runs' spread) |
+| the whole setup | 22 min 32 s | 21 min 23 s | -69 s |
+
+So about a minute; the profile's 136 + 148 s of journal and commits were higher than these runs' because that run
+shared the card with another job. Cut 3 in part (483150d): the textures step's cross-file pass opens again only the files
+the main pass found with sprites or atlases naming a file with scaled textures (it opened all 1005 again): every file of
+the two games the same; on this handheld an estimated half of the step's 27 - 35 s of opens (not measured on its own).
+Sharing one parse of each file between the shaders, textures and lazy steps (the rest of cut 3) is a larger change
+for about 30 s more: not done. Cut 4 does not apply: packing
+rewrites every serialized file (the platform patch), so its verify has no unwritten files to leave out.
+
 ## GPU encoding with a CPU fallback (2026-11-19): measured, not worth it
 
 The idea: the handheld's Mali-G31 encodes ASTC with GPU-ASTC (JanTrueno's GLES 3.1 compute encoder with
