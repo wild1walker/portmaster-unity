@@ -4,8 +4,21 @@
 //                     percentile and worst frame, frames over 25 ms (late: a missed vsync; UA_FPS_LATE_MS
 //                     sets that line, e.g. 33 for a 30 fps budget) and over
 //                     50 ms (hitch), Mono GC collections and heap, and on the fbdev path how long
-//                     frames took from their swap to their flip (fbdev.c); any frame over 100 ms is
-//                     also logged at once ("[hitch]", seconds since start) to line it up with game logs
+//                     frames took from their swap to their flip (fbdev.c); any frame over 50 ms is
+//                     also logged at once with what happened over its last two frames, its causes (unless
+//                     UA_HITCH_CAUSES=0): "[hitch] <ms> ms at <s> s (frame <n>); last 2 frames <ms> ms: main <ms> cpu,
+//                     render <ms> cpu[, gc <n>][, log <msgs> msgs <KB> KB][, shaders <n> / <ms> ms][, scene load <s> s
+//                     before][, disk <MB> MB][, faults <major> major / <minor> minor][, preempted <n>]": UnityMain's
+//                     and this (the render) thread's CPU time, Mono's collections (an IL2CPP heap that shrank: gc~),
+//                     __android_log messages, shader compiles / program links / binary loads (glhooks.c), the last
+//                     SceneManager.LoadScene(Async) (lockstep.c), blocks read from storage and page faults
+//                     (getrusage), involuntary context switches. Per frame: a getrusage, two thread CPU clocks and
+//                     a few counters
+//   UA_PIC=<f>,...    (lockstep.c: the game's clock fixed until those frames are shown) UnityMain's frames <f>
+//                     saved as <root>/pic-<f>.ppm, the picture check's fixed-frame shots (pmu test): lockstep.c asks
+//                     for the next swap's picture (frames_pic_next) once the frame before it is shown
+//   UA_PIC_TEST_PIXEL=<x>x<y>  (or <x>,<y>; a check's aid that CHANGES the picture) one pixel of every presented frame drawn
+//                     magenta before the shots are read: the picture check must catch it
 //   touch <root>/shot.req   save the next frame as <root>/shot-<n>.ppm (the back buffer being
 //                     presented; checked once a second, the request file is removed). Pointer
 //                     mode's cursor is drawn after it (UA_POINTER_SHOTS=1: before), so shots show
@@ -44,7 +57,10 @@
 #include "../android/android_shims.h"
 #include "../android/egl_glue.h"
 #include "../loader/so_loader.h"
+#include "lockstep.h"
 
+#include <dirent.h>
+#include <sys/resource.h>
 #include <dlfcn.h>
 #include <unistd.h>
 #include <stdint.h>
@@ -84,6 +100,13 @@ static void *req_poll(void *arg)
     return NULL;
 }
 void frames_shot_next(void) { __atomic_store_n(&g_shot_next, 1, __ATOMIC_RELEASE); }
+static char g_pic_name[48];                     // UA_PIC: the next swap's picture, saved under this name
+static int g_pic_pending;
+void frames_pic_next(const char *name)
+{
+    snprintf(g_pic_name, sizeof g_pic_name, "%s", name);
+    __atomic_store_n(&g_pic_pending, 1, __ATOMIC_RELEASE);
+}
 static int g_shots;
 static int g_width, g_height;
 
@@ -122,7 +145,9 @@ static int gl_funcs(void)
     return 1;
 }
 
-static void screenshot(void)
+static void screenshot_as(const char *name);
+static void screenshot(void) { screenshot_as(NULL); }
+static void screenshot_as(const char *name)
 {
     if (!gl_funcs()) return;
     int x0 = 0, y0 = 0, w = g_width, h = g_height, rfb = 0, pbo = 0, align = 4;
@@ -138,8 +163,9 @@ static void screenshot(void)
     if (sf)
     {
         gl_ReadPixels(x0, y0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px);
-        snprintf(sf->path, sizeof sf->path, "%s/shot-%d.ppm", g_root, ++g_shots);
-        if (glpresent_active()) {               // (and what the screen shows, after the present thread's scaling)
+        if (name) snprintf(sf->path, sizeof sf->path, "%s/%s", g_root, name);
+        else snprintf(sf->path, sizeof sf->path, "%s/shot-%d.ppm", g_root, ++g_shots);
+        if (!name && glpresent_active()) {               // (and what the screen shows, after the present thread's scaling)
             char wp[sizeof sf->path + 8];
             snprintf(wp, sizeof wp, "%s/wshot-%d.ppm", g_root, g_shots);
             glpresent_shot(wp);
@@ -165,8 +191,6 @@ static void screenshot(void)
 
 #define MAX_WIN 4096
 static float g_win[MAX_WIN];                 // frame times of the current window (ms)
-static int (*mono_gc_count)(int);
-static int64_t (*mono_heap)(void);
 static double g_t_start;
 
 static int cmp_float(const void *a, const void *b)
@@ -230,6 +254,158 @@ static void frame_hash(unsigned long frame)
     if (frame % 60 == 0) fflush(g_fh);
 }
 
+// --- UA_PIC_TEST_PIXEL: one pixel of each presented frame drawn magenta (a deliberate change the picture check catches)
+#define GL_SCISSOR_TEST 0x0C11
+#define GL_SCISSOR_BOX 0x0C10
+#define GL_COLOR_CLEAR_VALUE 0x0C22
+#define GL_COLOR_WRITEMASK 0x0C23
+#define GL_COLOR_BUFFER_BIT 0x4000
+#define GL_DRAW_FRAMEBUFFER 0x8CA9
+#define GL_DRAW_FRAMEBUFFER_BINDING 0x8CA6
+static int g_tp = -1, g_tp_x, g_tp_y;
+static void test_pixel(void)
+{
+    if (g_tp < 0) {
+        const char *e = getenv("UA_PIC_TEST_PIXEL");
+        g_tp = e && sscanf(e, "%d%*[,x]%d", &g_tp_x, &g_tp_y) == 2 && g_tp_x >= 0 && g_tp_y >= 0;
+        if (g_tp) fprintf(stderr, "[frames] UA_PIC_TEST_PIXEL: pixel (%d,%d) of every frame drawn magenta (a test of the picture check)\n", g_tp_x, g_tp_y);
+    }
+    if (!g_tp || !gl_funcs()) return;
+    static void (*Enable)(unsigned), (*Disable)(unsigned), (*Scissor)(int, int, int, int), (*ClearColor)(float, float, float, float);
+    static void (*Clear)(unsigned), (*ColorMask)(unsigned char, unsigned char, unsigned char, unsigned char), (*GetFloatv)(unsigned, float *);
+    static void (*GetBooleanv)(unsigned, unsigned char *);
+    static unsigned char (*IsEnabled)(unsigned);
+    if (!Clear) {
+        void *gl = dlopen("libGLESv2.so.2", RTLD_NOW | RTLD_GLOBAL);
+        if (!gl) gl = dlopen("libGLESv2.so", RTLD_NOW | RTLD_GLOBAL);
+        if (!gl) { g_tp = 0; return; }
+        Enable = dlsym(gl, "glEnable"); Disable = dlsym(gl, "glDisable"); Scissor = dlsym(gl, "glScissor");
+        ClearColor = dlsym(gl, "glClearColor"); ColorMask = dlsym(gl, "glColorMask"); GetFloatv = dlsym(gl, "glGetFloatv");
+        GetBooleanv = dlsym(gl, "glGetBooleanv"); IsEnabled = dlsym(gl, "glIsEnabled"); Clear = dlsym(gl, "glClear");
+        if (!Enable || !Disable || !Scissor || !ClearColor || !ColorMask || !GetFloatv || !GetBooleanv || !IsEnabled || !Clear) { g_tp = 0; Clear = NULL; return; }
+    }
+    int x0 = 0, y0 = 0, w = g_width, h = g_height, dfb = 0, box[4];
+    display_frame_rect(&x0, &y0, &w, &h);
+    if (g_tp_x >= w || g_tp_y >= h) return;
+    float cc[4]; unsigned char cm[4]; unsigned char sc = IsEnabled(GL_SCISSOR_TEST);
+    gl_GetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &dfb);
+    gl_GetIntegerv(GL_SCISSOR_BOX, box);
+    GetFloatv(GL_COLOR_CLEAR_VALUE, cc);
+    GetBooleanv(GL_COLOR_WRITEMASK, cm);
+    gl_BindFramebuffer(GL_DRAW_FRAMEBUFFER, glpresent_fb0());
+    Enable(GL_SCISSOR_TEST);
+    Scissor(x0 + g_tp_x, y0 + h - 1 - g_tp_y, 1, 1);        // (GL rows are bottom-up)
+    ColorMask(1, 1, 1, 1);
+    ClearColor(1.f, 0.f, 1.f, 1.f);
+    Clear(GL_COLOR_BUFFER_BIT);
+    ClearColor(cc[0], cc[1], cc[2], cc[3]);
+    ColorMask(cm[0], cm[1], cm[2], cm[3]);
+    Scissor(box[0], box[1], box[2], box[3]);
+    if (!sc) Disable(GL_SCISSOR_TEST);
+    gl_BindFramebuffer(GL_DRAW_FRAMEBUFFER, (unsigned)dfb);
+}
+
+// --- the hitch causes: counters at every swap, the change over a slow frame's last two frames logged
+void glhooks_prog_stats(unsigned long *calls, double *ms);
+void android_log_stats(unsigned long *msgs, unsigned long *bytes);
+typedef struct {
+    double t, main_cpu, rt_cpu, prog_ms;
+    long minflt, majflt, inblock, nivcsw;
+    long gc;                                    // Mono's collections; IL2CPP: shrinks of the used heap
+    unsigned long logs, log_bytes, progs, loads;
+} hsnap;
+static hsnap g_hs[3];
+static int g_hs_n, g_causes = -1;
+static pid_t g_main_tid;
+static long (*il2cpp_used)(void);
+static long g_il2cpp_last, g_il2cpp_shrinks;
+static double thread_cpu_ms(pid_t tid)
+{
+    struct timespec ts;
+    clockid_t c = tid ? (clockid_t)(((~(unsigned)tid) << 3) | 6) : CLOCK_THREAD_CPUTIME_ID;   // (CPUCLOCK_SCHED | PERTHREAD)
+    if (clock_gettime(c, &ts) != 0) return -1;
+    return ts.tv_sec * 1e3 + ts.tv_nsec / 1e6;
+}
+static pid_t find_thread(const char *name)
+{
+    DIR *d = opendir("/proc/self/task");
+    if (!d) return 0;
+    struct dirent *e;
+    pid_t found = 0;
+    while (!found && (e = readdir(d))) {
+        if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
+        char p[300], comm[32] = "";
+        snprintf(p, sizeof p, "/proc/self/task/%s/comm", e->d_name);
+        FILE *f = fopen(p, "r");
+        if (!f) continue;
+        if (fgets(comm, sizeof comm, f)) { comm[strcspn(comm, "\n")] = 0; if (!strcmp(comm, name)) found = atoi(e->d_name); }
+        fclose(f);
+    }
+    closedir(d);
+    return found;
+}
+static int (*mono_gc_count)(int);
+static int64_t (*mono_heap)(void);
+static void gc_funcs(unsigned long frame)
+{
+    if (mono_gc_count || il2cpp_used || frame % 60 != 1) return;
+    void *h = mono_runtime_lib();
+    if (h) { mono_gc_count = (int (*)(int))so_dlsym(h, "mono_gc_collection_count");
+             mono_heap = (int64_t (*)(void))so_dlsym(h, "mono_gc_get_heap_size"); }
+    if (!mono_gc_count && frame > 120) {           // (no Mono by then: an IL2CPP game's heap)
+        void *i = so_dlopen("libil2cpp.so", 4 /* RTLD_NOLOAD */);
+        if (i) il2cpp_used = (long (*)(void))so_dlsym(i, "il2cpp_gc_get_used_size");
+    }
+}
+static void take_snap(hsnap *s, double t, unsigned long frame)
+{
+    memset(s, 0, sizeof *s);
+    s->t = t;
+    if (!g_main_tid && frame % 60 == 1) g_main_tid = find_thread("UnityMain");
+    s->main_cpu = g_main_tid ? thread_cpu_ms(g_main_tid) : -1;
+    if (s->main_cpu < 0) g_main_tid = 0;       // (gone: looked for again)
+    s->rt_cpu = thread_cpu_ms(0);
+    struct rusage ru;
+    if (getrusage(RUSAGE_SELF, &ru) == 0) { s->minflt = ru.ru_minflt; s->majflt = ru.ru_majflt; s->inblock = ru.ru_inblock; s->nivcsw = ru.ru_nivcsw; }
+    gc_funcs(frame);
+    if (mono_gc_count) s->gc = mono_gc_count(0);
+    else if (il2cpp_used) {
+        long u = il2cpp_used();
+        if (g_il2cpp_last && u < g_il2cpp_last - (256 << 10)) g_il2cpp_shrinks++;
+        g_il2cpp_last = u;
+        s->gc = g_il2cpp_shrinks;
+    }
+    android_log_stats(&s->logs, &s->log_bytes);
+    glhooks_prog_stats(&s->progs, &s->prog_ms);
+    double last_load;
+    lockstep_scene_loads(&s->loads, &last_load);
+}
+// one line for a frame of dt seconds: the counters' change since the snapshot two frames back
+static void hitch_line(double dt, double t, unsigned long frame)
+{
+    char o[512];
+    int n = snprintf(o, sizeof o, "[hitch] %.1f ms at %.1f s (frame %lu)", dt * 1000, t - g_t_start, frame);
+    if (g_causes && g_hs_n >= 3) {
+        const hsnap *a = &g_hs[(g_hs_n - 3) % 3], *b = &g_hs[(g_hs_n - 1) % 3];
+        char m[32] = "?";
+        if (a->main_cpu >= 0 && b->main_cpu >= 0) snprintf(m, sizeof m, "%.0f ms cpu", b->main_cpu - a->main_cpu);
+        n += snprintf(o + n, sizeof o - n, "; last 2 frames %.0f ms: main %s, render %.0f ms cpu", (b->t - a->t) * 1000, m, b->rt_cpu - a->rt_cpu);
+        if (b->gc > a->gc) n += snprintf(o + n, sizeof o - n, ", gc%s %ld", mono_gc_count ? "" : "~", b->gc - a->gc);
+        if (b->logs > a->logs) n += snprintf(o + n, sizeof o - n, ", log %lu msgs %lu KB", b->logs - a->logs, (b->log_bytes - a->log_bytes + 1023) >> 10);
+        if (b->progs > a->progs) n += snprintf(o + n, sizeof o - n, ", shaders %lu / %.0f ms", b->progs - a->progs, b->prog_ms - a->prog_ms);
+        unsigned long loads; double last;
+        lockstep_scene_loads(&loads, &last);
+        if (loads && t - last < 2.0) n += snprintf(o + n, sizeof o - n, ", scene load %.2f s before", t - last);
+        if (b->inblock > a->inblock) n += snprintf(o + n, sizeof o - n, ", disk %.1f MB", (b->inblock - a->inblock) * 512.0 / 1048576);
+        if (b->majflt > a->majflt || b->minflt - a->minflt >= 256)
+            n += snprintf(o + n, sizeof o - n, ", faults %ld major / %ld minor", b->majflt - a->majflt, b->minflt - a->minflt);
+        if (b->nivcsw > a->nivcsw) n += snprintf(o + n, sizeof o - n, ", preempted %ld", b->nivcsw - a->nivcsw);
+    }
+    if (n > (int)sizeof o - 2) n = sizeof o - 2;
+    o[n++] = '\n';
+    (void)!write(2, o, n);                     // (one write: another thread's line never lands inside it)
+}
+
 static void on_swap(void *ctx)
 {
     (void)ctx;
@@ -257,6 +433,8 @@ static void on_swap(void *ctx)
     }
     double t = now();
     if (!g_t_start) g_t_start = t;
+    if (g_causes < 0) { const char *e = getenv("UA_HITCH_CAUSES"); g_causes = !(e && !strcmp(e, "0")); }
+    if (g_causes && last <= 0) take_snap(&g_hs[g_hs_n++ % 3], t, g_presented);
     int shot = __atomic_exchange_n(&g_shot_next, 0, __ATOMIC_ACQ_REL);
     (void)checked;
     // shot.req is looked for by a thread of its own (req_poll): a file lookup on a busy SD card can block for most
@@ -268,9 +446,14 @@ static void on_swap(void *ctx)
     if (osk_first) osk_draw();                  // the on-screen keyboard (nothing unless the game opened its own)
     int cursor = !osk_active();                 // no cursor while the keyboard has the pad
     if (cursor && cursor_first) pointer_draw();
+    test_pixel();                               // UA_PIC_TEST_PIXEL (a test of the picture check)
     if (frame_hash_init() && g_presented >= g_fh_from) {
         frame_hash(g_presented);
         if (frame_hash_shot(g_presented)) shot = 1;
+    }
+    if (__atomic_exchange_n(&g_pic_pending, 0, __ATOMIC_ACQ_REL)) {   // UA_PIC: a fixed-frame shot (lockstep.c asked)
+        if (getenv("UA_PIC_TRACE")) fprintf(stderr, "[picture] trace: %s at presented %lu, main frame %ld\n", g_pic_name, g_presented, lockstep_main_frame());
+        screenshot_as(g_pic_name);
     }
     if (shot) screenshot();
     if (!osk_first) osk_draw();
@@ -301,8 +484,8 @@ static void on_swap(void *ctx)
         static double late_s = -1;               // UA_FPS_LATE_MS: the late line (default 25 ms)
         if (late_s < 0) { const char *e = getenv("UA_FPS_LATE_MS"); late_s = e && atof(e) > 0 ? atof(e) / 1000 : 0.025; }
         if (dt > late_s) late++;
-        if (dt > 0.050) hitch++;
-        if (dt > 0.100) fprintf(stderr, "[hitch] %.1f ms at %.1f s\n", dt * 1000, t - g_t_start);
+        if (g_causes) take_snap(&g_hs[g_hs_n++ % 3], t, g_presented);
+        if (dt > 0.050) { hitch++; hitch_line(dt, t, g_presented); }
     }
     else t0 = t;
     last = t;
@@ -318,7 +501,7 @@ static void on_swap(void *ctx)
             if (h) { mono_gc_count = (int (*)(int))so_dlsym(h, "mono_gc_collection_count");
                      mono_heap = (int64_t (*)(void))so_dlsym(h, "mono_gc_get_heap_size"); }
         }
-        int gc = mono_gc_count ? mono_gc_count(0) : -1;
+        int gc = mono_gc_count ? mono_gc_count(0) : il2cpp_used ? (int)g_il2cpp_shrinks : -1;
         long rss_pages = 0;
         FILE *sm = fopen("/proc/self/statm", "r");
         if (sm) { if (fscanf(sm, "%*s %ld", &rss_pages) != 1) rss_pages = 0; fclose(sm); }

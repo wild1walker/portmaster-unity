@@ -2,7 +2,11 @@
 //! (shot.req / UA_FRAME_HASH_SHOTS PPMs, the game's own fixed-frame PNGs, UA_FRAME_HASH lists). A
 //! picture passes when it is the same pixel for pixel, or when every differing pixel lies inside one
 //! of the port's masks (a known animated spot) within its limits; anything else fails the run, whose
-//! numbers are then dropped.
+//! numbers are then dropped. UA_PIC's fixed-frame shots (`pic-<frame>.ppm`, any Unity game: its clock fixed until
+//! they are taken) are also masked where the baseline's own runs (A1, A2, ...) differ from each other: those
+//! pixels are animated by something the fixed clock does not reach (a video, particles), so only the rest is
+//! compared; a shot whose A runs differ in more than a quarter of it is not compared (unstable).
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
@@ -165,19 +169,79 @@ pub enum Verdict {
     Differs(String),
 }
 
+/// The pixels the baseline's own runs differ in, for one fixed-frame shot (dilated by 2 pixels), and their share.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AutoMask {
+    pub w: usize,
+    pub h: usize,
+    pub bits: Vec<bool>,
+    pub share: f64,
+}
+
+/// A shot whose baseline runs differ in more than this share of it is not compared.
+pub const UNSTABLE: f64 = 0.25;
+
+/// For each `pic-*` shot of `base`: where any of `others` (the other baseline runs) differs from it.
+pub fn auto_masks(dir: &Path, base: &str, others: &[String]) -> BTreeMap<String, AutoMask> {
+    let mut out = BTreeMap::new();
+    for p in pictures(dir, base).into_iter().filter(|p| p.starts_with("pic-") && !p.ends_with(".txt")) {
+        let Ok(a) = read_image(&dir.join(format!("{base}-{p}"))) else { continue };
+        let mut bits = vec![false; a.w * a.h];
+        for o in others {
+            let Ok(b) = read_image(&dir.join(format!("{o}-{p}"))) else { continue };
+            if (b.w, b.h) != (a.w, a.h) {
+                bits.iter_mut().for_each(|x| *x = true);
+                continue;
+            }
+            for (i, (x, y)) in a.rgb.chunks(3).zip(b.rgb.chunks(3)).enumerate() {
+                if x != y {
+                    bits[i] = true;
+                }
+            }
+        }
+        // (dilated: an animated edge moves a pixel or two between runs)
+        let mut d = bits.clone();
+        for y in 0..a.h {
+            for x in 0..a.w {
+                if bits[y * a.w + x] {
+                    for yy in y.saturating_sub(2)..(y + 3).min(a.h) {
+                        for xx in x.saturating_sub(2)..(x + 3).min(a.w) {
+                            d[yy * a.w + xx] = true;
+                        }
+                    }
+                }
+            }
+        }
+        let n = d.iter().filter(|x| **x).count();
+        out.insert(p, AutoMask { w: a.w, h: a.h, share: n as f64 / (a.w * a.h).max(1) as f64, bits: d });
+    }
+    out
+}
+
+#[cfg(test)]
 pub fn compare(name: &str, a: &Image, b: &Image, masks: &[Mask]) -> Verdict {
+    compare_auto(name, a, b, masks, None)
+}
+
+pub fn compare_auto(name: &str, a: &Image, b: &Image, masks: &[Mask], auto: Option<&AutoMask>) -> Verdict {
     if (a.w, a.h) != (b.w, b.h) {
         return Verdict::Differs(format!("size {}x{} vs {}x{}", a.w, a.h, b.w, b.h));
     }
+    let auto = auto.filter(|m| (m.w, m.h) == (a.w, a.h));
     let mut off = Vec::new();
+    let mut hidden = (0usize, 0u8);
     for (i, (p, q)) in a.rgb.chunks(3).zip(b.rgb.chunks(3)).enumerate() {
         let d = p.iter().zip(q).map(|(x, y)| x.abs_diff(*y)).max().unwrap_or(0);
         if d > 0 {
+            if auto.is_some_and(|m| m.bits[i]) {
+                hidden = (hidden.0 + 1, hidden.1.max(d));
+                continue;
+            }
             off.push((i % a.w, i / a.w, d));
         }
     }
     if off.is_empty() {
-        return Verdict::Same;
+        return if hidden.0 > 0 { Verdict::Masked(hidden.0, hidden.1) } else { Verdict::Same };
     }
     let maxd = off.iter().map(|x| x.2).max().unwrap();
     for m in masks.iter().filter(|m| name.contains(&m.name)) {
@@ -214,6 +278,8 @@ pub struct PicResult {
     pub compared: usize,
     pub same: usize,
     pub masked: usize,
+    /// fixed-frame shots not compared: the baseline's runs differ in more than UNSTABLE of them
+    pub unstable: usize,
     pub failures: Vec<String>,
 }
 
@@ -226,10 +292,11 @@ impl PicResult {
             return "none".into();
         }
         if self.passed() {
+            let un = if self.unstable > 0 { format!(", {} unstable", self.unstable) } else { String::new() };
             if self.masked > 0 {
-                format!("same {}/{} ({} masked)", self.same + self.masked, self.compared, self.masked)
+                format!("same {}/{} ({} masked{un})", self.same + self.masked, self.compared, self.masked)
             } else {
-                format!("same {}/{}", self.same, self.compared)
+                format!("same {}/{}{}", self.same, self.compared, if un.is_empty() { String::new() } else { format!(" ({})", &un[2..]) })
             }
         } else {
             format!("DIFFERS {}/{}", self.failures.len(), self.compared)
@@ -252,7 +319,12 @@ pub fn pictures(dir: &Path, run: &str) -> Vec<String> {
     v
 }
 
+#[cfg(test)]
 pub fn check_run(dir: &Path, base: &str, run: &str, masks: &[Mask]) -> PicResult {
+    check_run_auto(dir, base, run, masks, &BTreeMap::new())
+}
+
+pub fn check_run_auto(dir: &Path, base: &str, run: &str, masks: &[Mask], auto: &BTreeMap<String, AutoMask>) -> PicResult {
     let mut r = PicResult::default();
     let want = pictures(dir, base);
     let have = pictures(dir, run);
@@ -272,8 +344,14 @@ pub fn check_run(dir: &Path, base: &str, run: &str, masks: &[Mask]) -> PicResult
             }
             continue;
         }
+        let am = auto.get(p);
+        if am.is_some_and(|m| m.share > UNSTABLE) {
+            r.unstable += 1;
+            r.masked += 1;
+            continue;
+        }
         match (read_image(&pa), read_image(&pb)) {
-            (Ok(a), Ok(b)) => match compare(p, &a, &b, masks) {
+            (Ok(a), Ok(b)) => match compare_auto(p, &a, &b, masks, am) {
                 Verdict::Same => r.same += 1,
                 Verdict::Masked(..) => r.masked += 1,
                 Verdict::Differs(why) => r.failures.push(format!("{p}: {why}")),
@@ -383,6 +461,49 @@ mod tests {
             v => panic!("{v:?}"),
         }
         assert!(parse_mask("x:1,2,3").is_err());
+    }
+
+    /// UA_PIC's shots: the A runs' differences masked for the other runs; a 1-pixel change elsewhere caught; a shot
+    /// the A runs disagree on mostly (a video) not compared
+    #[test]
+    fn baseline_masks_for_fixed_frame_shots() {
+        let d = std::env::temp_dir().join(format!("pmu-test-auto-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        let i = img(40, 30, |x, y| [(x * 5) as u8, (y * 7) as u8, 9]);
+        let mut anim = i.clone(); // (A2: a small spot animates, around (10,10))
+        for y in 9..12 {
+            for x in 9..12 {
+                anim.rgb[(y * 40 + x) * 3] ^= 0x40;
+            }
+        }
+        let video = img(40, 30, |x, y| [(x * y) as u8, 200, (x + y) as u8]);
+        for (run, a, v) in [("A1", &i, &i), ("A2", &anim, &video)] {
+            fs::write(d.join(format!("{run}-pic-300.ppm")), ppm(a)).unwrap();
+            fs::write(d.join(format!("{run}-pic-600.ppm")), ppm(v)).unwrap();
+        }
+        let am = auto_masks(&d, "A1", &["A2".to_string()]);
+        assert_eq!(am.len(), 2);
+        assert!((am["pic-300.ppm"].share - 49.0 / 1200.0).abs() < 1e-9, "{}", am["pic-300.ppm"].share);
+        assert!(am["pic-600.ppm"].share > UNSTABLE);
+        // B1: the same picture with the spot animating another way: passes; B2: one pixel elsewhere off by 1: caught
+        let mut b1 = i.clone();
+        b1.rgb[(10 * 40 + 11) * 3 + 1] ^= 0x10;
+        let mut b2 = i.clone();
+        b2.rgb[(25 * 40 + 30) * 3 + 2] ^= 1;
+        for (run, a) in [("B1", &b1), ("B2", &b2)] {
+            fs::write(d.join(format!("{run}-pic-300.ppm")), ppm(a)).unwrap();
+            fs::write(d.join(format!("{run}-pic-600.ppm")), ppm(&video)).unwrap();
+        }
+        let r1 = check_run_auto(&d, "A1", "B1", &[], &am);
+        let r2 = check_run_auto(&d, "A1", "B2", &[], &am);
+        let a2 = check_run_auto(&d, "A1", "A2", &[], &am);
+        let strict = check_run(&d, "A1", "B1", &[]);
+        let _ = fs::remove_dir_all(&d);
+        assert!(r1.passed() && r1.unstable == 1 && r1.text() == "same 2/2 (2 masked, 1 unstable)", "{r1:?} {}", r1.text());
+        assert!(!r2.passed() && r2.failures[0].starts_with("pic-300.ppm: 1 pixels") && r2.failures[0].contains("box (30,25)-(30,25)"), "{r2:?}");
+        assert!(a2.passed(), "{a2:?}");
+        assert!(!strict.passed(), "without the masks the spot fails");
     }
 
     #[test]

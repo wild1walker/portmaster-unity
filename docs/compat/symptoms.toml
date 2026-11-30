@@ -105,7 +105,9 @@ example = ["Failed to load Il2CPP."]
 
 [[symptom]]
 id = "stack-trace-every-log"
-signature = '''\(Filename: .* Line: \d+\)'''
+# (a script stack frame line, "Class:Method(Args)": the trace itself. Not the "(Filename: ... Line: n)" line, which
+# every native warning prints with or without a trace: Unsung Warriors kept two after its fix, 2026-11-30)
+signature = '''^[A-Za-z_<][A-Za-z0-9_<>.`+,]*:[A-Za-z0-9_<>.`|]+\([^()]*\)( \(at [^)]*\))?\s*$'''
 cause = "The player keeps a script stack trace for every log line (m_StackTraceTypes 1 for each type); a chatty game spends its slow frames on ExtractStacktrace."
 fix = "[convert.settings] stack_trace_types = [1, 1, 0, 0, 1, 1] (traces for errors, asserts, exceptions only; only the log's text changes)"
 doc = "porting.md#small-handhelds-1-gb"
@@ -113,7 +115,7 @@ seen_in = ["blasphemous", "corpus: Unsung Warriors (2017.4.40f1)"]
 ref = "f93ee98"
 apply = "toml:convert.settings.stack_trace_types = [1, 1, 0, 0, 1, 1]"
 auto = true
-example = ["(Filename: ./Runtime/Export/Debug/Debug.bindings.h Line: 35)"]
+example = ["UnityEngine.Debug:Log(Object)", "<PlayClip>c__Iterator1:MoveNext()", "UnityEngine.SetupCoroutine:InvokeMoveNext(IEnumerator, IntPtr)", "EnemyAction:StartAction() (at Assets/Scripts/EnemyAction.cs:41)"]
 
 [[symptom]]
 id = "il2cpp-temp-path"
@@ -541,3 +543,21 @@ fix = "an SSH key or an open ControlMaster connection (SSH_OPTS), DEVICE=adb for
 doc = "porting.md#9-by-hand"
 seen_in = ["device tests", "pmu port auto's smoke test (2026-11-30: muOS, Knulli and the G350 all off the link)"]
 example = ["cannot reach root@handheld (ssh must work without a password prompt; adb: adb devices lists it)", "pmu test: the handheld does not answer: muos: no answer within 30 s (true): Connection timed out during banner exchange"]
+
+[[symptom]]
+id = "picture-unstable"
+signature = '''picture: fixed-frame shots .*unstable \(\d+ % differs between the A runs'''
+cause = "pmu test's fixed-frame shots (UA_PIC) land where the game's own A runs differ (an intro video, a loading screen, particles the fixed clock does not reach): those shots are not compared."
+fix = "pmu test --pic with later frames (the game's frames, Time.frameCount: past the intro), or --shots-glob with the game's own replay shots"
+doc = "fast-porting.md#a-picture-check-for-any-unity-game-item-6-2026-11-30"
+seen_in = ["pmu test, 2026-11-30"]
+example = ["picture: fixed-frame shots (UA_PIC): pic-300 unstable (63 % differs between the A runs: not compared), pic-600 same"]
+
+[[symptom]]
+id = "picture-not-let-go"
+signature = '''the picture's fixed clock was not let go before the end'''
+cause = "The run ended before the game reached UA_PIC's last frame + 30 (a long start, a slow intro): its numbers would hold the fixed clock's waits, so it is dropped."
+fix = "pmu test --secs longer, or --pic earlier frames (port auto passes --secs and --pic on)"
+doc = "fast-porting.md#a-picture-check-for-any-unity-game-item-6-2026-11-30"
+seen_in = ["pmu test, 2026-11-30"]
+example = ["A1 -- DROPPED: the picture's fixed clock was not let go before the end (frame 930 not reached: --secs longer, or --pic earlier frames)"]

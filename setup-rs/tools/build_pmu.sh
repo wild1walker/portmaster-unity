@@ -68,6 +68,9 @@ V="$PM/setup-rs/vendor"
 { echo "UnityPy: its class id names and class database (resources/lzma.tpk), in setup/pmu"; echo; cat "$B/unitypy.txt"; } > "$L/LICENSE.unitypy.txt"
 { echo "musl libc, linked into setup/pmu"; echo; cat "$B/musl.txt"; } > "$L/LICENSE.musl.txt"
 { echo "The Rust crates (crates.io) and Rust's standard library compiled into setup/pmu"; echo; cat "$B/rust-crates.txt"; } > "$L/LICENSE.rust-crates.txt"
-cp "$B/pmu" "$OUT/pmu"
-chmod 755 "$OUT/pmu"
+# (a new file renamed over the old: a pmu still running from this checkout, a pmu test's hold, keeps the binary it
+# mapped; copying over it in place ended such a run mid-hold with no summary, 2026-11-30)
+cp "$B/pmu" "$OUT/pmu.new.$$"
+chmod 755 "$OUT/pmu.new.$$"
+mv -f "$OUT/pmu.new.$$" "$OUT/pmu"
 echo "$OUT/pmu ($(wc -c < "$OUT/pmu" | tr -d " ") bytes), licences in $L"

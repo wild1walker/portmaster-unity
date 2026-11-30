@@ -5,7 +5,8 @@
 //   attribs  other attribute bindings, another source: a link each (never a wrong binary)
 //   refused  another driver build: the cached binary is refused, the program linked from source, the file renewed
 //   tf       transform-feedback varyings or a program parameter: never cached
-//   off      UA_GL_PROGCACHE unset, or UA_SHADER_DUMP set: glLinkProgram not wrapped
+//   off      UA_GL_PROGCACHE unset, or UA_SHADER_DUMP set: glLinkProgram not wrapped (UA_HITCH_CAUSES=0); with the
+//            hitch causes (the default) wrapped only to be counted: one link, counted once
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -47,6 +48,7 @@ int main(int argc, char **argv)
     const char *sc = argc > 1 ? argv[1] : "hit";
     glhooks_set_cache_dir(argc > 2 ? argv[2] : "/tmp/pc");
     if (strcmp(sc, "off")) setenv("UA_GL_PROGCACHE", "1", 1);
+    else setenv("UA_HITCH_CAUSES", "0", 1);
     g_t = glhooks_table();
     const char *VS = "void main(){gl_Position=vec4(0.0);}", *FS = "void main(){}", *FS2 = "void main(){ /*2*/ }";
     if (!strcmp(sc, "off")) {
@@ -54,6 +56,15 @@ int main(int argc, char **argv)
         setenv("UA_GL_PROGCACHE", "1", 1); setenv("UA_SHADER_DUMP", argc > 2 ? argv[2] : "/tmp/pcd", 1);
         g_t = glhooks_table();
         CHECK(!fn("glLinkProgram"));
+        unsetenv("UA_HITCH_CAUSES"); unsetenv("UA_GL_PROGCACHE"); unsetenv("UA_SHADER_DUMP");
+        g_t = glhooks_table();
+        void (*link)(unsigned) = CALL("glLinkProgram", void (*)(unsigned));
+        unsigned long n0 = 0, n1 = 0; double ms0, ms1;
+        glhooks_prog_stats(&n0, &ms0);
+        CHECK(link != NULL && fn("glProgramBinary") && fn("glCompileShader") && !fn("glAttachShader"));
+        if (link) link(glCreateProgram());
+        glhooks_prog_stats(&n1, &ms1);
+        CHECK(fake_links == 1 && n1 == n0 + 1 && ms1 >= ms0);
     } else if (!strcmp(sc, "hit") || !strcmp(sc, "order")) {
         unsigned a = make(VS, FS, "in_POSITION0", 1), b = make(VS, FS2, NULL, 1);
         CHECK(fake_links == 2 && fake_exe(a) && fake_exe(b) && fake_exe(a) != fake_exe(b));

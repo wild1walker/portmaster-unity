@@ -7,4 +7,6 @@ void glhooks_first_frame(void);       // from the swap hook, once a context is c
 void glhooks_set_cache_dir(const char *cache_dir);   // UA_GL_PROGCACHE's folder (<data>/cache): before glhooks_table()
 void glhooks_set_compute_group(int n);  // android_package.json's compute_group (UA_COMPUTE_GROUP wins): before glhooks_table()
 void glhooks_progcache_report(const char *when);     // UA_GL_PROGCACHE's counts, logged
+// shader compiles, program links and binary loads so far, and their milliseconds (the hitch causes, frames.c)
+void glhooks_prog_stats(unsigned long *calls, double *ms);
 #endif

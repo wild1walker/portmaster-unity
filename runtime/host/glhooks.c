@@ -36,6 +36,9 @@
 //                             and links those programs again anyway, with byte-identical binaries. Programs
 //                             with transform-feedback varyings or program parameters other than the binary
 //                             hint are never cached; off with UA_SHADER_DUMP / UA_SHADER_OVERRIDE.
+//   (always, unless UA_HITCH_CAUSES=0) shader compiles, program links and program binary loads counted, with the
+//                             milliseconds they took, for the frame statistics' hitch causes (frames.c):
+//                             glhooks_prog_stats(). A counter and two clock reads a call, nothing else
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <pthread.h>
@@ -155,6 +158,18 @@ static double ms_now(void)
     clock_gettime(CLOCK_MONOTONIC, &t);
     return t.tv_sec * 1e3 + t.tv_nsec / 1e6;
 }
+// the hitch causes' counters (frames.c): calls and their microseconds, any thread
+static unsigned long g_prog_calls, g_prog_us;
+static void prog_count(double ms)
+{
+    __atomic_add_fetch(&g_prog_calls, 1, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&g_prog_us, (unsigned long)(ms > 0 ? ms * 1000 : 0), __ATOMIC_RELAXED);
+}
+void glhooks_prog_stats(unsigned long *calls, double *ms)
+{
+    *calls = __atomic_load_n(&g_prog_calls, __ATOMIC_RELAXED);
+    *ms = __atomic_load_n(&g_prog_us, __ATOMIC_RELAXED) / 1000.0;
+}
 // the call's end in seconds since the first frame (frames.c's "[hitch] ... at <s>" clock; negative
 // before it)
 static double g_first_ms;
@@ -178,6 +193,7 @@ static void w_CompileShader(unsigned s)
     double t = ms_now();
     r_CompileShader(s);
     double e = ms_now();
+    prog_count(e - t);
     char n[32];
     fprintf(stderr, "[glprog] compile s%u %.2f ms at %.3f s %s\n", s, e - t, since_first(e), thread_name(n, sizeof n));
 }
@@ -421,6 +437,7 @@ static void w_LinkProgram(unsigned p)
     if (!how) r_LinkProgram(p);
     if (key && !how) pc_store(p, key);
     double e = ms_now();
+    prog_count(e - t);
     if (how) { g_pc_hits++; g_pc_hit_ms += e - t; } else if (key) { g_pc_links++; g_pc_link_ms += e - t; }
     if (g_proglog) {
         char n[32];
@@ -436,6 +453,7 @@ static void w_ProgramBinary(unsigned p, unsigned fmt, const void *b, int len)
     int ok = -1;
     if (r_GetProgramiv) r_GetProgramiv(p, GL_LINK_STATUS, &ok);
     double e = ms_now();
+    prog_count(e - t);
     char n[32];
     fprintf(stderr, "[glprog] binary p%u %.2f ms at %.3f s %s fmt 0x%x %d bytes %s h=%016llx\n", p, e - t, since_first(e),
             ok == 1 ? "ok" : ok == 0 ? "failed" : "?", fmt, len, thread_name(n, sizeof n), bin_hash(b, len));
@@ -593,6 +611,15 @@ void glhooks_first_frame(void)
 
 static so_shim g_shims[32];
 
+// counting only (the hitch causes), where no wrapper above takes the call
+static void c_CompileShader(unsigned sh) { double t = ms_now(); r_CompileShader(sh); prog_count(ms_now() - t); }
+static void c_LinkProgram(unsigned p) { double t = ms_now(); r_LinkProgram(p); prog_count(ms_now() - t); }
+static void c_ProgramBinary(unsigned p, unsigned fmt, const void *b, int len) { double t = ms_now(); r_ProgramBinary(p, fmt, b, len); prog_count(ms_now() - t); }
+static int has_shim(const so_shim *t, int n, const char *name)
+{
+    for (int i = 0; i < n; i++) if (!strcmp(t[i].name, name)) return 1;
+    return 0;
+}
 const so_shim *glhooks_table(void)
 {
     int k = 0;
@@ -674,6 +701,15 @@ const so_shim *glhooks_table(void)
             g_shims[k++] = (so_shim){ "glProgramBinary", (void *)w_ProgramBinary };
         if ((r_GetProgramBinary = (get_prog_binary_fn)gl_real(L, A, "glGetProgramBinary")))
             g_shims[k++] = (so_shim){ "glGetProgramBinary", (void *)w_GetProgramBinary };
+    }
+    const char *hc = getenv("UA_HITCH_CAUSES");
+    if (!(hc && !strcmp(hc, "0"))) {
+        if (!has_shim(g_shims, k, "glCompileShader") && (r_CompileShader = (u_fn)gl_real(L, A, "glCompileShader")))
+            g_shims[k++] = (so_shim){ "glCompileShader", (void *)c_CompileShader };
+        if (!has_shim(g_shims, k, "glLinkProgram") && (r_LinkProgram = (u_fn)gl_real(L, A, "glLinkProgram")))
+            g_shims[k++] = (so_shim){ "glLinkProgram", (void *)c_LinkProgram };
+        if (!has_shim(g_shims, k, "glProgramBinary") && (r_ProgramBinary = (prog_binary_fn)gl_real(L, A, "glProgramBinary")))
+            g_shims[k++] = (so_shim){ "glProgramBinary", (void *)c_ProgramBinary };
     }
     if (getenv("UA_SWAP_INTERVAL") && *getenv("UA_SWAP_INTERVAL")) {
         r_SwapInterval = (swap_interval_fn)gl_real("libEGL.so.1", "libEGL.so", "eglSwapInterval");
