@@ -260,7 +260,8 @@ impl Hold {
         let mut last = 0;
         while !held.exists() {
             let l = fs::read_to_string(&log).unwrap_or_default();
-            if l.contains("not started") || l.contains("Traceback") {
+            // (devlock.py's own refusal; its waiting lines quote the holder's command, which may say anything)
+            if l.lines().any(|x| x.starts_with("[devlock] ") && x.ends_with("not started, try again later")) || l.starts_with("Traceback") {
                 return Err(format!("devlock.py: {}", device::clip(l.trim(), 200)));
             }
             if t0.elapsed().as_secs() > o.lock_wait {
