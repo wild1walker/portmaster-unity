@@ -66,6 +66,12 @@ PM_7ZZ=<7zzs.aarch64> PMU_ENV=PM_7ZZ pmu port auto <game> --name <name> --out <p
   --donors donors [--device g350 --who <you>] [--answers "ID=value ..."] [--emu-secs 300]
 ```
 
+Known fixes are made on the way: when the rehearsal's or the device's logs match a
+[symptoms.toml](compat/symptoms.toml) row marked `auto` (a port.toml key that keeps the game play the same,
+changes no picture visibly and asks for no heavier picture, such as `stack_trace_types`), port auto sets it in
+`port.toml` with a comment naming the row, prints `applied <row>: ...`, logs it in `.auto/applied.log` and runs the
+steps the key reaches again (new, package, the rehearsal unless only `[runtime]` changed, the device). A row still
+seen with its key in place is reported, not made again. Rows without `auto` stay yours to decide (`pmu diagnose`).
 Done: exit 0 and `port auto: <name> done: <zip>`. On a failure it prints one line
 `port auto: <step> failed: <why>`, the symptoms.toml rows the step's logs match, the step's last lines
 and its log (`<port repo>/.auto/<step>.log`); fix that, run it again (`--from <step>` redoes a step and

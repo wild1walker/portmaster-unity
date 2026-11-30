@@ -4,7 +4,15 @@
 //! in <out>/.auto/ and the whole resumable: a step whose inputs are as at its last success is skipped,
 //! and the first failure stops the run with one verdict line, the docs/compat/symptoms.toml rows its
 //! log matches and the step's last log lines; run it again after a fix and it goes on from there.
-use super::{devtest, diagnose};
+//!
+//! Known fixes are made on the way: when the rehearsal's or the device's logs match a symptoms.toml row
+//! marked `auto` (a port.toml key that keeps the game play identical, changes no picture visibly and asks
+//! for no heavier picture), port auto sets that key in port.toml with a comment naming the row, and runs
+//! again the steps the key reaches (new and package; the rehearsal too unless only the game's environment
+//! changed, whose port.env it then puts into the rehearsal's install), then goes on. A fix is made once:
+//! a row still seen with its key in place is reported, not made again.
+use super::diagnose::{self, Apply, Row};
+use super::devtest;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -191,6 +199,163 @@ pub fn failure_report(step: &str, why: &str, logs: &[(String, String)], tail_of:
     o
 }
 
+// ---- known fixes made on the way
+
+/// The rows marked `auto` that the logs match, with their port.toml change (in the table's order).
+pub fn auto_rows(logs: &[(String, String)]) -> Vec<(Row, Apply)> {
+    let Ok(rows) = diagnose::parse(diagnose::TABLE) else { return vec![] };
+    let Ok(mut m) = diagnose::Matcher::new(rows) else { return vec![] };
+    for (name, text) in logs {
+        m.scan_text(name, text);
+    }
+    m.rows
+        .iter()
+        .zip(&m.hits)
+        .filter(|(r, h)| h.count > 0 && r.auto)
+        .filter_map(|(r, _)| diagnose::parse_apply(&r.apply).ok().map(|a| (r.clone(), a)))
+        .collect()
+}
+
+fn is_header(l: &str) -> bool {
+    l.trim_start().starts_with('[')
+}
+
+/// The table a header line opens (`[convert.settings]` -> convert.settings; `[[x]]`: none).
+fn header_name(l: &str) -> Option<String> {
+    let t = l.trim();
+    if t.starts_with("[[") {
+        return None;
+    }
+    let inner = t.strip_prefix('[')?.split(']').next()?;
+    Some(inner.split('.').map(|p| p.trim().trim_matches('"')).collect::<Vec<_>>().join("."))
+}
+
+/// The key a line sets (`key = value`, `key=value`), if it sets one.
+fn line_key(l: &str) -> Option<&str> {
+    let t = l.trim_start();
+    if t.starts_with('#') || t.starts_with('[') {
+        return None;
+    }
+    let (k, _) = t.split_once('=')?;
+    Some(k.trim().trim_matches('"'))
+}
+
+/// The value port.toml gives `<table>.<key>`, as TOML reads it.
+fn toml_value(text: &str, table: &str, key: &str) -> Option<port::val::Val> {
+    let root = port::toml::loads(text).ok()?;
+    let mut d = root.as_dict()?;
+    for part in table.split('.') {
+        d = d.get(part)?.as_dict()?;
+    }
+    d.get(key).cloned()
+}
+
+/// port.toml with `a`'s key set: the line replaced in its table, else added right after the table's
+/// header, else the table added at the end; `note` as a comment line above it. None: it already has that
+/// value. Refused when the result does not read back as that value (a key set some other way: inline
+/// tables, dotted keys).
+pub fn set_toml_key(text: &str, a: &Apply, note: &str) -> Result<Option<String>, String> {
+    let want = port::toml::loads(&format!("x = {}", a.value)).map_err(|e| e.to_string())?;
+    let want = want.as_dict().and_then(|d| d.get("x").cloned()).ok_or("the value")?;
+    if toml_value(text, &a.table, &a.key).is_some_and(|v| v.eq(&want)) {
+        return Ok(None);
+    }
+    let lines: Vec<&str> = text.lines().collect();
+    let new_line = format!("{} = {}", a.key, a.value);
+    let comment = format!("# {note}");
+    let mut out: Vec<String> = Vec::new();
+    let head = lines.iter().position(|l| header_name(l).as_deref() == Some(a.table.as_str()));
+    match head {
+        Some(h) => {
+            let end = lines[h + 1..].iter().position(|l| is_header(l)).map(|p| h + 1 + p).unwrap_or(lines.len());
+            let at = lines[h + 1..end].iter().position(|l| line_key(l) == Some(a.key.as_str())).map(|p| h + 1 + p);
+            for (i, l) in lines.iter().enumerate() {
+                if Some(i) == at {
+                    out.push(comment.clone());
+                    out.push(new_line.clone());
+                    continue;
+                }
+                out.push(l.to_string());
+                if i == h && at.is_none() {
+                    out.push(comment.clone());
+                    out.push(new_line.clone());
+                }
+            }
+        }
+        None => {
+            // (a table set some other way, inline or by dotted keys: a header of its own would define it twice)
+            let (parent, last) = a.table.rsplit_once('.').unwrap_or(("", &a.table));
+            let exists = if parent.is_empty() {
+                port::toml::loads(text).ok().and_then(|v| v.as_dict().map(|d| d.contains(last))).unwrap_or(false)
+            } else {
+                toml_value(text, parent, last).is_some()
+            };
+            if exists {
+                return Err(format!("[{}] is set in a way this edit does not reach (an inline table or dotted keys): set {} by hand", a.table, a.key));
+            }
+            out = lines.iter().map(|l| l.to_string()).collect();
+            out.push(String::new());
+            out.push(format!("[{}]", a.table));
+            out.push(comment);
+            out.push(new_line);
+        }
+    }
+    let mut t = out.join("\n");
+    if text.ends_with('\n') || head.is_none() {
+        t.push('\n');
+    }
+    match toml_value(&t, &a.table, &a.key) {
+        Some(v) if v.eq(&want) => Ok(Some(t)),
+        _ => Err(format!("[{}] {} is set in a way this edit does not reach (an inline table or a dotted key): set it by hand", a.table, a.key)),
+    }
+}
+
+/// What a round of fixes changed: the lines to print, and whether only the game's environment changed.
+#[derive(Debug, Default, PartialEq)]
+pub struct Applied {
+    pub lines: Vec<String>,
+    pub changed: usize,
+    pub env_only: bool,
+}
+
+/// The rows' fixes made in port.toml's text (`today` in each note).
+pub fn apply_fixes(text: &str, fixes: &[(Row, Apply)], today: &str) -> (String, Applied) {
+    let mut t = text.to_string();
+    let mut r = Applied { env_only: true, ..Default::default() };
+    for (row, a) in fixes {
+        let note = format!("pmu port auto {today}: {} (docs/compat/symptoms.toml; docs/{})", row.id, row.doc);
+        match set_toml_key(&t, a, &note) {
+            Ok(Some(nt)) => {
+                t = nt;
+                r.changed += 1;
+                r.env_only &= a.env_only();
+                r.lines.push(format!("applied {}: [{}] {} = {}", row.id, a.table, a.key, a.value));
+            }
+            Ok(None) => r.lines.push(format!("{}: still in the log with [{}] {} = {} in port.toml: not made again (diagnose: docs/{})", row.id, a.table, a.key, a.value, row.doc)),
+            Err(e) => r.lines.push(format!("{}: not made: {e}", row.id)),
+        }
+    }
+    if r.changed == 0 {
+        r.env_only = false;
+    }
+    (t, r)
+}
+
+fn today() -> String {
+    let d = std::time::SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() / 86400).unwrap_or(0) as i64;
+    // (days since 1970-01-01 -> y-m-d, the civil calendar)
+    let z = d + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
+    format!("{y:04}-{m:02}-{day:02}")
+}
+
 // ---- the run
 
 struct Ctx<'a> {
@@ -246,7 +411,8 @@ impl Ctx<'_> {
         fnv(&format!("{step} {parts}"))
     }
 
-    fn run_step(&mut self, step: &str) -> Result<String, (String, Vec<(String, String)>)> {
+    /// The step run; its result line and the logs it left (the rehearsal's and the device's: scanned for known fixes).
+    fn run_step(&mut self, step: &str) -> Result<(String, Vec<(String, String)>), (String, Vec<(String, String)>)> {
         let lp = self.log(step);
         let o = self.o.clone();
         let err = |e: String| (e, vec![]);
@@ -259,7 +425,7 @@ impl Ctx<'_> {
                 if !rep.truthy("route") {
                     return Err(err("no route fits this game (the report says why)".into()));
                 }
-                Ok(format!("route {}", rep.get("route").map(|v| v.py_str()).unwrap_or_default()))
+                Ok((format!("route {}", rep.get("route").map(|v| v.py_str()).unwrap_or_default()), vec![]))
             }
             "new" => {
                 let mut lg = log_to(&lp);
@@ -278,7 +444,7 @@ impl Ctx<'_> {
                 let repo = port::Repo::new(self.repo.root.clone());
                 let mut checker = |data: &str| check::check(&repo, data, None, true, &mut |_| {});
                 port::new::new_with(&self.repo, &args, Some(&mut checker), &mut |m| lg(m)).map_err(|e| err(e.to_string()))?;
-                Ok(format!("{}", port_dir.display()))
+                Ok((format!("{}", port_dir.display()), vec![]))
             }
             "donors" => {
                 let mut lg = log_to(&lp);
@@ -286,7 +452,7 @@ impl Ctx<'_> {
                 let need = donors_of(&build);
                 if need.is_empty() {
                     lg("this route needs no donors");
-                    return Ok("none needed".into());
+                    return Ok(("none needed".into(), vec![]));
                 }
                 let Some(d) = &o.donors else {
                     lg(&format!("this port's setup takes Unity's player from donors, and no donor folder was given: --donors DIR with {}", need.join(", ")));
@@ -300,15 +466,26 @@ impl Ctx<'_> {
                     lg(&format!("{d} has no {}: the release would ship no player for them", missing.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")));
                     return Err(err(format!("{d} lacks {}: tools/donor/build.sh <editor> MonoArmv7|Il2cppArm64 {d}", missing.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", "))));
                 }
-                Ok(need.join(", "))
+                Ok((need.join(", "), vec![]))
             }
             "package" => {
                 let mut lg = log_to(&lp);
                 let opts = port::package::PackOpts { donors: o.donors.clone(), ..Default::default() };
                 let z = port::package::package(&self.repo, &self.port().display().to_string(), &opts, &mut |m| lg(m)).map_err(|e| err(e.to_string()))?;
-                Ok(format!("{}", z.display()))
+                Ok((format!("{}", z.display()), vec![]))
             }
             "rehearsal" => {
+                // (only the game's environment changed since the last rehearsal: its port.env into the install)
+                let refresh = self.dir.join("env-refresh");
+                let installed = self.work().join("roms/ports").join(&o.name);
+                if refresh.is_file() && installed.join("port.env").is_file() {
+                    let src = self.port().join(&o.name).join("port.env");
+                    fs::copy(&src, installed.join("port.env")).map_err(|e| err(format!("{}: {e}", src.display())))?;
+                    let _ = fs::remove_file(&refresh);
+                    let _ = fs::write(&lp, format!("port.env put into {} (an env-only fix: the setup's output is the same)\n", installed.display()));
+                    return Ok((format!("port.env refreshed in {} (an env-only fix)", installed.display()), vec![]));
+                }
+                let _ = fs::remove_file(&refresh);
                 let Ok(z7) = std::env::var("PM_7ZZ") else {
                     return Err(err("PM_7ZZ is not set: PortMaster's 7zzs.aarch64 (from PortMaster-GUI's release zip)".into()));
                 };
@@ -335,10 +512,10 @@ impl Ctx<'_> {
                 if o.emu_secs > 0 && !work.join("shots.png").is_file() {
                     return Err(("the emulated run left no shots.png".into(), logs));
                 }
-                Ok(format!("installed {}; shots {}", installed.display(), work.join("shots.png").display()))
+                Ok((format!("installed {}; shots {}", installed.display(), work.join("shots.png").display()), logs))
             }
             "device" => {
-                let Some(dev) = &o.device else { return Ok("no --device: skipped".into()) };
+                let Some(dev) = &o.device else { return Ok(("no --device: skipped".into(), vec![])) };
                 let installed = self.work().join("roms/ports").join(&o.name);
                 // (a folder of its own per handheld: smoke tests of the same port on two handhelds at once)
                 let dd = self.dir.join(format!("device-{dev}"));
@@ -367,7 +544,7 @@ impl Ctx<'_> {
                 if !ok {
                     return Err((format!("a device run did not count ({})", dd.join("summary.txt").display()), logs));
                 }
-                Ok(summary.lines().last().unwrap_or("").to_string())
+                Ok((summary.lines().last().unwrap_or("").to_string(), logs))
             }
             _ => Err(err(format!("no step {step}"))),
         }
@@ -393,7 +570,11 @@ pub fn run(args: &[String], repo: port::Repo) -> ExitCode {
         cx.state.forget_from(f);
     }
     let again = format!("pmu port auto {}{} (goes on from the step that failed)", o.game, if o.out != PathBuf::from(&o.name) { format!(" --out {}", o.out.display()) } else { String::new() });
-    for step in STEPS {
+    let mut i = 0;
+    let mut rounds = 0;
+    while i < STEPS.len() {
+        let step = STEPS[i];
+        i += 1;
         let key = cx.key(step);
         if cx.state.get(step) == Some(key.as_str()) {
             println!("== {step}: as before (cached)");
@@ -401,12 +582,49 @@ pub fn run(args: &[String], repo: port::Repo) -> ExitCode {
         }
         println!("== {step}");
         match cx.run_step(step) {
-            Ok(what) => {
+            Ok((what, logs)) => {
                 println!("   ok: {what}");
                 // (the key again after the step: new writes port.toml, package the zip)
                 let key = cx.key(step);
                 cx.state.pass(step, &key);
                 let _ = cx.state.save(&sp);
+                // known fixes the step's logs call for, made in port.toml; the steps they reach again
+                let fixes = auto_rows(&logs);
+                if fixes.is_empty() {
+                    continue;
+                }
+                let tp = cx.port().join("port.toml");
+                let text = fs::read_to_string(&tp).unwrap_or_default();
+                let (nt, done) = apply_fixes(&text, &fixes, &today());
+                for l in &done.lines {
+                    println!("   {l}");
+                }
+                if done.changed == 0 {
+                    continue;
+                }
+                if rounds >= 3 {
+                    println!("   (three rounds of fixes already: not made; run port auto again)");
+                    continue;
+                }
+                if let Err(e) = fs::write(&tp, &nt) {
+                    println!("   port.toml: {e}: the fixes not made");
+                    continue;
+                }
+                rounds += 1;
+                let mut rec = fs::OpenOptions::new().create(true).append(true).open(dir.join("applied.log")).ok();
+                for l in done.lines.iter().filter(|l| l.starts_with("applied ")) {
+                    if let Some(f) = rec.as_mut() {
+                        use std::io::Write;
+                        let _ = writeln!(f, "{} after {step}: {l}", today());
+                    }
+                }
+                if done.env_only {
+                    let _ = fs::write(dir.join("env-refresh"), "");
+                }
+                cx.state.forget_from("new");
+                let _ = cx.state.save(&sp);
+                println!("   port.toml changed ({} fix{}): new, package{} and the device again", done.changed, if done.changed == 1 { "" } else { "es" }, if done.env_only { ", port.env into the rehearsal's install" } else { ", the rehearsal" });
+                i = STEPS.iter().position(|s| *s == "new").unwrap_or(0);
             }
             Err((why, mut logs)) => {
                 let tail = fs::read_to_string(cx.log(step)).unwrap_or_default();
@@ -489,6 +707,63 @@ mod tests {
         assert_eq!(donors_of(j), vec!["donor-2017.4.40f1-il2cpp-arm64.apk", "donor-2017.4.40f1-mono-armv7.apk"]);
         assert!(donors_of(r#"{"config": {"player": {}}}"#).is_empty());
         assert!(donors_of("not json").is_empty());
+    }
+
+    const PORT_TOML: &str = "[port]\nname = \"x\"\n\n[convert]\nsteps = [\"shaders\", \"settings\"]\n[convert.settings]\ngraphics_apis = [11]\n\n# comment\n[android_data]\nstreaming_assets = \"obb\" # the default\nname = \"X\"\n\n[runtime]\nUA_PAD_NAME = \"Pad\"\n\n[[questions]]\nid = \"Q\"\n";
+
+    fn ap(s: &str) -> Apply {
+        diagnose::parse_apply(s).unwrap()
+    }
+
+    #[test]
+    fn port_toml_keys_set() {
+        // (a key added to its table, right under the header; the rest as it was)
+        let a = ap("toml:convert.settings.stack_trace_types = [1, 1, 0, 0, 1, 1]");
+        let t = set_toml_key(PORT_TOML, &a, "why").unwrap().unwrap();
+        assert!(t.contains("[convert.settings]\n# why\nstack_trace_types = [1, 1, 0, 0, 1, 1]\ngraphics_apis = [11]\n"), "{t}");
+        assert_eq!(t.lines().count(), PORT_TOML.lines().count() + 2);
+        assert_eq!(set_toml_key(&t, &a, "why").unwrap(), None, "already so: nothing to do");
+        // (a key replaced in place, its comment above it)
+        let b = ap("toml:android_data.streaming_assets = \"both\"");
+        let t2 = set_toml_key(&t, &b, "sa").unwrap().unwrap();
+        assert!(t2.contains("[android_data]\n# sa\nstreaming_assets = \"both\"\nname = \"X\"") && !t2.contains("\"obb\""), "{t2}");
+        // (a table the file lacks: added at the end; [[questions]] stays an array of tables)
+        let c = ap("toml:runtime_lowmem.UA_X = \"1\"");
+        let t3 = set_toml_key(PORT_TOML, &c, "low").unwrap().unwrap();
+        assert!(t3.ends_with("[runtime_lowmem]\n# low\nUA_X = \"1\"\n"), "{t3}");
+        assert!(toml_value(&t3, "questions", "id").is_none());
+        let d = ap("toml:runtime.UA_PAD_NAME = \"Other\"");
+        let t4 = set_toml_key(PORT_TOML, &d, "pad").unwrap().unwrap();
+        assert!(t4.contains("[runtime]\n# pad\nUA_PAD_NAME = \"Other\"\n\n[[questions]]"), "{t4}");
+        // (an inline table the edit cannot reach: refused, nothing written)
+        let inline = "[convert]\nsettings = { graphics_apis = [11] }\n";
+        assert!(set_toml_key(inline, &a, "x").is_err());
+    }
+
+    #[test]
+    fn known_fixes_from_logs() {
+        let logs = vec![("A1.log".to_string(), "I/Unity(1): hello\n(Filename: ./Runtime/Export/Debug/Debug.bindings.h Line: 35)\nUsed with no null check in 2 methods\nMouse.current: 4 reads, used with no null check in 2 methods (X.Update)\n".to_string())];
+        let f = auto_rows(&logs);
+        // (only the safe one: UA_POINTER draws a cursor, a picture change the porter decides)
+        assert_eq!(f.iter().map(|(r, _)| r.id.as_str()).collect::<Vec<_>>(), vec!["stack-trace-every-log"]);
+        let (t, done) = apply_fixes(PORT_TOML, &f, "2026-11-30");
+        assert_eq!((done.changed, done.env_only), (1, false));
+        assert_eq!(done.lines, vec!["applied stack-trace-every-log: [convert.settings] stack_trace_types = [1, 1, 0, 0, 1, 1]".to_string()]);
+        assert!(t.contains("# pmu port auto 2026-11-30: stack-trace-every-log (docs/compat/symptoms.toml; docs/porting.md#small-handhelds-1-gb)\nstack_trace_types"), "{t}");
+        // (seen again with the key in place: said, not made again)
+        let (t2, again) = apply_fixes(&t, &f, "2026-12-01");
+        assert_eq!((t2, again.changed, again.env_only), (t.clone(), 0, false));
+        assert!(again.lines[0].contains("still in the log") && again.lines[0].contains("not made again"), "{:?}", again.lines);
+        // (an env-only fix: the rehearsal's install takes port.env)
+        let env = vec![(f[0].0.clone(), ap("toml:runtime.UA_X = \"1\""))];
+        assert!(apply_fixes(PORT_TOML, &env, "d").1.env_only);
+        assert!(auto_rows(&[("x".into(), "nothing known\n".into())]).is_empty());
+    }
+
+    #[test]
+    fn dates() {
+        let t = today();
+        assert!(t.len() == 10 && t.starts_with("20") && &t[4..5] == "-" && &t[7..8] == "-", "{t}");
     }
 
     #[test]

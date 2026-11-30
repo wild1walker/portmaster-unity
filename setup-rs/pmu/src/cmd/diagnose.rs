@@ -32,6 +32,42 @@ pub struct Row {
     pub seen_in: Vec<String>,
     pub commit: String,
     pub examples: Vec<String>,
+    /// a machine-applicable form of the fix (`toml:<table>.<key> = <value>`: a key of port.toml), or empty
+    pub apply: String,
+    /// `apply` is safe to make without asking: game play identical, no visible picture change, no heavier
+    /// picture (`pmu port auto` makes it when a step's log shows the row)
+    pub auto: bool,
+}
+
+/// A fix `pmu port auto` can make itself: one key of port.toml (`toml:convert.settings.stack_trace_types = [1, 1]`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Apply {
+    /// the table, dotted (`convert.settings`)
+    pub table: String,
+    pub key: String,
+    /// the value as TOML writes it (`[1, 1, 0, 0, 1, 1]`, `"both"`)
+    pub value: String,
+}
+
+impl Apply {
+    /// Whether the change reaches only the game's environment (port.env), not the setup's output.
+    pub fn env_only(&self) -> bool {
+        matches!(self.table.as_str(), "runtime" | "runtime_low" | "runtime_lowmem")
+    }
+}
+
+/// `toml:<table>.<key> = <TOML value>`; the value must parse as TOML.
+pub fn parse_apply(s: &str) -> Result<Apply, String> {
+    let rest = s.strip_prefix("toml:").ok_or(format!("apply {s:?}: toml:<table>.<key> = <value>"))?;
+    let (path, value) = rest.split_once('=').ok_or(format!("apply {s:?}: no = <value>"))?;
+    let (path, value) = (path.trim(), value.trim());
+    let (table, key) = path.rsplit_once('.').ok_or(format!("apply {s:?}: <table>.<key>"))?;
+    let ok = |x: &str| !x.is_empty() && x.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if !table.split('.').all(ok) || !ok(key) {
+        return Err(format!("apply {s:?}: a table and key of letters, digits and _"));
+    }
+    port::toml::loads(&format!("x = {value}")).map_err(|e| format!("apply {s:?}: the value: {e}"))?;
+    Ok(Apply { table: table.into(), key: key.into(), value: value.into() })
 }
 
 fn strs(d: &Dict, k: &str) -> Vec<String> {
@@ -60,11 +96,19 @@ pub fn parse(text: &str) -> Result<Vec<Row>, String> {
             seen_in: strs(d, "seen_in"),
             commit: d.str("ref").to_string(),
             examples: strs(d, "example"),
+            apply: d.str("apply").to_string(),
+            auto: d.truthy("auto"),
         };
         for (k, x) in [("id", &row.id), ("signature", &row.signature), ("cause", &row.cause), ("fix", &row.fix), ("doc", &row.doc)] {
             if x.is_empty() {
                 return Err(format!("symptoms.toml: symptom {i} ({}) has no {k}", row.id));
             }
+        }
+        if !row.apply.is_empty() {
+            parse_apply(&row.apply).map_err(|e| format!("symptoms.toml: {}: {e}", row.id))?;
+        }
+        if row.auto && row.apply.is_empty() {
+            return Err(format!("symptoms.toml: {}: auto = true needs an apply", row.id));
         }
         rows.push(row);
     }
@@ -189,7 +233,7 @@ impl Matcher {
                 continue;
             }
             o += &format!("{}: {}\n", r.id, r.cause);
-            o += &format!("  fix: {}\n", r.fix);
+            o += &format!("  fix: {}{}\n", r.fix, if r.auto { " (pmu port auto makes it)" } else { "" });
             let more = if h.count > 1 { format!(" (+{} more)", h.count - 1) } else { String::new() };
             let fixed = if r.commit.is_empty() { String::new() } else { format!(" (fixed in {})", r.commit) };
             o += &format!("  doc: docs/{}{fixed}  at {}{more}\n", r.doc, h.first);
@@ -365,6 +409,25 @@ mod tests {
                 assert!(anchors(&text).iter().any(|a| a == anchor), "{}: docs/{file} has no #{anchor}", r.id);
             }
         }
+    }
+
+    /// The rows `pmu port auto` may change a port for: each apply parses and names a key port new knows.
+    #[test]
+    fn auto_rows_apply_parse() {
+        let rows = table();
+        let auto: Vec<&str> = rows.iter().filter(|r| r.auto).map(|r| r.id.as_str()).collect();
+        assert!(auto.contains(&"stack-trace-every-log") && auto.contains(&"streaming-assets-system-io"), "{auto:?}");
+        // (a cursor drawn is a picture change: never made without the porter)
+        assert!(!auto.contains(&"mouse-current-null"));
+        let st = rows.iter().find(|r| r.id == "stack-trace-every-log").unwrap();
+        assert_eq!(parse_apply(&st.apply).unwrap(), Apply { table: "convert.settings".into(), key: "stack_trace_types".into(), value: "[1, 1, 0, 0, 1, 1]".into() });
+        for r in rows.iter().filter(|r| !r.apply.is_empty()) {
+            let a = parse_apply(&r.apply).unwrap();
+            assert!(["convert.settings", "android_data", "runtime", "runtime_low", "runtime_lowmem"].contains(&a.table.as_str()), "{}: {}", r.id, a.table);
+        }
+        assert!(parse_apply("toml:runtime.UA_X = \"1\"").unwrap().env_only());
+        assert!(parse_apply("toml:a.b = [1,").is_err() && parse_apply("env:X=1").is_err() && parse_apply("toml:x = 1").is_err());
+        assert!(parse("[[symptom]]\nid=\"a\"\nsignature=\"x\"\ncause=\"c\"\nfix=\"f\"\ndoc=\"d.md\"\nauto=true\n").is_err());
     }
 
     #[test]
