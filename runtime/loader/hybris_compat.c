@@ -273,12 +273,31 @@ static int bionic_sem_init(void *s, int pshared, unsigned v)
     return 0;
 }
 static int bionic_sem_destroy(void *s) { (void)s; return 0; }
+/* UA_FUTEX_STATS (runtime/host/futex.c): posts, the wakes they made and the threads those woke, and the sleeps, per
+ * thread in futex.c's [futex] lines (weak: absent in the loader's own tests) */
+int ua_futex_sem_stats(void) __attribute__((weak));
+uint64_t ua_futex_now(void) __attribute__((weak));
+void ua_futex_note_sem_post(long woke, uint64_t t0, uint64_t t1) __attribute__((weak));
+void ua_futex_note_sem_wait(uint64_t t0, uint64_t t1) __attribute__((weak));
+static int g_sem_stats = -1;
+static inline int sem_stats(void)
+{
+    if (__builtin_expect(g_sem_stats < 0, 0)) g_sem_stats = ua_futex_sem_stats && ua_futex_sem_stats() ? 1 : 0;
+    return g_sem_stats;
+}
 static int bionic_sem_post(void *s)
 {
     atomic_uint *w = s;
     int old = bsem_inc(w);
-    if (old < 0) bsem_futex(w, FUTEX_WAKE, INT_MAX, NULL, 0);
+    if (old < 0) {
+        if (sem_stats()) {
+            uint64_t t0 = ua_futex_now();
+            long r = bsem_futex(w, FUTEX_WAKE, INT_MAX, NULL, 0);
+            ua_futex_note_sem_post(r < 0 ? 0 : r, t0, ua_futex_now());
+        } else bsem_futex(w, FUTEX_WAKE, INT_MAX, NULL, 0);
+    }
     else if (old == BSEM_VALUE_MAX) { errno = EOVERFLOW; return -1; }
+    else if (sem_stats()) ua_futex_note_sem_post(-1, 0, 0);
     return 0;
 }
 /* UA_FUTEX_SPIN=<us> (runtime/host/futex.c, opt-in): sem_wait on a semaphore at 0 first watches it
@@ -323,7 +342,12 @@ static int bionic_sem_wait(void *s)
     for (;;)
     {
         if (bsem_dec(w) > 0) return 0;
-        bsem_futex(w, FUTEX_WAIT, BSEM_MINUS_ONE | (atomic_load_explicit(w, memory_order_relaxed) & BSEM_SHARED), NULL, 0);
+        if (sem_stats()) {
+            uint64_t t0 = ua_futex_now();
+            bsem_futex(w, FUTEX_WAIT, BSEM_MINUS_ONE | (atomic_load_explicit(w, memory_order_relaxed) & BSEM_SHARED), NULL, 0);
+            ua_futex_note_sem_wait(t0, ua_futex_now());
+        } else
+            bsem_futex(w, FUTEX_WAIT, BSEM_MINUS_ONE | (atomic_load_explicit(w, memory_order_relaxed) & BSEM_SHARED), NULL, 0);
     }
 }
 static int bionic_sem_trywait(void *s)

@@ -57,8 +57,19 @@ void bionic_sem_stats(unsigned long long *spun, unsigned long long *slept) __att
 static int g_stats_s, g_spin_us;
 static uint64_t g_spin_ticks, g_freq;
 
-// --- the ARM generic timer's virtual counter (../loader/armtimer.h: probed once at start)
-#define ticks armtimer_ticks
+// --- the ARM generic timer's virtual counter (../loader/armtimer.h: probed once at start); where user space
+// cannot read it (the BattleXP G350's dArkOS kernel), UA_FUTEX_STATS times with the monotonic clock instead
+// (nanoseconds, g_freq 1e9; a system call there, so the times include it) and UA_FUTEX_SPIN stays off
+static int g_mono;
+static inline uint64_t ticks(void)
+{
+    if (__builtin_expect(g_mono, 0)) {
+        struct timespec t;
+        clock_gettime(CLOCK_MONOTONIC, &t);
+        return (uint64_t)t.tv_sec * 1000000000u + (uint64_t)t.tv_nsec;
+    }
+    return armtimer_ticks();
+}
 #define relax armtimer_relax
 
 // --- kernel waiters per futex word
@@ -93,6 +104,9 @@ struct tstat {
     uint64_t wakes, woke, wake_ticks;         // wake system calls, threads they woke, their time
     uint64_t wakes_skipped;                   // wakes with nobody in the kernel (UA_FUTEX_SPIN)
     uint64_t other;                           // other futex operations
+    uint64_t asked1, asked_more, asked_all;   // wakes by the count asked: 1, 2 - 1000, more (all)
+    // bionic's semaphore (the loader's sem_post / sem_wait: Unity 2017.x's job queue, PlatformSemaphore)
+    uint64_t sposts, swakes, swoke, swake_ticks, swaits, swait_ticks;
 };
 static struct tstat g_t[MAXT];
 static atomic_int g_nt;
@@ -142,7 +156,8 @@ static void log_stats(uint64_t now)
         struct tstat c = g_t[i], *l = &g_last[i];
         uint64_t waits = c.waits - l->waits, wakes = c.wakes - l->wakes, skipped = c.wakes_skipped - l->wakes_skipped;
         uint64_t won = c.spins_won - l->spins_won;
-        if (!waits && !wakes && !skipped && !won) { *l = c; continue; }
+        uint64_t sposts = c.sposts - l->sposts, swaits = c.swaits - l->swaits;
+        if (!waits && !wakes && !skipped && !won && !sposts && !swaits) { *l = c; continue; }
         char name[32], hist[160];
         comm_of(c.tid, name, sizeof name);
         size_t o = 0;
@@ -153,10 +168,19 @@ static void log_stats(uint64_t now)
         }
         double us = 1e6 / (double)g_freq;
         fprintf(stderr, "[futex] %-15s %d: waits %.0f/s (sleeping %.1f ms/s;%s), wakes %.0f/s woke %.0f/s in %.2f ms/s"
-                " (%.1f us each)%s",
+                " (%.1f us each; asked 1/more/all %.0f/%.0f/%.0f)",
                 name, c.tid, waits / secs, (c.wait_ticks - l->wait_ticks) * us / 1000 / secs, o ? hist : "",
                 wakes / secs, (c.woke - l->woke) / secs, (c.wake_ticks - l->wake_ticks) * us / 1000 / secs,
-                wakes ? (c.wake_ticks - l->wake_ticks) * us / wakes : 0.0, g_spin_us ? "" : "\n");
+                wakes ? (c.wake_ticks - l->wake_ticks) * us / wakes : 0.0, (c.asked1 - l->asked1) / secs,
+                (c.asked_more - l->asked_more) / secs, (c.asked_all - l->asked_all) / secs);
+        if (sposts || swaits) {
+            uint64_t sw = c.swakes - l->swakes;
+            fprintf(stderr, "; sem: posts %.0f/s, wakes %.0f/s woke %.0f/s in %.2f ms/s (%.1f us each), sleeps %.0f/s (%.1f ms/s)",
+                    sposts / secs, sw / secs, (c.swoke - l->swoke) / secs, (c.swake_ticks - l->swake_ticks) * us / 1000 / secs,
+                    sw ? (c.swake_ticks - l->swake_ticks) * us / sw : 0.0, swaits / secs,
+                    (c.swait_ticks - l->swait_ticks) * us / 1000 / secs);
+        }
+        if (!g_spin_us) fputc('\n', stderr);
         if (g_spin_us)
             fprintf(stderr, ", spin: %.0f/s waits ended in user space (%.2f ms/s watching), %.0f/s wakes skipped\n",
                     won / secs, (c.spin_ticks - l->spin_ticks) * us / 1000 / secs, skipped / secs);
@@ -276,12 +300,32 @@ static long futex_wake(long nr, int *addr, long op, long val, long a4, long a5, 
         int e = errno;
         uint64_t t1 = ticks();
         s->wakes++;
+        if (val <= 1) s->asked1++; else if (val <= 1000) s->asked_more++; else s->asked_all++;
         if (r > 0) s->woke += (uint64_t)r;
         s->wake_ticks += t1 - t0;
         maybe_log(t1);
         errno = e;
     }
     return r;
+}
+
+// the loader's bionic semaphore (hybris_compat.c) reports here with UA_FUTEX_STATS (ua_futex_sem_stats() says whether
+// to; a post that made no system call is counted without timing)
+int ua_futex_sem_stats(void) { return g_stats_s; }
+uint64_t ua_futex_now(void) { return ticks(); }
+void ua_futex_note_sem_post(long woke, uint64_t t0, uint64_t t1)
+{
+    struct tstat *s = me();
+    s->sposts++;
+    if (woke >= 0) { s->swakes++; s->swoke += (uint64_t)woke; s->swake_ticks += t1 - t0; }
+    maybe_log(t1 ? t1 : ticks());
+}
+void ua_futex_note_sem_wait(uint64_t t0, uint64_t t1)
+{
+    struct tstat *s = me();
+    s->swaits++;
+    s->swait_ticks += t1 - t0;
+    maybe_log(t1);
 }
 
 // syscall(number, ...): six arguments are passed on as the kernel takes them (variadic and fixed
@@ -323,9 +367,12 @@ const so_shim *futex_table(void)
     if (!g_stats_s && !g_spin_us) return g_shims;          // nothing wrapped
     g_freq = armtimer_probe();
     if (!g_freq) {
-        fprintf(stderr, "[futex] the ARM generic timer cannot be read from user space: UA_FUTEX_STATS / UA_FUTEX_SPIN off\n");
-        g_stats_s = g_spin_us = 0;
-        return g_shims;
+        if (g_spin_us) fprintf(stderr, "[futex] the ARM generic timer cannot be read from user space: UA_FUTEX_SPIN off\n");
+        g_spin_us = 0;
+        if (!g_stats_s) return g_shims;
+        g_mono = 1;
+        g_freq = 1000000000u;
+        fprintf(stderr, "[futex] UA_FUTEX_STATS: no timer counter readable here: timed with the monotonic clock (a system call)\n");
     }
     g_spin_ticks = g_freq * (uint64_t)g_spin_us / 1000000u;
     atomic_store(&g_next_log, ticks() + (uint64_t)(g_stats_s ? g_stats_s : 1) * g_freq);
