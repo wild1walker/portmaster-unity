@@ -247,11 +247,14 @@ libunity draws the C library's `rand()` (76 - 83 times by the title, `srand` 3 t
 SDL share: under `UA_PIC` the players' libraries now get a `rand`/`srand` of their own, seeded from `UA_LOCKSTEP_SEED`.
 That was not what moved the title: still 13 % differs, the snowflakes and the trees' sway, because the intro video
 plays on the real clock (the decoders' threads and the video's own timing), so the title scene starts at another of the
-game's frames each run and everything on it is that many frames on. Waiting after each frame for the media core's decoders
-(`um-video`, `um-audio`) as for the loading threads changed nothing (13-14 %, 7 s more of waits), so the video's timing
-comes from elsewhere (Unity's video clock, the Java side's handler thread); the next step is to find that clock and put
-it on the frame clock under `UA_PIC`. Until then a game with an intro video gets its fixed-frame shots after the video
-masked where they differ, or shots before the video.
+game's frames each run and everything on it is that many frames on. But it is not a frame offset either: with
+one run's shot at the game's frame 9000 against another run's shots at 8990 - 9010, the closest is the same frame 9000
+(9.8 % apart; 12 - 16 % for the others), so the trees' sway and the snow are timed by something the fixed clock does not
+reach, on the same frame. Tried, no change: waiting after each frame for the media core's decoders (`um-video`,
+`um-audio`) as for the loading threads (13-14 %, 7 s more of waits); 100,000 free clock reads a frame instead of 2,000
+before the virtual clock moves on (13.8 - 14.8 %). Unsung's title is no scene load of its own (no `LoadScene` is asked for
+after the start). Open: what times that title's trees and snow (a clock read off UnityMain, a particle system's own
+seed); until it is found, those shots stay masked where the A runs differ, reported per shot.
 
 What still stands between it and the perfect bar: the G350 (its smoke test before: 57.4 fps, the hitches in the intro
 video, which VP8-decodes 1920x1080 slower than real time there: `this decoder cannot go faster`), and play itself: the

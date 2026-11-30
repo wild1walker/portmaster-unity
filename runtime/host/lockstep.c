@@ -106,6 +106,7 @@ static long g_pic_until;               // UnityMain's frame the fixed clock is l
 static char g_pic_done[512];
 static volatile int g_released;        // the fixed clock let go: clocks at the real rate from here
 static int g_pic_in;                    // UA_PIC_INPUT: 0 none, 1 record:<file>, 2 replay:<file> (stamped with the game's frames)
+static long g_game_frame;               // Time.frameCount after UnityMain's last frame (UA_PIC_INPUT's stamps)
 static unsigned long g_pres_last;      // the frames shown at the last drain (pic_drain)
 static long g_sync_timeouts;
 static int g_causes = -1;              // UA_HITCH_CAUSES (on unless 0)
@@ -341,6 +342,7 @@ static uintptr_t w_load(uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d, uint
     __atomic_store_n(&g_scene_load_ns, real_ns(), __ATOMIC_RELAXED);
     uintptr_t op = r_load(a, b, c, d, e, f, g, h);
     if (g_mode != OFF) note_op(op, g_ops_native);
+    if (g_mode == M_PICTURE) fprintf(stderr, "[picture] a scene load asked for after the game's frame %ld\n", g_game_frame);
     return op;
 }
 // UA_PIC's clock through Unity's own internal calls (no Mono needed: IL2CPP players too)
@@ -1413,7 +1415,6 @@ static void pic_drain(void)
     if (now_ms() - changed < 100) g_sync_timeouts++;
     g_pres_last = p;
 }
-static long g_game_frame;               // Time.frameCount after UnityMain's last frame (UA_PIC_INPUT's stamps)
 int lockstep_pic_released(void) { return g_mode != M_PICTURE || __atomic_load_n(&g_released, __ATOMIC_ACQUIRE); }
 static void pic_frame(void)
 {
