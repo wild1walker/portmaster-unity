@@ -2439,6 +2439,53 @@ UnityMain's total and the frame rate stay inside the runs' spread: +1.8 and +0.3
 pair's UnityMain is 0.7 ms lower with the camera rendering. So the switch is exact but off by default
 (`UA_LAYER_QUERY=1`). A gain has to show on the G350, the main-thread-bound one, before it can become a default.
 
+## The wake layer across Unity versions (census, 2026-11-30)
+
+The single exact cuts inside libunity have run out, so the next work rewrites whole layers that every Unity version
+shares. The first census looked at how the threads sleep and wake, at the libc boundary our host owns.
+
+**Every version reaches the kernel the same way.** The Android players of 2017.4.40f1, 2018.4.36f1, 2019.4.8f1,
+2019.4.40f1, 2020.3.49f1, 2021.3.16f1 and 2022.3.36f1 all import `sem_post` / `sem_wait`, `syscall` (futex),
+`pthread_cond_*`, `sched_yield` and `nanosleep`, and so does 6000.0.61f1. Unity 2017.x's job queue sleeps on bionic's
+semaphore (`CappedSemaphore::Signal(n)` posts n times; the loader's `sem_*`, runtime/loader/hybris_compat.c). Baselib's
+job system (2022.3's and 6000.0's players; 6000.0 read from its disassembly) gives each worker lane a futex word of its
+own and wakes a sleeping lane with `FUTEX_WAKE` 1 through the `syscall` import (runtime/host/futex.c's wrapper). Neither
+kernel has the syscall trace events (G350 4.4.189, muOS 4.9.170: no `raw_syscalls`), so the census reads per-thread
+`/proc` counters (CPU split user/system, context switches, `schedstat`'s wait for a core where the kernel keeps it: muOS
+yes, G350 no), every process's CPU (kernel threads too), `UA_FUTEX_STATS` (now with the semaphore's posts, wakes and
+sleeps, and the monotonic clock where the G350 cannot read the timer) and `UA_PROF`.
+
+**muOS (RG34XX-SP), one run each:**
+
+| | Cuphead 2017.4.40f1, Platforming_Level_1_2 (55 - 58 fps) | Hollow Knight 6000.0.61f1, the lockstep record's King's Pass (display-held 60) |
+|---|---|---|
+| UnityMain's wake calls | ~1,300 a second (`sem_post` wake-all), 2.1 threads woken each, 12.6 - 14.7 us | 1,300 - 1,500 `FUTEX_WAKE` 1 a second, 12 - 28 us each; 25 - 35 % woke nobody |
+| share of UnityMain in `syscall` (profile) | 4.0 % | 9.2 % |
+| the job workers | 3 workers, each asleep ~900 times a second (50 a frame in all); 73 % of their CPU is the futex path; runnable but waiting for a core 20 % of the time (10.5 ms a frame summed) | 1 worker (the port's `-job-worker-count 1`): 850 sleeps a second, 44 % of its CPU in the futex path |
+| UnityMain waiting for a core | 7.4 % of its time (1.3 - 1.5 ms a frame) | 2.5 % |
+
+On the G350 the same wakes cost about three times as much: in cupg350's run-and-gun profile (present thread on)
+`syscall` is 10.3 % of UnityMain's samples (about 2 - 2.8 ms a frame), the largest self function there. A waker's cost
+measured alone (`wb2`, three sleepers on one word, the cores busy): muOS 4.6 us to wake one, 9.8 us for three at once,
+13 us for three one at a time; with the sleepers pinned to a core each 3.6 / 7.5 / 9.2 us.
+
+**`UA_SEM_WAKE=handoff` (runtime.md), muOS, A B B A, the deterministic run-and-gun, level frames 300 - 1800:**
+
+| | off | handoff |
+|---|---|---|
+| fps (wall time over the window) | 56.41, 56.50 | 56.10, 52.84 |
+| UnityMain, ms of CPU a frame | 14.90, 14.97 | 14.65, 15.11 |
+| the workers: CPU / waiting for a core, ms a frame | 3.45 / 10.45, 3.49 / 10.75 | 4.61 / 5.39, 4.69 / 5.80 |
+| posts: the poster woke one / left its wake to one in flight; hand-offs (threads woken) | | 150,338 / 158,260; 78,213 (148,669) |
+| lost wakeups (`check` in the tests), the 8 level frames | | 0; identical to the first off run's in every run |
+
+Half of the posts no longer make a system call and the workers wait for a core half as long, but on muOS the frame
+rate does not move (the poster's saving there is ~0.3 ms a frame); it stays opt-in until the G350, where the wakes cost
+three times as much, shows a gain. Placing UnityMain on a core of its own with the existing `UA_AFFINITY`
+(`UnityMain:3 *:0-2`) did not cut its wait for a core (2.0 / 1.7 against 0.8 / 1.8 ms a frame): threads Unity starts
+from UnityMain carry that name until they rename themselves and were put on its core too, so placement has to happen
+when a thread is made, not by polling.
+
 ## Shader programs: compiles, links and Unity's binary cache
 
 ```sh
