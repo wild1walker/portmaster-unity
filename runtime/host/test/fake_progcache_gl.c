@@ -1,5 +1,6 @@
-// A stand-in libGLESv2.so.2 for test_progcache.c (glhooks.c's UA_GL_PROGCACHE): shaders keep their source,
-// programs their attached shaders and attribute bindings. A link makes the program's "executable", an id
+// A stand-in libGLESv2.so.2 for test_progcache.c (glhooks.c's UA_GL_PROGCACHE) and test_texgrad.c
+// (UA_GL_TEXGRAD): shaders keep their source, programs their attached shaders and attribute bindings.
+// A link makes the program's "executable", an id
 // from its shaders' types and sources (in type order) and its bindings; the binary is that id and the
 // driver build's tag; glProgramBinary accepts only its own build's binaries. Counts links and binary loads.
 #include <stdint.h>
@@ -11,7 +12,7 @@
 #define GL_RENDERER 0x1F01
 #define GL_VERSION 0x1F02
 #define FMT 0x8f61
-static struct { unsigned type; char src[256]; } sh[64];
+static struct { unsigned type; char src[2048]; } sh[64];
 static struct { unsigned sh[4]; int n; char binds[256]; uint64_t exe; int linked; } pr[64];
 static unsigned nsh = 1, npr = 1;
 int fake_links, fake_binary_loads, fake_build = 7;
@@ -24,6 +25,7 @@ void glShaderSource(unsigned s, int count, const char *const *str, const int *le
     for (int i = 0; i < count; i++) strncat(sh[s].src, str[i], len && len[i] >= 0 ? (size_t)len[i] : strlen(str[i]));
 }
 void glCompileShader(unsigned s) { (void)s; }
+const char *fake_source(unsigned s) { return sh[s].src; }      // (test_texgrad.c: what the driver got)
 void glAttachShader(unsigned p, unsigned s) { pr[p].sh[pr[p].n++] = s; }
 void glDetachShader(unsigned p, unsigned s) { for (int i = 0; i < pr[p].n; i++) if (pr[p].sh[i] == s) pr[p].sh[i] = pr[p].sh[--pr[p].n]; }
 void glBindAttribLocation(unsigned p, unsigned i, const char *n) { char b[64]; snprintf(b, sizeof b, "%u=%s;", i, n); strcat(pr[p].binds, b); }
