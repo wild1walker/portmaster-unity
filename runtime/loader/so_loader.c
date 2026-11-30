@@ -930,11 +930,16 @@ void so_thread_slots(void)
 
 struct thread_start { void *(*fn)(void *); void *arg; };
 
+/* the host's thread placement (runtime/host/threads.c, UA_AFFINITY / UA_NICE): a new thread gets the '*' rule, not
+ * its creator's cores (weak: absent in the loader's own tests) */
+void so_thread_born(void) __attribute__((weak));
+
 static void *thread_start(void *p)
 {
     struct thread_start s = *(struct thread_start *)p;
     free(p);
     so_thread_slots();
+    if (so_thread_born) so_thread_born();
     return s.fn(s.arg);
 }
 
