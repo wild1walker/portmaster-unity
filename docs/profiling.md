@@ -2533,6 +2533,33 @@ fps 56.93, 55.37 off against 53.21, 55.68 with `UnityMain:3 *:0-2`; UnityMain's 
 the wait after each wake-up, plus the handheld's own processes (input, hotkey, audio scripts, kernel workers), is what
 `schedstat` counts; our own threads were not what kept it from its core. A tool, not a default.
 
+## The render thread and GL submission: the GL thread on Cuphead (2026-11-30)
+
+Second in the census's ranking of common costs: Unity's render thread, at the GLES boundary every player reaches only
+through ua_host's wrappers (glrec.c wraps every GLES 3.2 entry point, from Khronos' headers). On the G350 Cuphead's
+render thread spends 15.8 - 16.7 ms a frame, 57.6 % of it inside Mali's driver; Hollow Knight's (6000.0, muOS) 15.5 ms,
+38.6 % in the driver; DFU's 2022.3 player 13.7 ms. The redundant-state filter was measured before (`UA_GL_STATE`, exact,
+no gain: the driver's cost is in the draw call), so the exact lever left is where the driver calls are made: ua_host's
+GL thread (`UA_GL_REC=thread`; `auto` takes it where the present thread runs), Hollow Knight's G350 default, never tried
+on Cuphead. On muOS (sanity, run-and-gun): it runs, ~400 calls a frame all held and submitted once at the swap, the 8
+level frames identical, Unity's render thread 4.53 -> 1.59 ms with 3.17 ms on the GL thread.
+
+G350, the boss (FlyingGenie, level frames 300 - 1800, about 30 s, `UA_PRESENT_THREAD=full`), A B B A:
+
+| | off | `UA_GL_REC=auto` (the GL thread) |
+|---|---|---|
+| fps (wall time over the window) | 50.18, 49.02 | 50.22, 51.67 |
+| render thread / GL thread, ms of CPU a frame | 15.79 / -, 16.20 / - | 4.25 / 9.57, 4.40 / 9.47 |
+| UnityMain, ms of CPU a frame | 14.27, 14.72 | 15.11, 15.13 |
+| GPU load (devfreq, each second of the window) | 70 - 99 % at 520 MHz | 64 - 100 % |
+| the 8 level frames | | identical to both off runs' |
+
+No gain shown (the lower B run is 0.04 fps above the higher A run; every run has the same 4.8 s stall in the window,
+and the steady seconds after it are alike, p50 18.4 - 19.8 ms). With the present thread the boss is held by the GPU, not
+the render thread, and run-and-gun by UnityMain (24 ms of CPU a frame), to which the recording adds ~0.6 ms. For
+Cuphead on the G350 the layers every Unity version shares in ua_host (wakes, the present thread, the GL thread) are
+used up; what is left is UnityMain's own work in run-and-gun and the GPU in the boss.
+
 ## Shader programs: compiles, links and Unity's binary cache
 
 ```sh
