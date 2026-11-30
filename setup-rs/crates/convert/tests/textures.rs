@@ -1322,6 +1322,8 @@ fn textures_stopped_with_sprites_in_another_file() {
         let mut job = Job::new(&data, &data, cfg()).unwrap();
         let (codec, calls) = Stopping::new(stop_at, false);
         let r = textures::run_with(&mut job, &Args::default(), codec);
+        // (as `pmu convert` ends a step, also one that stopped: its deferred files, which are whole, put in place)
+        job.commit_deferred().unwrap();
         (r, calls.load(SeqCst))
     };
     let journal_path = data.join(".pmunity.json");

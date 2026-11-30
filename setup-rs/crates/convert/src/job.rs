@@ -71,6 +71,22 @@ pub fn lock_dir(dir: &Path) -> std::io::Result<Option<Arc<std::fs::File>>> {
     Ok(Some(f))
 }
 
+/// A test's stand-in for a power cut: with PMU_TEST_KILL_AT=<n> the process aborts (no destructor runs,
+/// nothing more is written) at the n-th of these points (counted over the run), so a test can stop a
+/// conversion at every point where the card's state changes and check that the next run ends with the
+/// same files (pmu/tests/kill_resume.rs). Unset: nothing.
+pub fn kill_point(what: &str) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static AT: OnceLock<Option<usize>> = OnceLock::new();
+    static N: AtomicUsize = AtomicUsize::new(0);
+    if let Some(at) = *AT.get_or_init(|| std::env::var("PMU_TEST_KILL_AT").ok().and_then(|v| v.parse().ok())) {
+        if N.fetch_add(1, Ordering::SeqCst) + 1 == at {
+            eprintln!("PMU_TEST_KILL_AT: stopped at point {at} ({what})");
+            std::process::abort();
+        }
+    }
+}
+
 /// How long marks of files a step left unchanged may wait before the journal is written.
 const LAZY_SAVE: std::time::Duration = std::time::Duration::from_secs(2);
 
@@ -96,6 +112,12 @@ enum Entry {
         /// (the sync's result once looked at: commit_ready)
         result: Option<std::io::Result<()>>,
         size: u64,
+        /// marked done when the batch is put in place (a file that comes with another, such as a
+        /// serialized file's .resS, is not marked itself)
+        mark: bool,
+        /// the journal written before the batch's renames even when it is one file (it holds what
+        /// a run killed between the rename and the mark needs: textures' scaled sizes)
+        first: bool,
     },
     Mark {
         step: String,
@@ -465,7 +487,70 @@ impl Job {
             Error::Unity(unityfs::Error::Io(e)) => crate::error::at(&tmp)(e),
             e => e,
         })?;
+        kill_point("deferred file written");
         let size = std::fs::metadata(&tmp).map_or(0, |m| m.len());
+        self.push_deferred(step, rel, tmp, dst, size, true, false)
+    }
+
+    /// The files of one converted file, already written on the output's file system (`files`:
+    /// (rel, written path); a serialized file and its new .resS), deferred as write_deferred defers
+    /// one: moved into the batch's scratch folder, synced on the sync thread, put in place with
+    /// their batch, `rel` marked done then. `journal_first`: the journal is written before the
+    /// batch's renames even for a batch of one file (it holds state a run killed between the rename
+    /// and the mark needs). As an overlay: commit and mark_done.
+    pub fn defer_files(
+        &mut self,
+        step: &str,
+        rel: &str,
+        files: &[(String, PathBuf)],
+        journal_first: bool,
+    ) -> Result<()> {
+        if !self.inplace {
+            if journal_first && files.len() == 1 {
+                self.save_state()?;
+            }
+            self.commit_then_mark(files)?;
+            return self.mark_done(step, rel);
+        }
+        let dir = self.out.join(DEFER_DIR);
+        std::fs::create_dir_all(&dir)?;
+        let mut moved = Vec::new();
+        for (frel, path) in files {
+            let dst = self.out.join(frel);
+            if let Some(d) = dst.parent() {
+                std::fs::create_dir_all(d)?;
+            }
+            let name = Path::new(frel)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let tmp = dir.join(format!("{}-{name}", self.deferred.seq));
+            self.deferred.seq += 1;
+            std::fs::rename(path, &tmp).map_err(crate::error::at(&tmp))?;
+            let size = std::fs::metadata(&tmp).map_or(0, |m| m.len());
+            moved.push((frel.clone(), tmp, dst, size));
+        }
+        kill_point("deferred files moved");
+        let n = moved.len();
+        for (i, (frel, tmp, dst, size)) in moved.into_iter().enumerate() {
+            // (the main file last: its mark after the files it comes with)
+            let main = i + 1 == n;
+            self.push_deferred(step, if main { rel } else { &frel }, tmp, dst, size, main, journal_first)?;
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn push_deferred(
+        &mut self,
+        step: &str,
+        rel: &str,
+        tmp: PathBuf,
+        dst: PathBuf,
+        size: u64,
+        mark: bool,
+        first: bool,
+    ) -> Result<()> {
         let d = &mut self.deferred;
         if d.syncer.is_none() {
             let (tx, rx) = std::sync::mpsc::channel::<SyncReq>();
@@ -498,6 +583,8 @@ impl Job {
             synced,
             result: None,
             size,
+            mark,
+            first,
         });
         d.files += 1;
         d.bytes += size;
@@ -585,16 +672,20 @@ impl Job {
                 moves.push((tmp.clone(), dst.clone()));
             }
         }
-        if moves.len() > 1 {
+        kill_point("batch synced");
+        let first = entries.iter().any(|e| matches!(e, Entry::File { first: true, .. }));
+        if moves.len() > 1 || (first && !moves.is_empty()) {
             let pending = moves
                 .iter()
                 .map(|(p, d)| Json::List(vec![Json::Str(text(p)), Json::Str(text(d))]))
                 .collect();
             self.state.set("pending", Json::List(pending));
             self.save_state()?;
+            kill_point("batch pending journaled");
         }
         for (p, d) in &moves {
             std::fs::rename(p, d).map_err(crate::error::at(d))?;
+            kill_point("batch file renamed");
         }
         let mut dirs: Vec<&Path> = moves.iter().filter_map(|(_, d)| d.parent()).collect();
         dirs.sort();
@@ -602,12 +693,16 @@ impl Job {
         for d in dirs {
             fsync_dir(d);
         }
+        kill_point("batch renames synced");
         self.state.pop("pending");
         for e in &entries {
-            let (Entry::File { step, rel, .. } | Entry::Mark { step, rel }) = e;
-            self.add_mark(step, rel)?;
+            match e {
+                Entry::File { step, rel, mark: true, .. } | Entry::Mark { step, rel } => self.add_mark(step, rel)?,
+                Entry::File { .. } => {}
+            }
         }
         self.save_state()?;
+        kill_point("batch marked");
         // (the scratch folder as a step leaves it: removed when nothing else is there)
         let dir = self.out.join(DEFER_DIR);
         if self.deferred.entries.is_empty() && std::fs::remove_dir(&dir).is_ok() {
@@ -850,6 +945,7 @@ impl Job {
                 f.sync_all()
             })
             .map_err(crate::error::at(&tmp))?;
+        kill_point("journal written, not renamed");
         std::fs::rename(&tmp, &self.state_path).map_err(crate::error::at(&self.state_path))?;
         if let Some(d) = self.state_path.parent() {
             fsync_dir(d);
