@@ -77,8 +77,8 @@ On the porter's computer pmu runs through `setup-rs/tools/pmu.sh <pmu command> [
 `package.sh` calls `pmu.sh port package`): the setup's static pmu (tools/port/out/pmu, built by
 build_pmu.sh when missing or older than setup-rs's sources, and renamed into place, never copied over: a
 `pmu.sh port auto` that rebuilt it once ended another `pmu.sh test` of the same checkout mid-hold with no summary,
-2026-11-30; `PMU_BIN` another linux-arm64 build) in an
-arm64 container that sees the checkout, the current folder, every path in the arguments and the
+2026-11-30; `PMU_BIN` another linux-arm64 build) in an arm64 container started with `--init` (stopping
+pmu.sh stops pmu: as the container's PID 1 it ignored the SIGTERM, and a stopped `port auto` stayed queued for a handheld) that sees the checkout, the current folder, every path in the arguments and the
 folders `DONORS`, `PMU_DIR`, `PMUNITY_MONO64_WORK`, `BOX64_OUT`, `NUGET_PACKAGES`, `OUT` and
 `PMU_MOUNTS` name, each at its own path. What pmu runs for a build runs outside the container, on
 the computer, as the Python packager ran it there: the runtime's and tools' build scripts (Docker),
