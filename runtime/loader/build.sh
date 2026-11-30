@@ -77,4 +77,4 @@ docker run --rm $PLAT -v "$DIR/..":/w -w /w/loader -e CFLAGS="$CFLAGS" -e SYNFLA
 '
 echo "built: $DIR/$OUT/libsoloader.a $DIR/$OUT/test_load"
 [ $TEST = 1 ] || exit 0
-docker run --rm $PLAT -v "$DIR/$OUT/test":/t -w /t $IMG sh -c './test_sem && UA_FUTEX_SPIN=50 ./test_sem && ./test_sync && ./test_syn . && ./test_relayout . && ./test_clock 6'
+docker run --rm $PLAT -v "$DIR/$OUT/test":/t -w /t $IMG sh -c './test_sem && UA_FUTEX_SPIN=50 ./test_sem && UA_SEM_WAKE=1 ./test_sem && UA_SEM_WAKE=check ./test_sem && UA_SEM_WAKE=toggle:0.01 ./test_sem && UA_SEM_WAKE=1 UA_FUTEX_SPIN=50 ./test_sem && UA_SEM_WAKE=handoff ./test_sem && UA_SEM_WAKE=handoff,check ./test_sem && UA_SEM_WAKE=handoff UA_FUTEX_SPIN=50 ./test_sem && ./test_sync && ./test_syn . && ./test_relayout . && ./test_clock 6'
