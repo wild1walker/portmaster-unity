@@ -11,6 +11,10 @@
 #   doc        the doc anchor, relative to docs/ (setup-rs's tests check that it exists)
 #   seen_in    the ports or corpus games it was found in
 #   ref        optional: the commit of the fix
+#   apply      optional: the fix as one key of the port's port.toml, `toml:<table>.<key> = <TOML value>`
+#   auto       optional: true when `pmu port auto` may make `apply` itself on seeing the row: only a fix
+#              that keeps the game play identical, changes no picture visibly and asks for no heavier
+#              picture (it notes each one in port.toml and runs the steps the key reaches again)
 #   example    sample lines (or paths) the signature must match: setup-rs's unit tests run them
 # Keep each text short: diagnose prints cause, fix and doc on 1-3 lines.
 
@@ -105,8 +109,10 @@ signature = '''\(Filename: .* Line: \d+\)'''
 cause = "The player keeps a script stack trace for every log line (m_StackTraceTypes 1 for each type); a chatty game spends its slow frames on ExtractStacktrace."
 fix = "[convert.settings] stack_trace_types = [1, 1, 0, 0, 1, 1] (traces for errors, asserts, exceptions only; only the log's text changes)"
 doc = "porting.md#small-handhelds-1-gb"
-seen_in = ["blasphemous"]
+seen_in = ["blasphemous", "corpus: Unsung Warriors (2017.4.40f1)"]
 ref = "f93ee98"
+apply = "toml:convert.settings.stack_trace_types = [1, 1, 0, 0, 1, 1]"
+auto = true
 example = ["(Filename: ./Runtime/Export/Debug/Debug.bindings.h Line: 35)"]
 
 [[symptom]]
@@ -125,6 +131,8 @@ cause = "The game reads StreamingAssets with System.IO; on the Android player th
 fix = "port.toml android_data.streaming_assets = \"both\" (\"loose\" above 256 MB; pmu port check suggests it)"
 doc = "android-data.md#6-streamingassets-files-the-game-reads-saves"
 seen_in = ["corpus: Liberal Crime Squad, a 2018.3 localization game"]
+apply = "toml:android_data.streaming_assets = \"both\""
+auto = true
 example = ["DirectoryNotFoundException: Could not find a part of the path \"/x/jar:file:/x/main.obb!/assets/Localization\""]
 
 [[symptom]]
@@ -201,6 +209,7 @@ cause = "The game reads the Input System's Mouse.current / Pointer.current witho
 fix = "UA_POINTER=1 in [runtime] (and UA_POINTER_CURSOR=0 when the game draws its own cursor)"
 doc = "input.md#the-input-systems-mousecurrent"
 seen_in = ["corpus: Hey, Listen! (2023.1)"]
+apply = "toml:runtime.UA_POINTER = \"1\""
 example = ["Mouse.current: 4 reads, used with no null check in 2 methods (CursorHandler.Update, CompanionVisual.Update)"]
 
 # ---- the runtime's own lines

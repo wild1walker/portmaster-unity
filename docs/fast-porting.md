@@ -145,3 +145,15 @@ not what holds it (UnityMain 33-34 %, the render thread 28-32 % of a core): the 
 between hitches. The log scan matched `stack-trace-every-log` again. Next: the fixes `diagnose` names
 applied by `port auto` (here `stack_trace_types`), then the same run; and a picture check for any game
 (item 6): this run had none to compare (no deterministic replay or fixed-frame shots for this game).
+
+### Known fixes made by `port auto` itself (2026-11-30)
+
+`port auto` scans the rehearsal's and the device's logs with `diagnose`'s table after each passes; a row marked
+`auto = true` (with `apply = "toml:<table>.<key> = <value>"`) is made in `port.toml` (a comment above the key names the
+row and its doc), recorded in `.auto/applied.log`, and the steps that key reaches run again: `new` and `package`, the
+rehearsal (or, when only `[runtime]`/`[runtime_low]`/`[runtime_lowmem]` changed, port.env copied into the rehearsal's
+install), then the device. Marked so far: `stack-trace-every-log` (`[convert.settings] stack_trace_types`, only the
+log's text changes) and `streaming-assets-system-io` (`android_data.streaming_assets = "both"`, the game's own files
+where it reads them). Not marked: `mouse-current-null` (`UA_POINTER=1` draws a cursor: a picture change the porter
+decides). A fix is made once; a key `port.toml` sets inline or by dotted keys is refused (set it by hand); at most
+three rounds a run.
