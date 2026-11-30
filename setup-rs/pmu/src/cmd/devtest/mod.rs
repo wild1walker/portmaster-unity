@@ -381,12 +381,18 @@ fn hold(o: &Opts) -> Result<bool, String> {
                 if !t.contains("PREP-DONE") {
                     return Err(format!("es.sh prep: {t}"));
                 }
+                // (ES restarted once for the hold; every run is then one A in the same ES)
+                let t = d.ok(&format!("bash {rq}/es.sh {rq} start"), 90)?;
+                if !t.contains("ES-UP") {
+                    return Err(format!("es.sh start: {t}"));
+                }
             }
             Launch::MuosGameMode => {
                 d.ok("/mnt/mmc/uatest/muos-game.sh start", 120)?;
             }
             Launch::AdbStopEs => {}
         }
+        let mut es_idle_since = Instant::now();
         let up0 = uptime(&d);
         if let Some(u) = up0 {
             println!("== {} up {} min{}", d.name, u / 60, if u < 1800 { " (restarted lately: a hang or a restart before this hold)" } else { "" });
@@ -401,7 +407,20 @@ fn hold(o: &Opts) -> Result<bool, String> {
                     break;
                 }
             }
-            let c = port::host::output(&mut devlock_cmd(&d, &["cool"])).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+            let c = if d.launch == Launch::EsMenu {
+                // (our own short cooling: ES's screensaver starts after about 5 idle minutes, and A on
+                // it launches the game it shows; no ES restart to get out of it)
+                let c = cool_es(&d, &rq, 60, 150);
+                if es_idle_since.elapsed().as_secs() > 270 {
+                    let e = format!("ES idle for {} s before {name} (its screensaver): the hold stops", es_idle_since.elapsed().as_secs());
+                    eprintln!("pmu test: {e}");
+                    runs.push(Run { name: name.clone(), variant: *vi, stats: None, picture: Default::default(), log_ids: vec![], dropped: Some(e) });
+                    break;
+                }
+                c
+            } else {
+                port::host::output(&mut devlock_cmd(&d, &["cool"])).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
+            };
             println!("== {name} ({}) {c}", o.variants[*vi].name);
             let st = d.sh(&start_line(&d, &root, name, o.secs, o.warmup), 120)?;
             if let Err(e) = started(&d, &st.0) {
@@ -425,7 +444,10 @@ fn hold(o: &Opts) -> Result<bool, String> {
                 }
             }
             if d.launch == Launch::EsMenu {
+                // (perfnorm done, then 20 s more before anything else touches ES)
                 wait_es_idle(&d, &rq, 120);
+                std::thread::sleep(Duration::from_secs(20));
+                es_idle_since = Instant::now();
             }
             if !done {
                 let why = match (up0, uptime(&d)) {
@@ -510,6 +532,20 @@ fn hold(o: &Opts) -> Result<bool, String> {
 /// The handheld's uptime in seconds (a smaller one later: it restarted), or None when it does not answer.
 fn uptime(d: &Device) -> Option<u64> {
     d.sh("awk '{print int($1)}' /proc/uptime", 30).ok().and_then(|(t, _)| t.trim().parse().ok())
+}
+
+/// Waits up to `max_s` for the CPU and GPU zones at or below `limit` C; their last reading.
+fn cool_es(d: &Device, rq: &str, limit: u32, max_s: u64) -> String {
+    let t0 = Instant::now();
+    loop {
+        let t = d.sh(&format!("bash {rq}/es.sh {rq} temp"), 30).map(|x| x.0).unwrap_or_default();
+        let v: Vec<u32> = t.split_whitespace().filter_map(|x| x.parse().ok()).collect();
+        let hot = v.len() < 2 || v.iter().any(|&c| c > limit);
+        if !hot || t0.elapsed().as_secs() >= max_s {
+            return format!("CPU {} C, GPU {} C{}", v.first().unwrap_or(&0), v.get(1).unwrap_or(&0), if hot { " (still warm)" } else { "" });
+        }
+        std::thread::sleep(Duration::from_secs(5));
+    }
 }
 
 fn wait_es_idle(d: &Device, rq: &str, secs: u64) {

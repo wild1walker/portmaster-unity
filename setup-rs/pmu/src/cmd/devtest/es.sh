@@ -1,13 +1,14 @@
 #!/bin/bash
 # pmu test's EmulationStation launch on dArkOS (the BattleXP G350; setup-rs/pmu/src/cmd/test/es.sh):
-#   es.sh <test root> prep | launch | busy | uptime | undo
+#   es.sh <test root> prep | start | launch | busy | uptime | undo
 # A run goes through ES as a player's does (`sudo perfmax ... ; <rom>; sudo perfnorm`: dArkOS's own
 # governors; never run here by hand). prep: one test entry "/roms/ports/0 pmu test.sh" that runs
 # <root>/target, ES started in the Ports list (two es_settings.cfg lines, only when they are not there),
-# volume 0; what it changed is written to <root>/es/ for undo. launch: an ES restart (the cursor on
-# the first entry), one A, then which entry ES launched (LAUNCH-OK only for ours; a wrong launch is
-# never killed: its launcher ends and ES runs perfnorm). busy: whether an ES launch still runs. undo:
-# exactly what prep changed, back.
+# volume 0; what it changed is written to <root>/es/ for undo. start: ES restarted once for the hold (the
+# cursor on the first entry). launch: one A (no ES restart: as gap64's 18 launches without a hang did;
+# a restart for every run hung the G350 twice at the third launch), then which entry ES launched
+# (LAUNCH-OK only for ours; a wrong launch is never killed: its launcher ends and ES runs perfnorm).
+# busy: whether an ES launch still runs. undo: exactly what prep changed, back.
 R=$1; B=$R/es; ES=/home/ark/.emulationstation; E="/roms/ports/0 pmu test.sh"
 pl() { ps -eo args | grep -E '^sh -c -- sudo [p]erfmax' | head -1; }
 case $2 in
@@ -25,9 +26,12 @@ prep)
   printf '%s\n' '#!/bin/bash' '# pmu test entry (removed by pmu test at the end of its hold)' "exec /bin/bash \"\$(cat $R/target)\"" > "$E"
   chmod +x "$E"; amixer -q sset Playback 0; : > "$B/prepped"; sync
   [ -e "$B/added-settings" ] && echo ADDED-SETTINGS; echo PREP-DONE ;;
+start)
+  p=$(pl); [ -n "$p" ] && { echo "START-BUSY: $p"; exit 4; }
+  sudo systemctl restart emulationstation; sleep 25
+  ps -eo args | grep -q '[e]mulationstation/emulationstation$' && echo ES-UP || { echo ES-DOWN; exit 5; } ;;
 launch)
   p=$(pl); [ -n "$p" ] && { echo "LAUNCH-BUSY: $p"; exit 4; }
-  sudo systemctl restart emulationstation; sleep 25
   ps -eo args | grep -q '[e]mulationstation/emulationstation$' || { echo LAUNCH-NO-ES; exit 5; }
   sudo evemu-event /dev/input/event2 --type EV_KEY --code 305 --value 1 --sync; sleep 0.15
   sudo evemu-event /dev/input/event2 --type EV_KEY --code 305 --value 0 --sync
@@ -35,6 +39,7 @@ launch)
   case "$p" in *'/roms/ports/0\ pmu\ test.sh;'*) echo LAUNCH-OK ;; '') echo LAUNCH-NONE; exit 3 ;; *) echo "LAUNCH-WRONG: $p"; exit 2 ;; esac ;;
 busy) [ -n "$(pl)" ] && echo ES-BUSY || echo ES-IDLE ;;
 uptime) awk '{print int($1)}' /proc/uptime ;;
+temp) echo $(( $(cat /sys/class/thermal/thermal_zone0/temp) / 1000 )) $(( $(cat /sys/class/thermal/thermal_zone1/temp) / 1000 )) ;;
 undo)
   # (only what prep wrote down: without its record, es_settings.cfg is left as it is, since others'
   # tools add the same two lines)
