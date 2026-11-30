@@ -481,6 +481,21 @@ static int use_fbdev(void)
     return 0;
 }
 
+// whether display_init can take the SDL path, where glpresent.c's present thread starts (UA_PRESENT_THREAD): asked
+// before the GL chain is built, so a handheld on the fbdev path gets none of glpresent's wrappers (they would only
+// pass its calls through; docs/profiling.md, Cuphead on the G350). The same decision display_init makes; an SDL
+// window that then fails to open falls back to fbdev with the wrappers in (passing through), as before.
+int display_sdl_possible(void)
+{
+    const char *want = getenv("UA_DISPLAY");
+    if (!want || !*want) want = "auto";
+    if (!strcmp(want, "fbdev") || pbuffer_mode()) return 0;
+    if (!strcmp(want, "sdl")) return 1;
+    if (strcmp(want, "auto")) return 0;
+    char why[160];
+    return !strcmp(display_auto_choice(why, sizeof why), "sdl");
+}
+
 int display_init(const char *title)
 {
     const char *want = getenv("UA_DISPLAY");

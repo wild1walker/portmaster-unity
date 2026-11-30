@@ -139,6 +139,16 @@ static void report(const char *tag, const char *what, unsigned from, unsigned co
     fprintf(stderr, "[%s] %.0f frames: %.0f calls a frame to %u of the %u %s; the most called:\n", tag, f, total / f, n, count, what);
     for (unsigned i = 0; i < n && i < 40; i++)
         fprintf(stderr, "[%s]   %7.1f %s\n", tag, g_counts[idx[i]] / f, g_names[idx[i]]);
+    // UA_ICALL_SHOW=<text>[,<text>...]: also every called one whose name holds one of these (e.g. the clock reads)
+    const char *show = getenv("UA_ICALL_SHOW");
+    for (unsigned i = 40; show && *show && i < n; i++) {
+        const char *nm = g_names[idx[i]], *p = show;
+        while (*p) {
+            const char *e = strchr(p, ','); size_t l = e ? (size_t)(e - p) : strlen(p);
+            if (l && memmem(nm, strlen(nm), p, l)) { fprintf(stderr, "[%s]   %7.3f %s (%u calls)\n", tag, g_counts[idx[i]] / f, nm, g_counts[idx[i]]); break; }
+            p += l + (e != NULL);
+        }
+    }
 }
 
 void *icallcount_api_hook(const char *symbol, void *found)
