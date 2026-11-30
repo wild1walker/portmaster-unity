@@ -301,6 +301,15 @@ then looks for the marker), and keeps one ssh connection for the hold (`ControlM
 handheld (run.sh, es.sh) with no login. Every G350 number `pmu test` measured before this commit had about 12 logins a
 minute in its window: the pong holds of 2026-11-29 (still 60 fps, p90 16.8 ms: a light game rode it out), Unsung
 Warriors' smoke test (57.4 fps, 6 frames over 50 ms) and its monkey soak (54.7 fps, 7 frames over 50 ms, five of them
-"CPU taken by other threads or processes"); the soak was run again with the fix (below). muOS's and Knulli's numbers
+"CPU taken by other threads or processes"); the soak was run again with the fix, the same ua_host and presses:
+
+| Unsung Warriors' menus, G350, 2 x 420 s | polled every 5 s | no contact, one connection |
+|---|---|---|
+| fps | 54.7 (54.8, 54.6) | 55.7 (55.9, 55.6) |
+| p90 / worst window | 18.8 / 24.0 ms | 18.4 / 18.7 ms |
+| frames over 50 ms in play | 7: five "CPU taken" (52 - 54 ms, 29 - 126 preemptions), two main-thread | 2: the main-thread step at the game's frame 4359 / 4363 (81 ms each) |
+
+The five went with the logins. A run is now left alone for its whole length even when the game quits early (179 s here):
+a hold takes that much longer. muOS's and Knulli's numbers
 had the same polling, over muOS's ssh (no systemd --user there) and Knulli's adb, not measured.
 

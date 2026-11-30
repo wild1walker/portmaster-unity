@@ -52,10 +52,13 @@ pub fn device(name: &str) -> Option<Device> {
         };
         Link::Ssh { target, port, key: key.clone() }
     };
-    // (a socket of this pmu's own: another agent's hold never shares or closes it; %C hashes host, port and user)
+    // (a socket of this pmu's own: another hold never shares or closes it, though under pmu.sh every pmu is a container's
+    // pid 7 or so, hence the start time too; %C hashes host, port and user)
+    static TOKEN: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    let token = TOKEN.get_or_init(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos() ^ d.as_secs() as u32).unwrap_or(0) % 1_000_000);
     let mux = match std::env::var("PMU_TEST_MUX").as_deref() {
         Ok("0") => None,
-        _ => Some(format!("~/.ssh/pmu-{}-%C", std::process::id())),
+        _ => Some(format!("~/.ssh/pmu-{}-{token}-%C", std::process::id())),
     };
     Some(match name {
         "g350" => Device { mux: mux.clone(), name: "g350", lock: "g350", link: ssh("PMU_TEST_G350", "ark@10.35.0.2", 22), uatest: "/roms/uatest", launch: Launch::EsMenu },
@@ -304,6 +307,8 @@ mod tests {
         let g = device("g350").unwrap();
         let cp = g.mux.clone().unwrap();
         assert!(cp.starts_with("~/.ssh/pmu-") && cp.ends_with("-%C") && cp.contains(&std::process::id().to_string()), "{cp}");
+        assert_eq!(device("muos").unwrap().mux.unwrap(), cp, "one socket name a pmu");
+        assert!(cp.len() < 40, "a socket path within the limit once expanded: {cp}");
         for a in [g.shell_argv("true"), g.copy_argv(&["/x".into()], "/roms/uatest/me", 1), g.fetch_argv("/r/out", Path::new("/o"))] {
             assert!(a.contains(&"ControlMaster=auto".to_string()) && a.contains(&format!("ControlPath={cp}")) && a.contains(&"ControlPersist=3600".to_string()), "{a:?}");
         }
