@@ -2332,6 +2332,69 @@ or switches a gameplay script: they use the wall clock only to decide when to do
   around the player's plane: the first input seems to reach the level one frame apart. The press log is the same
   in every run. A boss run passes only if it equals one of the two outcomes exactly.
 
+### FMOD's mixer in Cuphead: the SFX reverb (2026-11-29)
+
+On the G350 FMOD's mixer thread took 16.0 ms of CPU a frame in run-and-gun and 11.7 in the boss (42 - 50 % of a core;
+muOS 41.6 and 34 %). Whose cost is it? muOS, `UA_PROF=200` on `FMOD*`, `SLES*` and UnityMain, 20 s from level frame
+900 of each level (census2's route):
+
+| | run-and-gun | boss |
+|---|---|---|
+| FMOD's mixer, on a CPU | 41.6 % of a core | 34.3 % |
+| ours: the silent output's thread (`SLESNone`), the stream thread | 0.5 - 0.8 %, 3.3 % | the same |
+| `ASfxDsp::DoDSPProcessing` (FMOD Ex's I3DL2 reverb: the AudioMixer's "SFX Reverb") | 39.3 % of the mixer's samples | 39.2 % |
+| Vorbis decoding (`fmod_tremor_*`, `decode_*`, `CodecVorbis`) | ~20 % | ~13 % |
+| `FMOD::DSPFilter::read` itself (the DSP graph's walk: pointer chasing over the units) | 8.9 % | 10.3 % |
+| Unity's AudioMixer fader and ducking, FMOD's compressor, flange, EQ, lowpass | 2 - 4 % each | the same |
+| the resamplers (`FMOD_Resampler_*`) | 0.7 % | 1.1 % |
+
+So the output path is not the cost (nothing of ours above 1 %), and a native output rate would save at most the
+resamplers' 1 % while changing every sample (the mix and its effects run at the output rate). Unity 2017.4 starts
+FMOD with `FMOD_INIT_NORMAL` (flags 0: no `VOL0_BECOMES_VIRTUAL`), 48 kHz, linear resampling.
+
+**The reverb.** FMOD's code (read from the 2017.4.40f1 arm64 disassembly) is scalar and keeps each of its 46 delay
+indices in the object: per frame each one is loaded, decremented, masked and stored, and every gain and ramp flag is
+reloaded per frame and per line; about 700 instructions a frame at an IPC well under 1 on the in-order A35/A53. It adds
++-1e-15 to the input first (denormal guard), so silence going in is not silence inside and no "skip when silent" is
+exact. `UA_FMOD_REVERB` (runtime.md) computes the blocks whose parameters did not change (all but the snapshot
+transitions' ramps: 28 of ~146,000 in a 17 min run) with the same IEEE operations in the same order: stretches in which
+no ring buffer wraps, the state in registers, the eight late lines and the butterfly matrix four lanes at a time
+(`x + g*y` and `x - g*y` both made and the lanes chosen), no contraction into fused multiply-adds (FMOD has none),
+A53 scheduling.
+
+**Exactness.** (1) A harness maps FMOD's own DoDSPProcessing and BlockProcessInput bytes from libunity.so and runs them
+against ours from the same random states (2, 3, 4, 6, 8 channels, in-place buffers, dry 0 and not, channel masks,
+the biquad on and off, odd block lengths, buffer wraps, ramp blocks between): 2,280 blocks, 0 bytes different in the
+object, any delay line or the output, on the G350 (A35), muOS (A53) and in the arm64 container. (It cannot run on
+macOS: FMOD's code uses x18, which Darwin reserves and clears.) (2) In the game, `UA_FMOD_REVERB=check` runs FMOD's
+function and ours on every steady block from the same state and compares everything byte for byte: G350, title, slot
+select and Platforming_Level_1_2 for 17 minutes (35,145 frames): 146,254 blocks, 0 mismatches. A boss run (FlyingGenie, with 60 s in the pause menu) and a run-and-gun run with a pause: 35,653 and 43,991 more, 0 mismatches; FMOD's own code took the 315 and 313 ramp blocks of their scene loads and pauses. In all 225,898 blocks, 0 mismatches.
+
+**Speed.** The same bench (one reverb, 512-frame stereo blocks): muOS (A53, idle clock) 2,408 -> 820 us a block (2.9x). In the game:
+
+| G350, A B B A, the port's `UA_PRESENT_THREAD=full`, level frames 300 - 1800 | `UA_FMOD_REVERB=0` | ours (default) |
+|---|---|---|
+| run-and-gun, fps (wall time over the window / `[fps]` lines) | 38.85 / 38.14, 37.31 / 36.78 | 37.67 / 37.80, 37.75 / 37.57 |
+| run-and-gun, p50 / p90, frames over 50 ms | 25.0 - 25.9 / 32.6 - 34.2 ms, 4 and 6 | 25.2 - 25.4 / 32.6 ms, 9 and 6 |
+| run-and-gun, FMOD's mixer, ms of CPU a frame | 17.4, 18.6 | 14.6, 14.7 |
+| boss, fps (wall / `[fps]`) | 47.11 / 47.23, 46.76 / 46.56 | 47.21 / 47.49, 44.04 / 47.26 |
+| boss, p50 / p90, frames over 50 ms | 20.4 - 20.8 / 26.1 - 27.0 ms, 4 and 0 | 20.0 - 20.1 / 26.6 - 27.5 ms, 0 and 3 |
+| boss, FMOD's mixer, ms of CPU a frame | 11.5, 11.8 | 9.5, 10.1 |
+| UnityMain, render thread, memory, temperatures | the same within run to run | the same |
+| the 8 level frames | | identical to the A run's in all four (both levels) |
+
+The mixer loses 17 - 19 % of its CPU (2 - 3.5 ms a frame, 5 - 8 % of a core): the reverb's own share, which is in
+ua_host now. The frame rate does not move. Run-and-gun is held by UnityMain and the boss by the render thread's
+hand-off; neither is waiting for a core the mixer took. On by default: it is exact and it takes CPU and heat off a
+power-limited handheld. It is not a frame-rate fix. Not looked at for 6000.0 (Hollow Knight's 64-bit build): it needs
+that libunity's own rows, and its FMOD's layout read again.
+
+**What is left in the mixer** (G350, the ours runs): Vorbis decoding (FMOD's Tremor: `decode_map`,
+`decode_packed_entry_number`, `mdct_backward`, each 4 - 6 % of the mixer, the rest spread out), the DSP graph's walk
+(`DSPFilter::read` 6 %, `DSPConnectionI::mix` 4.5 %), Unity's fader (4.9 %, a gain ramp plus metering) and FMOD's
+flange, compressor and EQ (2 - 3 % each). None of them is above a few hundred microseconds a frame, and the reverb's
+result says that even a whole millisecond of mixer CPU does not show in these two levels' frame rates.
+
 ### The 32-bit-only hooks on the 64-bit players (2026-11-28)
 
 When armhf went (tag `last-armhf`), eight libunity speedups went with it because their rows were only for the ARMv7

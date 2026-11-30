@@ -69,6 +69,7 @@
 #include "unityphys2d.h"
 #include "unityforeach.h"
 #include "unityanim.h"
+#include "unityreverb.h"
 #include "unitylayers.h"
 
 enum { ISA_A64 = 'x' };   // (the rows' isa: A64 only; 32-bit ARM was removed, tag last-armhf)
@@ -414,6 +415,7 @@ void unityhooks_frame(void)
     unityphys2d_frame();                        // UA_PHYS2D
     unityforeach_frame();                       // UA_JOB_BATCH
     unityanim_frame();                          // UA_ANIM_MOTIONX
+    unityreverb_frame();                        // UA_FMOD_REVERB
     if (!g_psync_set || ++frames != 2) return;       // (the device made, the game's own start-up settings applied)
     g_psync_set(g_psync_value);
     fprintf(stderr, "[unityhooks] UA_PRESENT_SYNC: the main thread waits for the last frame's present at the %s of its frame\n",
@@ -443,6 +445,7 @@ void unityhooks_on_load(so_module *m)
     enginerw_on_load_patch(base, size);         // UA_ENGINE_COUNT and the engine rewrites (enginerw.c)
     unityphys2d_on_load_patch(base, size);      // UA_PHYS2D (unityphys2d.c)
     unityanim_on_load_patch(base, size);        // UA_ANIM_MOTIONX (unityanim.c)
+    unityreverb_on_load(base, size);            // UA_FMOD_REVERB (unityreverb.c)
     if (!unityhooks_gfx_jobs()) return;
     const struct row *r = find_row(g_adjust, sizeof g_adjust / sizeof *g_adjust, base, size);
     if (!r) {
