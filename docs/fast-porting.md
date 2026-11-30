@@ -89,5 +89,10 @@ Most of it was not new work:
 Order: 1 and 2 first (cheap, they pay on every port at once), then 4 (most device time), then 3, 5,
 6, then 7 on a new game after each step.
 
-Status (2026-11-29): 1 and 2 done, and 8's `pmu contribute`: [llm-port.md](llm-port.md) and `pmu diagnose` with
+Status (2026-11-29): 1, 2 and 4 (`pmu test`) done, and 8's `pmu contribute`: [llm-port.md](llm-port.md) and `pmu diagnose` with
 [compat/symptoms.toml](compat/symptoms.toml) (54 rows, each with a sample line its tests match).
+`pmu test`'s first G350 hold (2026-11-29, the 2017.4.40f1 donor's pong through `pmu apk`, 45 s runs
+launched by EmulationStation): A1 59.6 fps (p90 16.8 ms), B1 60.2, the 30 s screenshots of A1 and B1
+pixel-identical; the handheld restarted during B2, which lost B1's unsynced log tail, so run.sh now
+syncs before its end marker, es.sh syncs its state, and `pmu test` stops a hold whose handheld's
+uptime went back (and undoes its ES settings from its own record).

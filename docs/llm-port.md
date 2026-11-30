@@ -148,31 +148,32 @@ Read more only if: [porting.md](porting.md#7-rehearsal); input scripts for the r
 
 ### 6. On a device
 
-Take the device's lock first (shared handhelds: another agent may hold it) and use the device's own
-test folder; tests stay silent (no `UA_AUDIO=1`). Then:
-
 ```sh
-DEVICE=root@<handheld> REMOTE=uatest/<name> \
-  tools/device/test.sh work/<name>/roms/ports/<name> 120 30 90        # DEVICE=adb on Knulli
+pmu test work/<name>/roms/ports/<name> --device g350 --who <you> [--variant B:UA_X=1] [--secs 120]
+#   --device muos | knulli; --shots 30,60 (screenshots) or --shots-glob '<the game's fixed-frame shots>'
 ```
 
-(the rehearsal's installed port folder has `lib/` and the APK the script wants). Done: the summary
-(`pmu-dev uatest-sum`) prints `ended:   ran the whole time (stopped at the end)`, an fps line, the
-peak memory, and the screenshots show the game. Then the release itself through the firmware:
-unzip it into `ports/`, launch from the menu, check the setup's progress screen, the questions, a
-setup with the network off, the pad, sound, saves and the exit hotkey
-([porting.md](porting.md#8-on-a-device)). Every timed run also checks the picture against a baseline
-and records fps, frame times, memory, CPU and the log at once; one device hold runs every variant
-(A B B A). (`pmu test`, step 4 of [fast-porting.md](fast-porting.md), will replace this step.)
+`pmu test` takes the device's lock (the shared devlock.py; Terraria's agents first), copies the folder
+(the rehearsal's installed port: `lib/`, the APK, `ua_host`) at a modest rate into the device's
+`uatest/<you>/`, runs every variant from a cool handheld in the order A B B A (the G350 through
+EmulationStation's own launch, muOS in its game mode, Knulli with EmulationStation stopped; silent),
+puts back what it changed and deletes the copy. Each run records the picture (against the first A
+run's: a run whose picture differs is dropped), the `[fps]` windows, each thread's CPU, memory,
+temperatures and the log's known failures. Done: exit 0 and the summary table: one row per variant
+(fps, p50, p90, frames over 50 ms, memory, temperature, top threads, picture, log), then the verdict
+against the 60 fps bar; `--full` adds every run. The files stay in `--out` (`summary.txt`,
+`res/out/<run>.log`). Then the release itself through the firmware: unzip it into `ports/`, launch
+from the menu, check the setup's progress screen, the questions, a setup with the network off, the
+pad, sound, saves and the exit hotkey ([porting.md](porting.md#8-on-a-device)).
 Read more only if: speed ([performance.md](performance.md), [profiling.md](profiling.md#the-device-bench)),
 memory on 1 GB ([performance.md](performance.md#2-memory-first-on-1-gb)), hitches
 ([performance.md](performance.md#3-hitches)).
 
 ### 7. Done: 60 fps, no stutters on the G350
 
-On the BattleXP G350 (its lock `g350`; launched through its own menu with its own profile, never
-retuned: no governor, clock or zram changes), with the port's defaults unchanged (the same profile
-as every device), `UA_FPS=5` in the run:
+`pmu test <port> --device g350` (launched through its own menu with its own profile, never retuned:
+no governor, clock or zram changes), with the port's defaults unchanged (the same profile as every
+device), driven into each scene with `--env UA_INPUT_SCRIPT=...` or the game's own test hooks:
 
 - the game's heaviest scenes (the busiest rooms, the boss fights, the biggest effects; how to find
   and reach them: [profiling.md](profiling.md#the-device-bench),

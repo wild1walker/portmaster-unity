@@ -393,7 +393,11 @@ mod tests {
     #[test]
     fn nothing_known_matches_nothing() {
         let mut m = Matcher::new(table()).unwrap();
-        m.scan_text("run.log", "I/Unity: Loading scene 1\n[host] UA_FPS: 60.0 fps p50 16.6 p90 16.9\n");
+        // (a clean run's lines, the G350's pong of 2026-11-29 among them: a normal quit is no crash)
+        m.scan_text(
+            "run.log",
+            "I/Unity: Loading scene 1\n[host] UA_FPS: 60.0 fps p50 16.6 p90 16.9\n[fj 4097675] up: UnityMain thread exits after 2771 frames\n[host] Unity stopped\nexit 0\n",
+        );
         assert_eq!(m.matched(), 0);
         assert!(m.report().is_empty());
     }

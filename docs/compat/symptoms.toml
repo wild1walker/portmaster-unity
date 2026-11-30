@@ -236,8 +236,8 @@ example = ["[display] UA_PRESENT_THREAD: not on SDL's wayland driver"]
 
 [[symptom]]
 id = "native-crash"
-signature = '''\[crash\]|FORTIFY|abort message|UnityMain thread exits'''
-cause = "The player crashed or aborted (the rehearsal's run summary greps for these lines)."
+signature = '''\[crash\]|FORTIFY|(?i:abort message)'''
+cause = "The player crashed or aborted (the rehearsal's run summary greps for these lines; its `UnityMain thread exits` is also every normal quit's)."
 fix = "read the lines around it: an unresolved symbol -> the loader's [so] lines and runtime/loader/hybris_compat.c; a missing Java class -> FJ_DUMP=1 / FJ_TRACE=1"
 doc = "porting.md#9-by-hand"
 seen_in = ["every bring-up"]

@@ -51,7 +51,7 @@ if [ -n "${PMU_BIN:-}" ]; then
   BIN=$(cd "$(dirname "$PMU_BIN")" && pwd)/$(basename "$PMU_BIN")
 else
   BIN=$PM/tools/port/out/pmu/pmu
-  if [ ! -x "$BIN" ] || [ -n "$(cd "$PM/setup-rs" && find Cargo.toml Cargo.lock pmu crates vendor templates -newer "$BIN" -type f \
+  if [ ! -x "$BIN" ] || [ -n "$(cd "$PM/setup-rs" && find Cargo.toml Cargo.lock pmu crates vendor templates ../docs/compat/symptoms.toml -newer "$BIN" -type f \
        -not -path '*/target/*' -print -quit 2>/dev/null)" ]; then
     echo "== building pmu (setup-rs/tools/build_pmu.sh, Docker)" >&2
     "$HERE/build_pmu.sh" "$(dirname "$BIN")" >&2
