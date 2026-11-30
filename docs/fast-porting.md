@@ -109,3 +109,30 @@ muOS and Knulli (the same pong, A B B A, 45 s runs, both on the first try, no ch
 stopped for each run and started again) 59.6 fps, p50 16.8 ms, p90 17.8 - 18.1 ms (its panel's own
 59.5 Hz); 0 frames over 50 ms and every picture the same as A1's on both; copies deleted, the frontends
 back.
+
+### `pmu port auto` end to end (item 3, 2026-11-29/30)
+
+A free corpus game, Unsung Warriors (Linux, Unity 2017.4.40f1, Mono, Rewired, an intro video; 269 MB),
+with the 2017.4.40f1 donors (mono-arm64 route), `pmu port auto <game> --donors <dir> --device <d>`:
+
+| step | first run (nothing built) | second run (`--from check`) | after a stop (cached) |
+|---|---|---|---|
+| pmu's own build (pmu.sh) | 1.7 min | 81 s | 8.3 min (the disk shared by three builds) |
+| check | 16 s | 4 s | skipped |
+| new | 2 s | 2 s | skipped |
+| donors | 0 s | 0 s | skipped |
+| package | 2 min 5 s (the 64-bit Mono built) | 32 s | skipped |
+| rehearsal (setup + 300 s in the arm64 rig: the title menu) | 8 min | 11 min | skipped |
+| the five cached steps together | | | 41 - 49 s |
+| device smoke test (muOS: copy 204 MB, two 60 s runs) | | | 3 min 40 s |
+
+Every stop it hit, none of them the port's: (1) the G350 held by Terraria's agent for over 20 min and
+the session's login ending; (2) muOS, Knulli and the G350 all off the Mac's link (pmu test now says
+"the handheld does not answer" before queueing for a lock); (3) Docker Desktop failing mid-rehearsal (a
+bus error in its own database; restarted by hand); (4) Docker's disk image on a spinning USB drive at
+its seek limit with three containers (a 16-minute link of pmu's tests); (5) the G350 held by Terraria
+again for 43 min, so the smoke test went to muOS. Each run went on from where it stopped. The muOS
+smoke test: 59.9 fps (the game paces itself at 60), 5 frames over 50 ms in the first seconds after the
+warm-up, and the log scan matched `stack-trace-every-log` (the game logs with script stack traces: the
+settings step's `stack_trace_types`), the kind of finding the smoke test is for. The G350 smoke test
+waits for Terraria's agent to release it.
