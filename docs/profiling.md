@@ -2486,6 +2486,13 @@ three times as much, shows a gain. Placing UnityMain on a core of its own with t
 from UnityMain carry that name until they rename themselves and were put on its core too, so placement has to happen
 when a thread is made, not by polling.
 
+**Placement at a thread's creation (2026-11-30).** `UA_AFFINITY` now gives a new thread the `*` rule at its start and a
+named rule only once it renames itself (runtime.md), so only the real UnityMain lands on its core. muOS, the same A B B A:
+fps 56.93, 55.37 off against 53.21, 55.68 with `UnityMain:3 *:0-2`; UnityMain's wait for a core 1.18 / 1.67 against
+1.93 / 1.74 ms a frame. It does not drop: UnityMain sleeps about six times a frame (its job waits, the frame pacing), and
+the wait after each wake-up, plus the handheld's own processes (input, hotkey, audio scripts, kernel workers), is what
+`schedstat` counts; our own threads were not what kept it from its core. A tool, not a default.
+
 ## Shader programs: compiles, links and Unity's binary cache
 
 ```sh
