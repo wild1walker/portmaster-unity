@@ -350,6 +350,10 @@ pub fn hold(o: &Opts) -> Result<bool, String> {
         }
     }
 
+    // (a handheld that does not answer is said so before its lock is queued for)
+    if let Err(e) = d.sh("true", 30) {
+        return Err(format!("the handheld does not answer: {e} (off, asleep, its USB link down, or adb lists no device)"));
+    }
     let _hold = Hold::take(&d, o)?;
     println!("== {} held by {}", d.lock, o.who);
     let result = (|| -> Result<Vec<Run>, String> {

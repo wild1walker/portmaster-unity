@@ -517,9 +517,9 @@ example = ["no ua_host at /x/runtime/host/out/arm64/ua_host: build it first (doc
 
 [[symptom]]
 id = "device-unreachable"
-signature = '''cannot reach .* \(ssh must work without a password prompt'''
-cause = "tools/device/test.sh could not log in to the handheld (no key, the handheld off or on another address)."
-fix = "an SSH key or an open ControlMaster connection (SSH_OPTS), DEVICE=adb for Knulli; check the device's lock and address"
+signature = '''cannot reach .* \(ssh must work without a password prompt|the handheld does not answer: '''
+cause = "tools/device/test.sh or pmu test could not reach the handheld (no key, the handheld off, asleep or on another address, its USB link down, no adb device)."
+fix = "an SSH key or an open ControlMaster connection (SSH_OPTS), DEVICE=adb for Knulli; check the device's lock, address and USB link (muOS: muusbd on the Mac, never restarted by a test)"
 doc = "porting.md#9-by-hand"
-seen_in = ["device tests"]
-example = ["cannot reach root@handheld (ssh must work without a password prompt; adb: adb devices lists it)"]
+seen_in = ["device tests", "pmu port auto's smoke test (2026-11-30: muOS, Knulli and the G350 all off the link)"]
+example = ["cannot reach root@handheld (ssh must work without a password prompt; adb: adb devices lists it)", "pmu test: the handheld does not answer: muos: no answer within 30 s (true): Connection timed out during banner exchange"]
