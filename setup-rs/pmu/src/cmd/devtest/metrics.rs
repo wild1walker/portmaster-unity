@@ -60,6 +60,8 @@ pub struct RunStats {
     /// (thread name, % of one core) by CPU over the window, most first
     pub threads: Vec<(String, f64)>,
     pub ended: String,
+    /// the panel's refresh (Hz): measured from the flips, else the display's mode; None: not logged
+    pub refresh_hz: Option<f64>,
 }
 
 fn median(v: &mut [f64]) -> f64 {
@@ -68,6 +70,23 @@ fn median(v: &mut [f64]) -> f64 {
     }
     v.sort_by(|a, b| a.partial_cmp(b).unwrap());
     v[v.len() / 2]
+}
+
+/// The panel's refresh as the run's log tells it: ua_host's fbdev path measures it from back-to-back
+/// flips (`[fbdev] refresh 59.80 Hz measured from the flips`; the mode's own timings can be far off:
+/// muOS on the RG34XX-SP flips at 107.5 Hz with a 59.968 Hz mode), else the mode (`[fbdev] mode refresh
+/// 59.20 Hz`, SDL's `[display] fullscreen 640x480, 60 Hz, ...`).
+pub fn refresh_hz(log: &str) -> Option<f64> {
+    let find = |pre: &str, key: &str| {
+        log.lines().rev().filter(|l| l.contains(pre)).find_map(|l| {
+            let i = l.find(key)?;
+            l[..i].trim_end().rsplit(|c: char| c == ' ' || c == ',').next()?.parse::<f64>().ok()
+        })
+    };
+    find("[fbdev] refresh ", " Hz measured")
+        .or_else(|| find("[fbdev] mode refresh ", " Hz"))
+        .or_else(|| find("[display] ", " Hz, swap interval"))
+        .filter(|h| *h > 20.0 && *h < 250.0)
 }
 
 pub fn stats(log: &str, samp: &str, thr: &str, from_s: f64) -> RunStats {
@@ -116,6 +135,7 @@ pub fn stats(log: &str, samp: &str, thr: &str, from_s: f64) -> RunStats {
     }
     st.cpu_mhz = median(&mut mhz);
     st.threads = thread_cpu(thr);
+    st.refresh_hz = refresh_hz(log);
     st.ended = log
         .lines()
         .rev()
@@ -197,6 +217,15 @@ mod tests {
         assert_eq!((s.mem_min_mb, s.rss_max_mb, s.temp_max_c, s.cpu_mhz), (410, 240, 64.0, 1512.0));
         assert_eq!(s.threads, vec![("UnityMain".to_string(), 80.0), ("UnityGfxDevice".to_string(), 30.0)]);
         assert_eq!(s.ended, "ran the full 60 s: stopping the game");
+    }
+
+    #[test]
+    fn refresh_from_the_log() {
+        assert_eq!(refresh_hz("[display] fullscreen 640x480, 60 Hz, swap interval 1\n"), Some(60.0));
+        assert_eq!(refresh_hz("[fbdev] mode refresh 59.20 Hz (its timings)\n"), Some(59.2));
+        // (the flips' measurement wins over the mode: muOS's panel)
+        assert_eq!(refresh_hz("[fbdev] mode refresh 59.97 Hz (its timings)\nx\n[fbdev] refresh 107.50 Hz measured from the flips\n"), Some(107.5));
+        assert_eq!(refresh_hz("[display] auto: fbdev (/dev/fb0 and an fbdev-only libEGL)\nOpenSL: 48000 Hz\n"), None);
     }
 
     #[test]

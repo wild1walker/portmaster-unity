@@ -518,7 +518,7 @@ fn hold(o: &Opts) -> Result<bool, String> {
         }
     }
     let table = plan::table(&o.variants, &runs, o.full);
-    let verdict = plan::verdict(&o.variants, &runs);
+    let verdict = plan::verdict(&o.variants, &runs, d.name == "g350");
     let _ = fs::write(o.out.join("summary.txt"), format!("{}\n{}\n", plan::table(&o.variants, &runs, true), verdict));
     print!("{table}");
     println!("{verdict}");
