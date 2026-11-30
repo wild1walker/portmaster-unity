@@ -3,6 +3,9 @@
 //! timeout and decided on a marker it echoes (adb on Knulli returns no exit status: `echo
 //! __PMU_RC=$?` is appended and read back); copies are rate-limited (USB network load once hung the
 //! G350). On the porter's computer through pmu.sh, ssh and adb run there (port::host).
+//! Over ssh a hold's commands and copies share one connection (ControlMaster, a socket of the hold's own:
+//! PMU_TEST_MUX=0 for none): every ssh login on dArkOS starts systemd --user, a session D-Bus and
+//! mpris-proxy, about 0.75 CPU-seconds in a burst (the coordinator's /proc/stat, 2026-11-30).
 use std::path::Path;
 use std::process::Command;
 
@@ -25,6 +28,8 @@ pub enum Launch {
 
 #[derive(Debug, Clone)]
 pub struct Device {
+    /// ssh's ControlPath for the hold's one connection (None: a login a command)
+    pub mux: Option<String>,
     pub name: &'static str,
     /// the devlock name (DEVLOCK_DEVICE)
     pub lock: &'static str,
@@ -47,9 +52,15 @@ pub fn device(name: &str) -> Option<Device> {
         };
         Link::Ssh { target, port, key: key.clone() }
     };
+    // (a socket of this pmu's own: another agent's hold never shares or closes it; %C hashes host, port and user)
+    let mux = match std::env::var("PMU_TEST_MUX").as_deref() {
+        Ok("0") => None,
+        _ => Some(format!("~/.ssh/pmu-{}-%C", std::process::id())),
+    };
     Some(match name {
-        "g350" => Device { name: "g350", lock: "g350", link: ssh("PMU_TEST_G350", "user@handheld", 22), uatest: "/roms/uatest", launch: Launch::EsMenu },
+        "g350" => Device { mux: mux.clone(), name: "g350", lock: "g350", link: ssh("PMU_TEST_G350", "user@handheld", 22), uatest: "/roms/uatest", launch: Launch::EsMenu },
         "muos" => Device {
+            mux: mux.clone(),
             name: "muos",
             lock: "muos",
             link: ssh("PMU_TEST_MUOS", "root@127.0.0.1", 2222),
@@ -57,6 +68,7 @@ pub fn device(name: &str) -> Option<Device> {
             launch: Launch::MuosGameMode,
         },
         "knulli" => Device {
+            mux: None,
             name: "knulli",
             lock: "knulli",
             link: Link::Adb { serial: std::env::var("PMU_TEST_ADB_SERIAL").ok() },
@@ -123,6 +135,12 @@ impl Device {
         }
         for o in ["-i", key, "-o", "IdentitiesOnly=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3", "-o", "BatchMode=yes"] {
             v.push(o.to_string());
+        }
+        if let Some(cp) = &self.mux {
+            // (the first command opens it, the rest ride on it; it ends with close() or after an idle hour)
+            for o in ["-o".to_string(), "ControlMaster=auto".into(), "-o".into(), format!("ControlPath={cp}"), "-o".into(), "ControlPersist=3600".into()] {
+                v.push(o);
+            }
         }
         v.push(if scp { "-P" } else { "-p" }.into());
         v.push(port.to_string());
@@ -219,6 +237,19 @@ impl Device {
         }
     }
 
+    /// The argv that ends the hold's shared ssh connection (None: there is none).
+    pub fn close_argv(&self) -> Option<Vec<String>> {
+        let (Link::Ssh { target, .. }, Some(cp)) = (&self.link, &self.mux) else { return None };
+        Some(vec!["ssh".into(), "-o".into(), format!("ControlPath={cp}"), "-O".into(), "exit".into(), target.clone()])
+    }
+
+    /// Ends the shared connection, if any (at the end of a hold).
+    pub fn close(&self) {
+        if let Some(a) = self.close_argv() {
+            let _ = port::host::output(&mut with_timeout(&a, 20));
+        }
+    }
+
     pub fn run_local(&self, argv: &[String], secs: u64) -> Result<(), String> {
         let o = port::host::output(&mut with_timeout(argv, secs)).map_err(|e| format!("{}: {e}", argv[0]))?;
         if o.status.success() {
@@ -265,6 +296,20 @@ mod tests {
         let m = device("muos").unwrap();
         let a = m.shell_argv("true");
         assert!(a.contains(&"-p".to_string()) && a.contains(&"2222".to_string()) && a.contains(&"BatchMode=yes".to_string()));
+    }
+
+    /// One ssh connection a hold (a login on dArkOS costs ~0.75 CPU-seconds): commands and copies share it; adb has none.
+    #[test]
+    fn one_connection_a_hold() {
+        let g = device("g350").unwrap();
+        let cp = g.mux.clone().unwrap();
+        assert!(cp.starts_with("~/.ssh/pmu-") && cp.ends_with("-%C") && cp.contains(&std::process::id().to_string()), "{cp}");
+        for a in [g.shell_argv("true"), g.copy_argv(&["/x".into()], "/roms/uatest/me", 1), g.fetch_argv("/r/out", Path::new("/o"))] {
+            assert!(a.contains(&"ControlMaster=auto".to_string()) && a.contains(&format!("ControlPath={cp}")) && a.contains(&"ControlPersist=3600".to_string()), "{a:?}");
+        }
+        assert_eq!(g.close_argv().unwrap(), vec!["ssh".to_string(), "-o".into(), format!("ControlPath={cp}"), "-O".into(), "exit".into(), "user@handheld".into()]);
+        let k = device("knulli").unwrap();
+        assert!(k.mux.is_none() && k.close_argv().is_none());
     }
 
     #[test]
