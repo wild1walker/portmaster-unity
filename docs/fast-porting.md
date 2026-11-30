@@ -281,3 +281,26 @@ the CPU), two of 77 - 85 ms of main-thread work at the same menu step as on muOS
 runs), 0 load stalls; so below the bar, in the menus already. Picture: the intro video's shot (frame 600) unstable, 72 %
 apart between the runs; the title's 15 % masked.
 
+### Device contact during a run (2026-11-30)
+
+`pmu test` looked for a run's end marker with an ssh command every 5 s while the run was timed, and on dArkOS every ssh
+login starts systemd --user, a session D-Bus and mpris-proxy. Measured on the G350 (/proc/stat every 0.5 s on the
+handheld, each contact marked with its uptime; ES idle):
+
+| 7 s window | busy jiffies (4 cores) | share of 4 cores |
+|---|---|---|
+| quiet | 83 | 2.9 % |
+| 3 fresh logins | 254 | 9.4 % (about 57 jiffies, 0.57 CPU-seconds, a login) |
+| quiet, one master connection open | 79 | 2.7 % |
+| 7 commands over that connection (ControlMaster) | 101 | 3.7 % (about 3.6 jiffies a command) |
+
+A command over an open master is no new login (no new systemd --user, D-Bus or mpris-proxy; their counts stayed 1).
+So `pmu test` now makes no contact while a run is timed (it leaves a started run alone for its length and its stop,
+then looks for the marker), and keeps one ssh connection for the hold (`ControlMaster`, a socket of its own,
+`PMU_TEST_MUX=0` for none, closed at the hold's end). ES's launch, the shots and the samplers were already on the
+handheld (run.sh, es.sh) with no login. Every G350 number `pmu test` measured before this commit had about 12 logins a
+minute in its window: the pong holds of 2026-11-29 (still 60 fps, p90 16.8 ms: a light game rode it out), Unsung
+Warriors' smoke test (57.4 fps, 6 frames over 50 ms) and its monkey soak (54.7 fps, 7 frames over 50 ms, five of them
+"CPU taken by other threads or processes"); the soak was run again with the fix (below). muOS's and Knulli's numbers
+had the same polling, over muOS's ssh (no systemd --user there) and Knulli's adb, not measured.
+

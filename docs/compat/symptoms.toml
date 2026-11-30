@@ -561,3 +561,12 @@ fix = "pmu test --secs longer, or --pic earlier frames (port auto passes --secs 
 doc = "fast-porting.md#a-picture-check-for-any-unity-game-item-6-2026-11-30"
 seen_in = ["pmu test, 2026-11-30"]
 example = ["A1 -- DROPPED: the picture's fixed clock was not let go before the end (frame 930 not reached: --secs longer, or --pic earlier frames)"]
+
+[[symptom]]
+id = "stutter-device-contact"
+signature = '''CPU taken by other threads or processes \(\d+ preemptions\)'''
+cause = "On dArkOS (the G350) every ssh login starts systemd --user, a session D-Bus and mpris-proxy (0.57 CPU-seconds in a burst); a test that logs in while a run is timed (pmu test polled every 5 s until 2026-11-30) puts 50 - 55 ms frames with ~100 preemptions into it."
+fix = "update pmu (no device contact while a run is timed, one ssh connection a hold: ControlMaster); a script of your own: one ControlMaster connection and no login while it measures"
+doc = "fast-porting.md#device-contact-during-a-run-2026-11-30"
+seen_in = ["pmu test on the G350: Unsung Warriors' monkey soak (2026-11-30)"]
+example = ["         stutter 54 ms at 122.5 s (frame 6309): CPU taken by other threads or processes (87 preemptions)"]

@@ -177,7 +177,9 @@ pmu test work/<name>/roms/ports/<name> --device g350 --who <you> [--variant B:UA
 (the rehearsal's installed port: `lib/`, the APK, `ua_host`) at a modest rate into the device's
 `uatest/<you>/`, runs every variant from a cool handheld in the order A B B A (the G350 through
 EmulationStation's own launch, muOS in its game mode, Knulli with EmulationStation stopped; silent),
-puts back what it changed and deletes the copy. Each run records the picture (against the first A
+puts back what it changed and deletes the copy; it makes no contact with the handheld while a run is timed (an ssh
+login on dArkOS is 0.57 CPU-seconds: a script of your own must not poll either) and keeps one ssh connection a hold.
+Each run records the picture (against the first A
 run's: a run whose picture differs is dropped), the `[fps]` windows, each thread's CPU, memory,
 temperatures and the log's known failures. The picture of a game with no replay of its own (no `--shots`,
 `--shots-glob`): ua_host's `UA_PIC` fixes the game's clock until frames 300, 600 and 900 are shown and saved

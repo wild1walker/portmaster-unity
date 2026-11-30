@@ -495,6 +495,10 @@ pub fn hold(o: &Opts) -> Result<bool, String> {
             }
             let deadline = Instant::now() + Duration::from_secs(o.secs + 240);
             let mut done = false;
+            // (no contact with the handheld while the run is timed: an ssh login on dArkOS is ~0.75 CPU-seconds of
+            // systemd --user, D-Bus and mpris-proxy, and a poll every 5 s put 52 - 54 ms frames with ~100 preemptions
+            // into Unsung Warriors' G350 runs; the run ends at its own clock, so wait that long, then look)
+            std::thread::sleep(Duration::from_secs(quiet_secs(o.secs)));
             while Instant::now() < deadline {
                 std::thread::sleep(Duration::from_secs(5));
                 if let Ok((t, _)) = d.sh(&format!("[ -e {rq}/out/{name}.end ] && echo PMU-DONE"), 30) {
@@ -544,6 +548,7 @@ pub fn hold(o: &Opts) -> Result<bool, String> {
         Launch::AdbStopEs => Ok(String::new()),
     };
     let gone = d.sh(&format!("pgrep -x ua_host >/dev/null && echo GAME-RUNS; rm -rf {rq}; [ -e {rq} ] && echo LEFT || echo DELETED; df -m {} | tail -1", sh_quote(d.uatest)), 300);
+    d.close();
     drop(_hold);
     let runs = result?;
     if let Ok(t) = &undo {
@@ -622,6 +627,12 @@ pub fn pic_line(auto: &std::collections::BTreeMap<String, picture::AutoMask>, ot
     let base = if others.is_empty() { " (one A run: nothing to mask)".to_string() } else { String::new() };
     let none = if !auto.is_empty() && auto.values().all(|m| m.share > picture::UNSTABLE) { "; no shot compared: later frames with --pic (past an intro video or a loading screen)" } else { "" };
     format!("picture: fixed-frame shots (UA_PIC){base}: {}{none}", parts.join(", "))
+}
+
+/// How long a started run is left alone before its end marker is looked for: its own length and its stop (run.sh
+/// sends TERM, waits 4 s, then KILL), plus a little.
+pub fn quiet_secs(secs: u64) -> u64 {
+    secs + 6
 }
 
 /// The handheld's uptime in seconds (a smaller one later: it restarted), or None when it does not answer.
@@ -741,6 +752,13 @@ mod tests {
             assert!(!r.exists(), "the waiter did not end on its release");
         }
         let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn quiet_while_a_run_is_timed() {
+        // (the first look comes after the run's own end and stop: 60 s run, TERM, 4 s, KILL)
+        assert!(quiet_secs(60) >= 60 + 4);
+        assert!(quiet_secs(420) < 420 + 30);
     }
 
     #[test]
