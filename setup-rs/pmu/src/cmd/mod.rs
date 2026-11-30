@@ -18,6 +18,7 @@ mod macpkg;
 mod patch_obb;
 mod player;
 mod port;
+mod port_auto;
 mod route;
 mod slim_donor;
 mod unpack;
