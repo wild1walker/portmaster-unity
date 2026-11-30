@@ -2522,6 +2522,9 @@ holds, A B B and A B: the closing A of the second could not run, EmulationStatio
 
 The wakes move (UnityMain sleeps less, the workers pay +0.9 ms), but the frame rate and UnityMain's CPU stay inside the
 G350's run-to-run spread (about 1.5 fps and 1 ms): no gain shown, so it stays an option.
+On the other lines it is inert, as the call sites say: Hollow Knight 6000.0 in game made 23 semaphore posts in a whole
+run with it on (no hand-off), DFU's 2022.3 player 484 (no hand-off; its job workers post once a second), both at their
+usual frame rates (muOS).
 
 **Placement at a thread's creation (2026-11-30).** `UA_AFFINITY` now gives a new thread the `*` rule at its start and a
 named rule only once it renames itself (runtime.md), so only the real UnityMain lands on its core. muOS, the same A B B A:
