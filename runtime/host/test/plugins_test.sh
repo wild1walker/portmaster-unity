@@ -23,7 +23,7 @@ docker run --rm --platform linux/arm64 -v "$PWD/..":/w -w /w/host ua-build-arm64
   gcc $F -o $O/test_gcgrow test/test_gcgrow.c gcbudget.c -lpthread -ldl
   gcc $F -o $O/test_monoinvoke test/test_monoinvoke.c monoinvoke.c -lpthread
   gcc $F -o $O/test_guiwarm test/test_guiwarm.c guiwarm.c
-  gcc $F -o $O/test_lockstep test/test_lockstep.c lockstep.c -lpthread
+  gcc $F -o $O/test_lockstep test/test_lockstep.c lockstep.c -lpthread -lm
   gcc $F -shared -fPIC -o $O/glibc/libfmodstudio.so test/fmod_double.c
   # an NDK-style library: freestanding, bionic stack guard in tpidr_el0 + 0x28, DT_NEEDED libc.so
   gcc -O2 -g -fPIC -ffreestanding -DDOUBLE_ANDROID -mstack-protector-guard=sysreg -mstack-protector-guard-reg=tpidr_el0 \
@@ -48,4 +48,4 @@ docker run --rm --platform linux/arm64 -v "$PWD/..":/w -w /w/host ua-build-arm64
   for s in grow playing collected plenty off; do $O/test_gcgrow $s; done
   $O/test_monoinvoke
   for s in on oldmodule nomethod throws nomono off zero; do $O/test_guiwarm $s; done
-  L=$(mktemp -d); for s in off hash dump nudge settle record replay; do $O/test_lockstep $s $L; done; rm -rf $L'
+  L=$(mktemp -d); for s in off loads picture hash dump nudge settle record replay; do $O/test_lockstep $s $L; done; rm -rf $L'

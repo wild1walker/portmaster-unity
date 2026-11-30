@@ -33,6 +33,8 @@ pub struct Opts {
     pub secs: u64,
     pub from: Option<String>,
     pub route: Option<String>,
+    /// pmu test's --pic (the fixed-frame shots' frames), when set
+    pub pic: Option<String>,
 }
 
 /// A port's name from the game's folder: lower case letters and digits (`Hollow Knight` -> hollowknight).
@@ -63,6 +65,7 @@ pub fn parse_args(args: &[String]) -> Result<Opts, String> {
             "--secs" => o.secs = val()?.parse().map_err(|_| "--secs: seconds")?,
             "--from" => o.from = Some(val()?),
             "--route" => o.route = Some(val()?),
+            "--pic" => o.pic = Some(val()?),
             s if s.starts_with('-') => return Err(format!("unknown option {s}")),
             _ if o.game.is_empty() => o.game = a.clone(),
             _ => return Err(format!("one game only ({a})")),
@@ -405,7 +408,7 @@ impl Ctx<'_> {
             "donors" => format!("{prev} {}", o.donors.as_ref().map(|d| tree_key(Path::new(d), &[])).unwrap_or_default()),
             "package" => format!("{prev} {} {}", tree_key(&self.port(), &["out", ".auto", ".git"]), tree_key(&self.repo.root.join("runtime/host/out/arm64"), &[])),
             "rehearsal" => format!("{prev} {} {} {}", tree_key(&self.zip(), &[]), o.answers, o.emu_secs),
-            "device" => format!("{prev} {} {}", o.device.clone().unwrap_or_default(), o.secs),
+            "device" => format!("{prev} {} {} {}", o.device.clone().unwrap_or_default(), o.secs, o.pic.clone().unwrap_or_default()),
             _ => String::new(),
         };
         fnv(&format!("{step} {parts}"))
@@ -531,6 +534,10 @@ impl Ctx<'_> {
                     dd.display().to_string(),
                 ]
                 .to_vec();
+                let mut a = a;
+                if let Some(p) = &o.pic {
+                    a.extend(["--pic".to_string(), p.clone()]);
+                }
                 let t = devtest::parse_args(&a).map_err(err)?;
                 let ok = devtest::hold(&t).map_err(err)?;
                 let summary = fs::read_to_string(dd.join("summary.txt")).unwrap_or_default();
@@ -555,7 +562,7 @@ pub fn run(args: &[String], repo: port::Repo) -> ExitCode {
     let o = match parse_args(args) {
         Ok(o) => o,
         Err(e) => {
-            eprintln!("pmu port auto: {e}\nusage: pmu port auto <game> [--name N] [--out DIR] [--donors DIR] [--device g350|muos|knulli] [--who NAME] [--answers \"ID=v ...\"] [--emu-secs 300] [--secs 60] [--route R] [--from STEP]");
+            eprintln!("pmu port auto: {e}\nusage: pmu port auto <game> [--name N] [--out DIR] [--donors DIR] [--device g350|muos|knulli] [--who NAME] [--answers \"ID=v ...\"] [--emu-secs 300] [--secs 60] [--pic F,F,...] [--route R] [--from STEP]");
             return ExitCode::from(2);
         }
     };
@@ -742,7 +749,7 @@ mod tests {
 
     #[test]
     fn known_fixes_from_logs() {
-        let logs = vec![("A1.log".to_string(), "I/Unity(1): hello\n(Filename: ./Runtime/Export/Debug/Debug.bindings.h Line: 35)\nUsed with no null check in 2 methods\nMouse.current: 4 reads, used with no null check in 2 methods (X.Update)\n".to_string())];
+        let logs = vec![("A1.log".to_string(), "I/Unity(1): hello\nUnityEngine.Debug:Log(Object)\n(Filename: ./Runtime/Export/Debug/Debug.bindings.h Line: 35)\nUsed with no null check in 2 methods\nMouse.current: 4 reads, used with no null check in 2 methods (X.Update)\n".to_string())];
         let f = auto_rows(&logs);
         // (only the safe one: UA_POINTER draws a cursor, a picture change the porter decides)
         assert_eq!(f.iter().map(|(r, _)| r.id.as_str()).collect::<Vec<_>>(), vec!["stack-trace-every-log"]);

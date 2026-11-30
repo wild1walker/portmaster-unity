@@ -1,5 +1,5 @@
 //! The runs of one hold (every queued variant, A B B A) and the summary table.
-use super::metrics::RunStats;
+use super::metrics::{Hitch, RunStats};
 use super::picture::PicResult;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -109,6 +109,13 @@ pub fn table(variants: &[Variant], runs: &[Run], full: bool) -> String {
             log
         );
     }
+    // the stutters' causes (frames.c's [hitch] lines), per variant over its kept runs
+    for (vi, v) in variants.iter().enumerate() {
+        let hs: Vec<&Hitch> = runs.iter().filter(|r| r.variant == vi && r.dropped.is_none()).filter_map(|r| r.stats.as_ref()).flat_map(|s| s.hitches.iter()).collect();
+        if !hs.is_empty() {
+            o += &format!("{} stutters: {}\n", v.name, causes_line(&hs));
+        }
+    }
     if full {
         o += "\nrun      fps    p50   p90   >50ms  windows  cpu MHz  ended / dropped\n";
         for r in runs {
@@ -128,6 +135,9 @@ pub fn table(variants: &[Variant], runs: &[Run], full: bool) -> String {
                     );
                     let th: Vec<String> = s.threads.iter().take(8).map(|(n, p)| format!("{n} {p:.0}")).collect();
                     o += &format!("         threads: {}\n", th.join(", "));
+                    for h in &s.hitches {
+                        o += &format!("         stutter {:.0} ms at {:.1} s (frame {}): {}\n", h.ms, h.at_s, h.frame, h.cause);
+                    }
                 }
                 None => o += &format!("{:<8} -- {}\n", r.name, r.dropped.clone().unwrap_or_default()),
             }
@@ -137,6 +147,41 @@ pub fn table(variants: &[Variant], runs: &[Run], full: bool) -> String {
         }
     }
     o
+}
+
+/// `6 frames over 50 ms: scene load 3 (worst 149 ms), GC 2, main thread work 1`: the causes by count (their
+/// first words), most first, each with its worst frame
+pub fn causes_line(hs: &[&Hitch]) -> String {
+    let mut by: Vec<(String, usize, f64)> = Vec::new();
+    for h in hs {
+        let k = h.cause.split(" (").next().unwrap_or("").to_string();
+        match by.iter_mut().find(|x| x.0 == k) {
+            Some(x) => {
+                x.1 += 1;
+                x.2 = x.2.max(h.ms);
+            }
+            None => by.push((k, 1, h.ms)),
+        }
+    }
+    by.sort_by(|a, b| b.1.cmp(&a.1).then(b.2.partial_cmp(&a.2).unwrap()));
+    let parts: Vec<String> = by.iter().map(|(k, n, w)| format!("{k} {n} (worst {w:.0} ms)")).collect();
+    let next = by.first().map(|(k, ..)| next_step(k)).unwrap_or("");
+    format!("{} frames over 50 ms: {}; next: {next}", hs.len(), parts.join(", "))
+}
+
+/// What to try first for a cause (docs/performance.md#3-hitches has the rest).
+pub fn next_step(cause: &str) -> &'static str {
+    match cause {
+        "shader compile" => "UA_GL_PROGCACHE=1 (programs linked before load from the host's cache) or the game's own shader warm-up",
+        "GC" => "UA_GC_BUDGET / UA_GC_TIGHT (runtime.md), or the game's own collections at loads (performance.md#3-hitches)",
+        "scene load" => "allowed behind a loading screen; in play: UA_JIT_WARM=1 and UA_HITCH_TRACE=50 + pmu-dev hitchsum on it",
+        "file I/O" => "the data read in play: smaller files (the textures step), or the read moved behind a load",
+        "log writes" => "[convert.settings] stack_trace_types (symptoms.toml stack-trace-every-log), or the game's own logging",
+        "main thread work" => "UA_JIT_WARM=1 (first-time compiles), then UA_HITCH_TRACE=50 + pmu-dev hitchsum",
+        "render thread work" => "UA_HITCH_TRACE=50 UA_HITCH_THREADS=UnityGfxDeviceW + pmu-dev hitchsum",
+        "CPU taken by other threads or processes" => "the handheld's other processes (the frontend, a sync) during the run",
+        _ => "UA_HITCH_TRACE=50 UA_HITCH_THREADS=UnityMain,UnityGfxDeviceW + pmu-dev hitchsum",
+    }
 }
 
 fn top_threads(kept: &[&RunStats], n: usize) -> String {
@@ -244,6 +289,7 @@ mod tests {
             threads: vec![("UnityMain".into(), 80.0), ("UnityGfxDeviceW".into(), 40.0)],
             ended: "ran the full 60 s: stopping the game".into(),
             refresh_hz: Some(60.0),
+            hitches: vec![],
         }
     }
 
@@ -275,6 +321,21 @@ mod tests {
         assert!(vd.starts_with("A: below the 60 fps bar (59.7 fps, p90 max 17.1 ms (worst window 17.1), 1 frames > 50 ms); B: meets the 60 fps bar"), "{vd}");
         let steady = vec![run("A1", 0, stats(60.3, 16.9, 0), None)];
         assert!(verdict(&vs[..1], &steady, true).starts_with("A: meets the 60 fps bar"), "the G350's steady 60 is 16.9 ms p90");
+    }
+
+    #[test]
+    fn stutter_causes_summed() {
+        let h = |ms: f64, c: &str| Hitch { ms, cause: c.into(), ..Default::default() };
+        let mut a1 = stats(57.0, 17.0, 3);
+        a1.hitches = vec![h(149.0, "scene load"), h(60.0, "GC (a garbage collection)"), h(80.0, "scene load")];
+        let mut a2 = stats(57.0, 17.0, 1);
+        a2.hitches = vec![h(70.0, "main thread work (60 of 80 ms on a CPU: UA_HITCH_TRACE=50 names it)")];
+        let runs = vec![run("A1", 0, a1, None), run("A2", 0, a2, None)];
+        let t = table(&[v("A")], &runs, false);
+        assert!(t.contains("A stutters: 4 frames over 50 ms: scene load 2 (worst 149 ms), main thread work 1 (worst 70 ms), GC 1 (worst 60 ms); next: allowed behind a loading screen"), "{t}");
+        assert!(next_step("GC").starts_with("UA_GC_BUDGET") && next_step("waiting").starts_with("UA_HITCH_TRACE"));
+        let full = table(&[v("A")], &runs, true);
+        assert!(full.contains("stutter 149 ms at 0.0 s (frame 0): scene load\n"), "{full}");
     }
 
     #[test]

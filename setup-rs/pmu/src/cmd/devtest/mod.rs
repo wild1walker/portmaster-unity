@@ -2,8 +2,11 @@
 //! (docs/fast-porting.md, item 4). One devlock hold (Terraria's agents first) runs every queued variant
 //! in the order A B B A from a cool handheld, each run silent and recorded at once: the picture
 //! (against the first A run's: a differing picture drops the run's numbers), the [fps] windows (fps,
-//! p50 / p90, frames over 50 ms), each thread's CPU, memory, temperatures and the log's scan against
-//! docs/compat/symptoms.toml. The game is copied (rate-limited) into the device's uatest/<who>/ and
+//! p50 / p90, frames over 50 ms, each with its cause: GC, scene load, shader compile, file I/O, log writes,
+//! main or render thread work, a wait), each thread's CPU, memory, temperatures and the log's scan against
+//! docs/compat/symptoms.toml. The picture: for any game without its own replay (no --shots / --shots-glob),
+//! UA_PIC's fixed-frame shots (the game's clock fixed until frames 300, 600 and 900 are shown, then let go
+//! for the timed part), compared outside the spots the A runs themselves differ in. The game is copied (rate-limited) into the device's uatest/<who>/ and
 //! deleted at the end, with everything the hold changed put back. Output: one summary table (--full:
 //! every run); the files stay in --out.
 //!
@@ -28,6 +31,8 @@ use std::process::{Command, ExitCode};
 use std::time::{Duration, Instant};
 
 const RUN_SH: &str = include_str!("run.sh");
+/// UA_PIC's frames when the game has no pictures of its own: 5, 10 and 15 s of its clock
+pub const DEFAULT_PIC: &[u64] = &[300, 600, 900];
 const ES_SH: &str = include_str!("es.sh");
 
 #[derive(Debug, Clone)]
@@ -45,6 +50,8 @@ pub struct Opts {
     pub shot_secs: Vec<u64>,
     pub shots_glob: Vec<String>,
     pub masks: Vec<picture::Mask>,
+    /// UA_PIC's fixed-frame shots (presented frames); empty: none
+    pub pic: Vec<u64>,
     pub kbit: u32,
     pub full: bool,
     pub lock_wait: u64,
@@ -65,10 +72,12 @@ pub fn parse_args(args: &[String]) -> Result<Opts, String> {
         shot_secs: vec![],
         shots_glob: vec![],
         masks: vec![],
+        pic: vec![],
         kbit: 32000,
         full: false,
         lock_wait: 4 * 3600,
     };
+    let mut pic: Option<Vec<u64>> = None;
     let mut i = 0;
     while i < args.len() {
         let a = args[i].clone();
@@ -77,6 +86,10 @@ pub fn parse_args(args: &[String]) -> Result<Opts, String> {
             args.get(i).cloned().ok_or(format!("{a} needs a value"))
         };
         match a.as_str() {
+            "--pic" => {
+                let v = val()?;
+                pic = Some(if v == "none" { vec![] } else { v.split(',').map(|x| x.trim().parse::<u64>().map_err(|_| format!("--pic: {x}"))).collect::<Result<_, _>>()? });
+            }
             "--device" => o.device = val()?,
             "--who" => o.who = val()?,
             "--out" => o.out = PathBuf::from(val()?),
@@ -126,6 +139,8 @@ pub fn parse_args(args: &[String]) -> Result<Opts, String> {
     if let Some(s) = o.shot_secs.iter().find(|&&s| s >= o.warmup) {
         return Err(format!("--shots {s}: within the warm-up only (before --warmup {} s): a shot is a hitch of its own", o.warmup));
     }
+    // (the game's own replay or pictures: theirs; else the fixed-frame shots any Unity game has)
+    o.pic = pic.unwrap_or_else(|| if o.shot_secs.is_empty() && o.shots_glob.is_empty() { DEFAULT_PIC.to_vec() } else { vec![] });
     if o.out.as_os_str().is_empty() {
         o.out = PathBuf::from(format!("pmutest-{}-{}", o.device, Path::new(&o.game).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()));
     }
@@ -143,6 +158,9 @@ pub fn env_file(o: &Opts, v: &Variant) -> String {
     }
     if !o.shots_glob.is_empty() {
         s += &format!("PMU_SHOTS_GLOB={}\n", o.shots_glob.join(" "));
+    }
+    if !o.pic.is_empty() {
+        s += &format!("PMU_PIC={}\n", o.pic.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(","));
     }
     s
 }
@@ -302,7 +320,7 @@ fn dir_mb(p: &Path) -> u64 {
 pub fn run(args: &[String]) -> ExitCode {
     let usage = "usage: pmu test <game folder> --device g350|muos|knulli [--variant NAME:VAR=v,...]... [--env VAR=v,...]\n\
                  [--secs 120] [--warmup 20] [--rounds 1] [--who NAME] [--out DIR] [--ua-host FILE] [--shots S,S] [--shots-glob GLOB]\n\
-                 [--mask NAME:x0,y0,x1,y1,maxdiff,maxpixels] [--kbit 32000] [--lock-wait S] [--brief|--full]";
+                 [--mask NAME:x0,y0,x1,y1,maxdiff,maxpixels] [--pic F,F,...|none] [--kbit 32000] [--lock-wait S] [--brief|--full]";
     if args.iter().any(|a| a == "-h" || a == "--help") {
         println!("{usage}");
         return ExitCode::SUCCESS;
@@ -500,6 +518,9 @@ pub fn hold(o: &Opts) -> Result<bool, String> {
     let dir = res.join("out");
     let mut runs = runs;
     let base = runs.iter().find(|r| r.variant == 0 && r.dropped.is_none()).map(|r| r.name.clone());
+    // (UA_PIC's shots: where the baseline's own runs differ, masked for every run)
+    let others: Vec<String> = runs.iter().filter(|r| r.variant == 0 && r.dropped.is_none() && Some(&r.name) != base.as_ref()).map(|r| r.name.clone()).collect();
+    let auto = base.as_ref().map(|b| picture::auto_masks(&dir, b, &others)).unwrap_or_default();
     for r in runs.iter_mut() {
         let read = |ext: &str| fs::read_to_string(dir.join(format!("{}.{ext}", r.name))).unwrap_or_default();
         let log = read("log");
@@ -508,13 +529,17 @@ pub fn hold(o: &Opts) -> Result<bool, String> {
             r.log_ids = metrics::log_scan(&log);
             if let Some(b) = &base {
                 if b != &r.name {
-                    r.picture = picture::check_run(&dir, b, &r.name, &o.masks);
+                    r.picture = picture::check_run_auto(&dir, b, &r.name, &o.masks, &auto);
                     if !r.picture.passed() {
                         r.dropped = Some(format!("picture differs from {b}"));
                     }
                 } else {
-                    r.picture = picture::check_run(&dir, b, b, &o.masks);
+                    r.picture = picture::check_run_auto(&dir, b, b, &o.masks, &auto);
                 }
+            }
+            if !o.pic.is_empty() && metrics::let_go_line(&log).is_none() && r.dropped.is_none() {
+                // (its numbers would hold the fixed clock's waits)
+                r.dropped = Some(format!("the picture's fixed clock was not let go before the end (frame {} not reached: --secs longer, or --pic earlier frames)", o.pic.iter().max().unwrap_or(&0) + 30));
             }
             if r.stats.as_ref().is_some_and(|s| s.windows == 0) && r.dropped.is_none() {
                 r.dropped = Some("no [fps] window after the warm-up".into());
@@ -528,9 +553,36 @@ pub fn hold(o: &Opts) -> Result<bool, String> {
     println!("{verdict}");
     if runs.iter().all(|r| r.picture.compared == 0) {
         println!("picture: no pictures to compare (--shots with a deterministic replay, the game's fixed-frame shots with --shots-glob, or UA_FRAME_HASH)");
+    } else if !auto.is_empty() {
+        let line = pic_line(&auto, &others);
+        println!("{line}");
+        let _ = fs::OpenOptions::new().append(true).open(o.out.join("summary.txt")).and_then(|mut f| {
+            use std::io::Write;
+            writeln!(f, "{line}")
+        });
     }
     println!("files: {} (summary.txt, res/out/<run>.log .samp .thr)", o.out.display());
     Ok(runs.iter().all(|r| r.dropped.is_none()))
+}
+
+/// `picture: fixed-frame shots (UA_PIC) pic-300 same in A1 A2, pic-600 0.4 % masked (the A runs differ), ...`
+pub fn pic_line(auto: &std::collections::BTreeMap<String, picture::AutoMask>, others: &[String]) -> String {
+    let parts: Vec<String> = auto
+        .iter()
+        .map(|(p, m)| {
+            let n = p.trim_end_matches(".ppm");
+            if m.share == 0.0 {
+                format!("{n} same")
+            } else if m.share > picture::UNSTABLE {
+                format!("{n} unstable ({:.0} % differs between the A runs: not compared)", 100.0 * m.share)
+            } else {
+                format!("{n} {:.2} % masked (where the A runs differ)", 100.0 * m.share)
+            }
+        })
+        .collect();
+    let base = if others.is_empty() { " (one A run: nothing to mask)".to_string() } else { String::new() };
+    let none = if !auto.is_empty() && auto.values().all(|m| m.share > picture::UNSTABLE) { "; no shot compared: later frames with --pic (past an intro video or a loading screen)" } else { "" };
+    format!("picture: fixed-frame shots (UA_PIC){base}: {}{none}", parts.join(", "))
 }
 
 /// The handheld's uptime in seconds (a smaller one later: it restarted), or None when it does not answer.
@@ -591,6 +643,13 @@ mod tests {
         let o = parse_args(&args("x --device knulli --env UA_PAD=1 --variant B:UA_X=2 --shots 15 --shots-glob data/*.png")).unwrap();
         assert_eq!(env_file(&o, &o.variants[1]), "UA_PAD=1\nUA_X=2\nPMU_SHOT_SECS=15\nPMU_SHOTS_GLOB=data/*.png\n");
         assert_eq!(env_file(&o, &o.variants[0]), "UA_PAD=1\nPMU_SHOT_SECS=15\nPMU_SHOTS_GLOB=data/*.png\n");
+        // (no pictures of the game's own: the fixed-frame shots; --pic sets them, none leaves them out)
+        let p = parse_args(&args("x --device muos --variant T:UA_PIC_TEST_PIXEL=320x240")).unwrap();
+        assert_eq!(p.pic, DEFAULT_PIC.to_vec());
+        assert_eq!(env_file(&p, &p.variants[1]), "UA_PIC_TEST_PIXEL=320x240\nPMU_PIC=300,600,900\n");
+        assert_eq!(parse_args(&args("x --device muos --pic 120,240")).unwrap().pic, vec![120, 240]);
+        assert!(parse_args(&args("x --device muos --pic none")).unwrap().pic.is_empty());
+        assert!(parse_args(&args("x --device muos --pic 1,x")).is_err());
     }
 
     #[test]

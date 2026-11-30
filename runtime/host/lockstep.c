@@ -36,6 +36,22 @@
 //                               <frame>, <delta> (default 1) added to that number field of every script of
 //                               that class: the checker must name it
 //
+// UA_PIC=<f>,<f>,...  the picture check of every test run (pmu test), any Unity version, Mono or IL2CPP, no game code:
+//                     the same fixed clock as UA_LOCKSTEP=hash (the time step, Unity's own clock on UnityMain, the
+//                     realtime getters, Mono's clocks, Random's seed, scene loads held, the loading threads settled, the
+//                     silent sound paced) set through Unity's own internal calls (Time.captureDeltaTime, or
+//                     captureFramerate before 2019.2; Random.InitState at the first draw: every Random internal call that
+//                     draws seeds it first), so the game's
+//                     frames <f> (Time.frameCount, from the first frame the first scene plays; each the swap after
+//                     UnityMain waited for every frame before it to be shown; saved by frames.c as
+//                     pic-<f>.ppm) show the same picture every run; then, at the game's frame UA_PIC_UNTIL (default
+//                     the last shot + 30; at the latest 3600 of UnityMain's frames after it), let go: the capture step back to 0, no holds or waits, and every clock
+//                     goes on from the virtual time at the real rate (no jump), so the rest of the run is timed as a
+//                     player has it. "[picture] ... let go" is logged and UA_PIC_DONE=<file> is created then.
+//                     UA_LOCKSTEP_CLOCK=0 with UA_LOCKSTEP_UNITY_CLOCK=0: the same shots on the real clock (a control)
+// Always (unless UA_HITCH_CAUSES=0): the internal call behind SceneManager.LoadScene(Async) is counted (and timed
+// from its last call) for the frame statistics' hitch causes (frames.c): lockstep_scene_loads().
+//
 // The clock. After the first frame Mono is up in, Time.captureDeltaTime = 1/fps (Time.captureFramerate
 // before 2019.2): Time.time, deltaTime and the FixedUpdate count advance a fixed step a frame whatever the
 // real time. Time.realtimeSinceStartup(AsDouble) (wrapped where Unity registers it), Environment.TickCount,
@@ -78,7 +94,21 @@ void *mono_runtime_lib(void);   // hitches.c
 void android_sles_set_paced(int on);                  // ../android/opensles.c: the silent output paced by frames
 void android_sles_pace(long long frames, int fps);
 
-enum { OFF, M_RECORD, M_REPLAY, M_HASH };
+enum { OFF, M_RECORD, M_REPLAY, M_HASH, M_PICTURE };
+#define MAX_PIC 32
+static unsigned long g_pic[MAX_PIC];   // UA_PIC: the presented frames saved
+static int g_npic;
+static long g_pic_until;               // UnityMain's frame the fixed clock is let go at
+static char g_pic_done[512];
+static volatile int g_released;        // the fixed clock let go: clocks at the real rate from here
+static unsigned long g_pres_last;      // the frames shown at the last drain (pic_drain)
+static long g_sync_timeouts;
+static int g_causes = -1;              // UA_HITCH_CAUSES (on unless 0)
+static int causes_on(void)
+{
+    if (g_causes < 0) { const char *e = getenv("UA_HITCH_CAUSES"); g_causes = !(e && !strcmp(e, "0")); }
+    return g_causes;
+}
 static int g_mode, g_cfg;
 static char g_in_path[512], g_hash_path[512];
 static long g_frames_max, g_dump[8], g_freeze;
@@ -92,11 +122,26 @@ static void cfg(void)
 {
     if (g_cfg) return;
     g_cfg = 1;
-    const char *e = getenv("UA_LOCKSTEP");
-    if (!e || !*e || !strcmp(e, "0")) return;
-    if (!strncmp(e, "record:", 7)) { g_mode = M_RECORD; snprintf(g_in_path, sizeof g_in_path, "%s", e + 7); }
+    const char *e = getenv("UA_LOCKSTEP"), *pic = getenv("UA_PIC");
+    if (!e || !*e || !strcmp(e, "0")) {
+        if (!pic || !*pic || !strcmp(pic, "0")) return;
+        g_mode = M_PICTURE;
+        for (const char *p = pic; *p && g_npic < MAX_PIC; ) {
+            unsigned long f = strtoul(p, NULL, 10);
+            if (f > 0) g_pic[g_npic++] = f;
+            p = strchr(p, ','); if (!p) break; p++;
+        }
+        unsigned long last = 0;
+        for (int i = 0; i < g_npic; i++) if (g_pic[i] > last) last = g_pic[i];
+        g_pic_until = (long)last + 30;
+        if ((e = getenv("UA_PIC_UNTIL")) && atol(e) > 0) g_pic_until = atol(e);
+        if ((e = getenv("UA_PIC_DONE")) && *e) snprintf(g_pic_done, sizeof g_pic_done, "%s", e);
+        e = "";
+    }
+    else if (!strncmp(e, "record:", 7)) { g_mode = M_RECORD; snprintf(g_in_path, sizeof g_in_path, "%s", e + 7); }
     else if (!strncmp(e, "replay:", 7)) { g_mode = M_REPLAY; snprintf(g_in_path, sizeof g_in_path, "%s", e + 7); }
     else if (!strcmp(e, "hash") || !strcmp(e, "1")) g_mode = M_HASH;
+    else if (g_mode == M_PICTURE) {}
     else { fprintf(stderr, "[lockstep] UA_LOCKSTEP=%s: not record:<file>, replay:<file> or hash: off\n", e); return; }
     if ((g_mode == M_RECORD || g_mode == M_REPLAY) && !g_in_path[0]) { fprintf(stderr, "[lockstep] no input file: off\n"); g_mode = OFF; return; }
 #define NUM(var, name, lo) if ((e = getenv(name)) && *e) { long v = atol(e); if (v >= lo) var = v; }
@@ -122,6 +167,11 @@ static void cfg(void)
     }
 }
 int lockstep_on(void) { cfg(); return g_mode != OFF; }
+static int pic_is_shot(long frame)
+{
+    for (int i = 0; i < g_npic; i++) if ((long)g_pic[i] == frame) return 1;
+    return 0;
+}
 
 /* ---- the virtual clock -------------------------------------------------------------------- */
 static volatile long g_frame;          // frames done (lockstep_frame calls)
@@ -135,8 +185,11 @@ static long clock_frame(void)       // the frame the virtual clocks read (UA_LOC
     long f = __atomic_load_n(&g_frame, __ATOMIC_ACQUIRE);
     return g_freeze && f > g_freeze ? g_freeze : f;
 }
+static int64_t g_rel_virt_us, g_rel_real_ns;   // the virtual time and the real one when the fixed clock was let go
+static int64_t real_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec; }
 static int64_t virt_us(void)
 {
+    if (__atomic_load_n(&g_released, __ATOMIC_ACQUIRE)) return g_rel_virt_us + (real_ns() - g_rel_real_ns) / 1000;
     long f = clock_frame();
     if (t_frame1 != f + 1) { t_frame1 = f + 1; t_calls = 0; }
     // the frame's time for its first 2000 reads on a thread (so it does not depend on how many reads a frame's work
@@ -154,9 +207,21 @@ static int64_t w_tickcount64(void) { g_clock_reads[3]++; return virt_us() / 1000
 static int64_t w_timestamp(void) { g_clock_reads[4]++; return virt_us() * 10; }
 // Time.unscaledTime / unscaledDeltaTime: Unity counts them from its real start and its first frames' real lengths
 // (6000.0 keeps the capture step only from its second frame on): from the frame count instead
-static float w_unscaled(void) { return (float)((double)clock_frame() * g_step_us / 1e6); }
-static double w_unscaled_d(void) { return (double)clock_frame() * g_step_us / 1e6; }
-static float w_unscaled_dt(void) { return g_freeze && __atomic_load_n(&g_frame, __ATOMIC_ACQUIRE) > g_freeze ? 0.f : (float)(g_step_us / 1e6); }
+// (let go: on from that value at the real rate; unscaledDeltaTime Unity's own again, its clock now continuous)
+static double g_rel_unscaled;
+static double unscaled_now(void)
+{
+    if (__atomic_load_n(&g_released, __ATOMIC_ACQUIRE)) return g_rel_unscaled + (real_ns() - g_rel_real_ns) / 1e9;
+    return (double)clock_frame() * g_step_us / 1e6;
+}
+static float (*r_unscaled_dt)(void);
+static float w_unscaled(void) { return (float)unscaled_now(); }
+static double w_unscaled_d(void) { return unscaled_now(); }
+static float w_unscaled_dt(void)
+{
+    if (__atomic_load_n(&g_released, __ATOMIC_ACQUIRE) && r_unscaled_dt) return r_unscaled_dt();
+    return g_freeze && __atomic_load_n(&g_frame, __ATOMIC_ACQUIRE) > g_freeze ? 0.f : (float)(g_step_us / 1e6);
+}
 static int64_t w_filetime(void) { g_clock_reads[5]++; return (g_epoch_unix + 11644473600LL) * 10000000LL + virt_us() * 10; }
 static int64_t g_base_ns;          // the real monotonic time lockstep_init ran at: the virtual clocks' zero
 // the input events' times (getEventTime: Android's uptime, the monotonic clock in ms) on the same virtual clock as
@@ -222,8 +287,62 @@ static void note_op(uintptr_t op, int native)
     g_loads_noted++;
 }
 // (any arguments of the integer class, up to 8: passed through as they came)
+static unsigned long g_scene_loads;
+static int64_t g_scene_load_ns;
+void lockstep_scene_loads(unsigned long *n, double *last_s)
+{
+    *n = __atomic_load_n(&g_scene_loads, __ATOMIC_RELAXED);
+    *last_s = __atomic_load_n(&g_scene_load_ns, __ATOMIC_RELAXED) / 1e9;
+}
 static uintptr_t w_load(uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d, uintptr_t e, uintptr_t f, uintptr_t g, uintptr_t h)
-{ uintptr_t op = r_load(a, b, c, d, e, f, g, h); note_op(op, g_ops_native); return op; }
+{
+    __atomic_add_fetch(&g_scene_loads, 1, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_scene_load_ns, real_ns(), __ATOMIC_RELAXED);
+    uintptr_t op = r_load(a, b, c, d, e, f, g, h);
+    if (g_mode != OFF) note_op(op, g_ops_native);
+    return op;
+}
+// UA_PIC's clock through Unity's own internal calls (no Mono needed: IL2CPP players too)
+static void (*r_set_cdt)(float), (*r_set_cfr)(int), (*r_init_state)(int), (*r_set_timescale)(float);
+static float (*r_get_cdt)(void);
+static int (*r_get_cfr)(void);
+static int (*r_frame_count)(void);
+static float (*r_time_now)(void);
+// UnityEngine.Random seeded before its first use: a first scene's Start() draws before the first frame ends (the donor's
+// pong serves so), on Unity's own seed otherwise. Every Random internal call that draws is wrapped (UA_PIC only)
+static int g_seed_set;
+static void seed_once(void)
+{
+    if (g_seed_set || !r_init_state) return;
+    g_seed_set = 1;
+    r_init_state(g_seed);
+}
+static float (*r_rand_range)(float, float), (*r_rand_value)(void);
+static int (*r_rand_int)(int, int);
+static float w_rand_range(float a, float b) { seed_once(); return r_rand_range(a, b); }
+static int w_rand_int(int a, int b) { seed_once(); return r_rand_int(a, b); }
+static float w_rand_value(void) { seed_once(); return r_rand_value(); }
+// (the ones that write a vector or quaternion through a pointer: insideUnitSphere, onUnitSphere, rotation, unit circle)
+#define RAND_OUT 8
+static void (*r_rand_out[RAND_OUT])(void *);
+#define W_OUT(i) static void w_rand_out##i(void *p) { seed_once(); r_rand_out[i](p); }
+W_OUT(0) W_OUT(1) W_OUT(2) W_OUT(3) W_OUT(4) W_OUT(5) W_OUT(6) W_OUT(7)
+static void (*const w_rand_outs[RAND_OUT])(void *) = { w_rand_out0, w_rand_out1, w_rand_out2, w_rand_out3, w_rand_out4, w_rand_out5, w_rand_out6, w_rand_out7 };
+static int g_nrand_out;
+static const void *wrap_random(const char *name, const void *fn)
+{
+    if (g_mode != M_PICTURE || strncmp(name, "UnityEngine.Random::", 20)) return fn;
+    const char *m = name + 20;
+    if (name_is(m, "Range")) { r_rand_range = (float (*)(float, float))fn; return (const void *)w_rand_range; }
+    if (name_is(m, "RandomRangeInt")) { r_rand_int = (int (*)(int, int))fn; return (const void *)w_rand_int; }
+    if (name_is(m, "get_value")) { r_rand_value = (float (*)(void))fn; return (const void *)w_rand_value; }
+    if ((strstr(m, "_Injected") || !strncmp(m, "INTERNAL_get_", 13) || !strncmp(m, "GetRandomUnitCircle", 19)) && strncmp(m, "get_state", 9) &&
+        strncmp(m, "set_state", 9) && g_nrand_out < RAND_OUT) {
+        r_rand_out[g_nrand_out] = (void (*)(void *))fn;
+        return (const void *)w_rand_outs[g_nrand_out++];
+    }
+    return fn;
+}
 static void hold_loads(long frame)
 {
     if (!g_nops || !r_progress) { g_nops = 0; return; }
@@ -242,6 +361,26 @@ static void hold_loads(long frame)
 }
 static const void *wrap_icall(const char *name, const void *fn)
 {
+    if (g_mode == OFF) {        // (only the hitch causes' count of scene loads)
+        const char *c = name && fn ? strstr(name, "::") : NULL;
+        if (c && strstr(name, "SceneManager") && (name_is(c + 2, "LoadSceneAsyncNameIndexInternal") || name_is(c + 2, "LoadSceneAsyncNameIndexInternal_Injected"))) {
+            r_load = (any_fn)fn; return (const void *)w_load;
+        }
+        return fn;
+    }
+    if (name && fn) {
+        if (name_is(name, "UnityEngine.Time::set_captureDeltaTime")) r_set_cdt = (void (*)(float))fn;
+        else if (name_is(name, "UnityEngine.Time::get_captureDeltaTime")) r_get_cdt = (float (*)(void))fn;
+        else if (name_is(name, "UnityEngine.Time::set_captureFramerate")) r_set_cfr = (void (*)(int))fn;
+        else if (name_is(name, "UnityEngine.Time::get_captureFramerate")) r_get_cfr = (int (*)(void))fn;
+        else if (name_is(name, "UnityEngine.Random::InitState")) r_init_state = (void (*)(int))fn;
+        else if (name_is(name, "UnityEngine.Time::set_timeScale")) r_set_timescale = (void (*)(float))fn;
+        else if (name_is(name, "UnityEngine.Time::get_unscaledDeltaTime")) r_unscaled_dt = (float (*)(void))fn;
+        else if (name_is(name, "UnityEngine.Time::get_frameCount")) r_frame_count = (int (*)(void))fn;
+        else if (name_is(name, "UnityEngine.Time::get_time")) r_time_now = (float (*)(void))fn;
+        const void *w = wrap_random(name, fn);
+        if (w != fn) return w;
+    }
     if (g_loads && name && fn) {
         const char *c = strstr(name, "::");
         if (c && (name_is(c + 2, "LoadSceneAsyncNameIndexInternal") || name_is(c + 2, "LoadSceneAsyncNameIndexInternal_Injected"))) {
@@ -263,8 +402,8 @@ static const void *wrap_icall(const char *name, const void *fn)
 }
 // Unity registers its internal calls once Mono is up: the first one is the moment for Mono's clocks too
 // (the Mono route on the IL2CPP player initialises Mono inside its bridge, past mono_jit_init_version's hook)
-static void w_mono_add(const char *name, const void *fn) { register_clocks(); r_mono_add(name, wrap_icall(name, fn)); }
-static void w_il2cpp_add(const char *name, const void *fn) { register_clocks(); r_il2cpp_add(name, wrap_icall(name, fn)); }
+static void w_mono_add(const char *name, const void *fn) { if (g_mode != OFF) register_clocks(); r_mono_add(name, wrap_icall(name, fn)); }
+static void w_il2cpp_add(const char *name, const void *fn) { if (g_mode != OFF) register_clocks(); r_il2cpp_add(name, wrap_icall(name, fn)); }
 static void *w_jit_init(const char *file, const char *version)
 {
     void *d = r_jit_init(file, version);
@@ -291,9 +430,10 @@ static void register_clocks(void)
 void *lockstep_dlsym_hook(const char *symbol, void *found)
 {
     cfg();
-    if (g_mode == OFF || !found) return found;
+    if (!found || (g_mode == OFF && !causes_on())) return found;
     if (!strcmp(symbol, "mono_add_internal_call") && found != (void *)w_mono_add) { r_mono_add = (add_icall_fn)found; return (void *)w_mono_add; }
     if (!strcmp(symbol, "il2cpp_add_internal_call") && found != (void *)w_il2cpp_add) { r_il2cpp_add = (add_icall_fn)found; return (void *)w_il2cpp_add; }
+    if (g_mode == OFF) return found;
     if (!strcmp(symbol, "mono_jit_init_version") && found != (void *)w_jit_init) { r_jit_init = found; return (void *)w_jit_init; }
     return found;
 }
@@ -1151,7 +1291,7 @@ void lockstep_init(void)
             fprintf(g_hash, "# lockstep 1 fps=%d seed=%d depth=%d elems=%d\n", g_fps, g_seed, g_depth, g_elems);
         }
     }
-    if (g_mode != M_HASH) up_set_input_tap(tap);
+    if (g_mode != M_HASH && g_mode != M_PICTURE) up_set_input_tap(tap);
     // the silent sound output (ANDROID_SLES_OUTPUT=none, a test run's) takes a frame's time of sound after each frame
     // instead of on the clock: the game's sound clock (AudioSource.time, isPlaying, a clip's end) follows the frames
     const char *ld = getenv("UA_LOCKSTEP_LOADS");
@@ -1161,14 +1301,95 @@ void lockstep_init(void)
     if (g_audio) android_sles_set_paced(1);
     // UA_LOCKSTEP_EVENT_CLOCK=0: the events keep the real uptime
     const char *ec = getenv("UA_LOCKSTEP_EVENT_CLOCK");
-    if (!(ec && !strcmp(ec, "0"))) up_set_event_clock(event_clock);
+    if (!(ec && !strcmp(ec, "0")) && g_mode != M_PICTURE) up_set_event_clock(event_clock);
+    if (g_mode == M_PICTURE) {
+        char list[256] = "";
+        for (int i = 0, n = 0; i < g_npic && n < (int)sizeof list - 16; i++) n += snprintf(list + n, sizeof list - n, "%s%lu", i ? "," : "", g_pic[i]);
+        fprintf(stderr, "[picture] UA_PIC: the game's clock fixed (1/%d s a frame, seed %d), frames %s saved as pic-<frame>.ppm, let go at frame %ld\n",
+                g_fps, g_seed, list, g_pic_until);
+        return;
+    }
     fprintf(stderr, "[lockstep] %s%s%s: %d fps steps, seed %d%s%s, quit after frame %ld\n",
             g_mode == M_RECORD ? "recording to " : g_mode == M_REPLAY ? "replaying " : "hash only", g_in_path, "",
             g_fps, g_seed, g_hash ? ", hashes to " : ", no hashes", g_hash ? g_hash_path : "", g_frames_max);
     if (g_mode == M_REPLAY) fprintf(stderr, "[lockstep] %d input events in the record, last frame %ld\n", g_nrecs, g_rec_end);
 }
+// UA_PIC: the fixed clock through the internal calls; let go at g_pic_until
+static void pic_set_clock(long frame, int first)
+{
+    float step = 1.f / (float)g_fps;
+    const char *how = "none";
+    if (r_set_cdt) { if (first || !r_get_cdt || r_get_cdt() != step) r_set_cdt(step); how = "captureDeltaTime"; }
+    else if (r_set_cfr) { if (first || !r_get_cfr || r_get_cfr() != g_fps) r_set_cfr(g_fps); how = "captureFramerate"; }
+    if (first) {
+        int before = g_seed_set;
+        seed_once();
+        fprintf(stderr, "[picture] frame %ld: Time.%s 1/%d s a frame, Random.InitState(%d)%s; shots at %d of the game's frames (Time.frameCount%s), let go at its frame %ld\n",
+                frame, how, g_fps, g_seed, !r_init_state ? " (not found)" : before ? " (at its first use, before this frame ended)" : "", g_npic,
+                r_frame_count ? "" : " not found: UnityMain's frames instead", g_pic_until);
+        if (!r_set_cdt && !r_set_cfr) fprintf(stderr, "[picture] no Time.captureDeltaTime or captureFramerate internal call: the game's time step is not fixed\n");
+    }
+}
+static void pic_let_go(long frame, long game_frame)
+{
+    if (r_set_cdt) r_set_cdt(0.f); else if (r_set_cfr) r_set_cfr(0);
+    g_rel_unscaled = (double)clock_frame() * g_step_us / 1e6;
+    g_rel_virt_us = virt_us();
+    g_rel_real_ns = real_ns();
+    __atomic_store_n(&g_released, 1, __ATOMIC_RELEASE);
+    if (g_audio) android_sles_set_paced(0);
+    fprintf(stderr, "[picture] frame %ld (the game's %ld): the fixed clock let go after %.1f s (%.0f ms waited for loading threads, %ld scene loads held, %ld shots whose frames were still coming after 3 s): the clocks go on at the real rate\n",
+            frame, game_frame, (g_rel_real_ns - g_base_ns) / 1e9, g_wait_ms, g_loads_noted, g_sync_timeouts);
+    if (g_pic_done[0]) { FILE *f = fopen(g_pic_done, "w"); if (f) { fprintf(f, "%ld\n", frame); fclose(f); } }
+}
+unsigned long frames_presented(void);   // frames.c
+void frames_pic_next(const char *name); // frames.c: the next swap's picture saved under that name
+long lockstep_main_frame(void) { return __atomic_load_n(&g_frame, __ATOMIC_ACQUIRE); }
+// Before a shot UnityMain waits until the render thread has shown every frame it was given (no swap for 100 ms), so the
+// next swap is the next frame's: the render thread ran 1-3 frames behind, a count that differed between runs of one build
+// (the shots of two runs 1-2 frames apart, 2026-11-30)
+static void pic_drain(void)
+{
+    double t0 = now_ms(), changed = t0;
+    unsigned long p = frames_presented();
+    while (now_ms() - changed < 100 && now_ms() - t0 < 3000) {
+        struct timespec ts = { 0, 1000000 }; nanosleep(&ts, NULL);
+        unsigned long q = frames_presented();
+        if (q != p) { p = q; changed = now_ms(); }
+    }
+    if (now_ms() - changed < 100) g_sync_timeouts++;
+    g_pres_last = p;
+}
+static void pic_frame(void)
+{
+    if (__atomic_load_n(&g_released, __ATOMIC_ACQUIRE)) return;
+    long frame = __atomic_add_fetch(&g_frame, 1, __ATOMIC_ACQ_REL);
+    static int trace = -1;
+    if (trace < 0) trace = getenv("UA_PIC_TRACE") && atoi(getenv("UA_PIC_TRACE")) > 0;
+    if (trace && (frame <= 12 || frame % 50 == 0))
+        fprintf(stderr, "[picture] trace: main frame %ld, Time.frameCount %d, Time.time %.4f, presented %lu\n", frame,
+                r_frame_count ? r_frame_count() : -1, r_time_now ? r_time_now() : -1.f, frames_presented());
+    if (g_clock) pic_set_clock(frame, !g_started);       // (UA_LOCKSTEP_CLOCK=0: the shots on the real clock, a control)
+    else if (!g_started) fprintf(stderr, "[picture] UA_LOCKSTEP_CLOCK=0: the game's clock left alone (a control: its shots should differ)\n");
+    if (!g_started) { g_started = 1; g_start_frame = frame; }
+    hold_loads(frame);
+    if (g_audio) android_sles_pace(frame, g_fps);
+    settle(frame);
+    // (counted in the game's frames, Unity's Time.frameCount: it stays 0 while the player starts and loads its first scene,
+    // a number of frames that differed by 2 between two runs of one build, 2026-11-30)
+    long fc = r_frame_count ? r_frame_count() : frame;
+    if (pic_is_shot(fc + 1)) {               // (once every frame given is shown, the next swap is the next frame's)
+        pic_drain();
+        char nm[48];
+        snprintf(nm, sizeof nm, "pic-%ld.ppm", fc + 1);
+        frames_pic_next(nm);
+    }
+    if (fc >= g_pic_until || frame >= g_pic_until + 3600) pic_let_go(frame, fc);
+}
+
 void lockstep_frame(void)
 {
+    if (g_mode == M_PICTURE) { pic_frame(); return; }
     if (g_mode == OFF) return;
     long frame = __atomic_add_fetch(&g_frame, 1, __ATOMIC_ACQ_REL);
     if (!g_started && mono_ready() && engine_ready()) { g_started = 1; start_clock(frame); }
@@ -1197,7 +1418,7 @@ void lockstep_frame(void)
 void lockstep_flush(void)
 {
     static int done;
-    if (g_mode == OFF || done) return;
+    if (g_mode == OFF || g_mode == M_PICTURE || done) return;
     done = 1;
     long frame = g_frame;
     if (g_in) { fprintf(g_in, "E %ld\n", frame); fclose(g_in); g_in = NULL; }

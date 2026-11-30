@@ -8,3 +8,6 @@ void *lockstep_dlsym_hook(const char *symbol, void *found);   // the host's dlsy
 void lockstep_frame(void);                                // UnityMain, after each frame
 void lockstep_flush(void);                                // at the end: the files written out
 int lockstep_on(void);
+// the internal call behind SceneManager.LoadScene(Async): calls so far, the last one's CLOCK_MONOTONIC s (frames.c)
+void lockstep_scene_loads(unsigned long *n, double *last_s);
+long lockstep_main_frame(void);                           // UnityMain frames so far under UA_LOCKSTEP / UA_PIC

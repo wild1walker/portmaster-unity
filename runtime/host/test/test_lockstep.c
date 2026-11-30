@@ -13,6 +13,11 @@
 //   nudge    UA_LOCKSTEP_NUDGE=Hero.hp@2+5: hp 5 more after frame 2, logged
 //   settle   a thread named Loading.* busy 150 ms: the frame waits for it
 //   (hash, 64-bit) a scene load noted through its wrapped internal call: the frame waits until it has read (progress 0.9)
+//   off      also with the hitch causes (the default): only the scene load's internal call wrapped, and counted
+//   picture  UA_PIC=3,5 on an IL2CPP player (internal calls only, no Mono asked for the clock): captureDeltaTime 1/60 and
+//            Random.InitState(1) at the first frame, set again when found otherwise, frames 3 and 5 shot, a scene load
+//            held; at frame 35 let go: captureDeltaTime 0, UA_PIC_DONE written, the sound no longer paced, and the
+//            realtime getter and Unity's own clock go on from where they were at the real rate
 #define _GNU_SOURCE
 #include "../lockstep.h"
 #include "../../jni/unityplayer.h"
@@ -25,6 +30,7 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <math.h>
 
 static int fails;
 #define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
@@ -205,8 +211,23 @@ static float fake_progress(void *op) { return op == &fake_op && ++progress_calls
 static int fake_isdone(void *op) { (void)op; return 0; }
 static void *jit_init(const char *f, const char *v) { (void)f; (void)v; return (void *)1; }
 static float realtime_orig(void) { return -1; }
+static float cdt_set = -1; static int seed_set;
+static void fake_set_cdt(float v) { cdt_set = v; }
+static float fake_get_cdt(void) { return cdt_set; }
+static int seed_calls;
+static void fake_init_state(int s) { seed_set = s; seed_calls++; }
+static float fake_range(float a, float b) { return (a + b) / 2; }
+static int fake_frame_count(void);
+static void fake_sphere(void *p) { ((float *)p)[0] = 1.f; }
 
 void *mono_runtime_lib(void) { asked++; return (void *)1; }
+static long frame_now;
+unsigned long frames_presented(void) { return (unsigned long)frame_now; }   // (one swap a frame, done when the frame ends)
+static char pic_names[8][48]; static int npic_names; static long pic_main_at[8];
+void frames_pic_next(const char *n) { if (npic_names < 8) { pic_main_at[npic_names] = frame_now; snprintf(pic_names[npic_names++], 48, "%s", n); } }
+// (Unity's frame count: two frames of starting up, 0, then the game's frames)
+static int fake_frame_count(void) { return frame_now > 2 ? (int)frame_now - 2 : 0; }
+
 void *so_dlsym(void *h, const char *n)
 {
     (void)h;
@@ -234,7 +255,7 @@ void *so_dlsym(void *h, const char *n)
 static int (*g_tap)(const struct up_input_rec *);
 static int64_t (*g_clock)(void);
 static struct up_input_rec sent[64];
-static long sent_frame[64], frame_now;
+static long sent_frame[64];
 static int nsent, finished;
 static int64_t sent_ms[64];
 void up_set_input_tap(int (*tap)(const struct up_input_rec *)) { g_tap = tap; }
@@ -306,12 +327,100 @@ int main(int argc, char **argv)
     setenv("UA_LOCKSTEP_HASH", hp, 1);
     if (!strcmp(mode, "off")) {
         void *x = (void *)add_icall;
+        setenv("UA_HITCH_CAUSES", "0", 1);
         CHECK(lockstep_dlsym_hook("mono_add_internal_call", x) == x && lockstep_dlsym_hook("mono_jit_init_version", (void *)jit_init) == (void *)jit_init, "off: a hook");
         lockstep_init();
         for (int i = 0; i < 10; i++) frame();
         CHECK(!g_unity_hook && !paced_on, "off: a clock hook or the sound paced");
         CHECK(!g_tap && !g_clock && !asked && !lockstep_on(), "off: tap %p clock %p, Mono asked %d times", (void *)g_tap, (void *)g_clock, asked);
         CHECK(access(hp, F_OK) != 0, "off: a hash file");
+    } else if (!strcmp(mode, "loads")) {
+        // (UA_LOCKSTEP off, the hitch causes on: the scene load's internal call counted, nothing else touched)
+        unsetenv("UA_HITCH_CAUSES");
+        void (*add)(const char *, const void *) = lockstep_dlsym_hook("il2cpp_add_internal_call", (void *)add_icall);
+        CHECK(add != add_icall, "the causes: il2cpp_add_internal_call not wrapped");
+        CHECK(lockstep_dlsym_hook("mono_jit_init_version", (void *)jit_init) == (void *)jit_init, "the causes: mono_jit_init_version wrapped");
+        add("UnityEngine.Time::get_realtimeSinceStartup", (const void *)realtime_orig);
+        add("UnityEngine.SceneManagement.SceneManager::LoadSceneAsyncNameIndexInternal", (const void *)fake_load);
+        CHECK(icall("UnityEngine.Time::get_realtimeSinceStartup") == (void *)realtime_orig, "the causes: a clock wrapped");
+        uintptr_t (*ld)(uintptr_t, uintptr_t, uintptr_t, uintptr_t) = (uintptr_t (*)(uintptr_t, uintptr_t, uintptr_t, uintptr_t))icall("UnityEngine.SceneManagement.SceneManager::LoadSceneAsyncNameIndexInternal");
+        CHECK(ld && ld != fake_load, "the scene load's call not wrapped");
+        unsigned long n = 9; double last = 0;
+        lockstep_scene_loads(&n, &last);
+        CHECK(n == 0, "%lu loads before any", n);
+        if (ld) CHECK(ld(1, 2, 3, 4) == (uintptr_t)&fake_op, "the load's result");
+        struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
+        lockstep_scene_loads(&n, &last);
+        CHECK(n == 1 && ts.tv_sec + ts.tv_nsec / 1e9 - last < 1.0, "%lu loads, the last %.3f s ago", n, ts.tv_sec + ts.tv_nsec / 1e9 - last);
+        lockstep_init();
+        for (int i = 0; i < 5; i++) frame();
+        CHECK(!g_unity_hook && !paced_on && !g_tap && !lockstep_on() && npic_names == 0, "the causes: lockstep's work done");
+    } else if (!strcmp(mode, "picture")) {
+        char done[600]; snprintf(done, sizeof done, "%s/pic.done", dir);
+        unlink(done);
+        setenv("UA_PIC", "3,5", 1); setenv("UA_PIC_DONE", done, 1); unsetenv("UA_LOCKSTEP_HASH");
+        lockstep_early();
+        CHECK(g_unity_hook != NULL, "picture: Unity's clock not hooked");
+        void (*add)(const char *, const void *) = lockstep_dlsym_hook("il2cpp_add_internal_call", (void *)add_icall);
+        add("UnityEngine.Time::set_captureDeltaTime", (const void *)fake_set_cdt);
+        add("UnityEngine.Time::get_captureDeltaTime", (const void *)fake_get_cdt);
+        add("UnityEngine.Random::InitState", (const void *)fake_init_state);
+        add("UnityEngine.Time::get_realtimeSinceStartup", (const void *)realtime_orig);
+        add("UnityEngine.SceneManagement.SceneManager::LoadSceneAsyncNameIndexInternal", (const void *)fake_load);
+        add("UnityEngine.AsyncOperation::get_progress", (const void *)fake_progress);
+        add("UnityEngine.Time::get_frameCount", (const void *)fake_frame_count);
+        add("UnityEngine.Random::Range", (const void *)fake_range);
+        add("UnityEngine.Random::get_insideUnitSphere_Injected", (const void *)fake_sphere);
+        add("UnityEngine.Random::get_state_Injected", (const void *)fake_sphere);
+        // (a first scene's Start draws before the first frame ends: seeded at that draw, once)
+        float (*range)(float, float) = (float (*)(float, float))icall("UnityEngine.Random::Range");
+        void (*sphere)(void *) = (void (*)(void *))icall("UnityEngine.Random::get_insideUnitSphere_Injected");
+        CHECK(range && range != fake_range && sphere && sphere != fake_sphere, "picture: Random's draws not wrapped");
+        CHECK(icall("UnityEngine.Random::get_state_Injected") == (void *)fake_sphere, "picture: Random's state getter wrapped");
+        CHECK(seed_set == 0, "picture: seeded before a draw");
+        float r = range ? range(2.f, 4.f) : 0;
+        CHECK(r == 3.f && seed_set == 1 && seed_calls == 1, "picture: a draw (%g) not seeded first (seed %d, %d calls)", r, seed_set, seed_calls);
+        float v[3] = { 0 };
+        if (sphere) sphere(v);
+        CHECK(v[0] == 1.f && seed_calls == 1, "picture: the sphere draw (%g), %d seeds", v[0], seed_calls);
+        float (*rt)(void) = (float (*)(void))icall("UnityEngine.Time::get_realtimeSinceStartup");
+        CHECK(rt && rt != realtime_orig, "picture: realtimeSinceStartup not wrapped");
+        lockstep_init();
+        CHECK(!g_tap, "picture: an input tap");
+        frame();
+        CHECK(cdt_set == 1.f / 60 && seed_set == 1 && seed_calls == 1, "picture: captureDeltaTime %g, seed %d (%d calls: not again at the first frame)", cdt_set, seed_set, seed_calls);
+        cdt_set = 0.5f;                                   // (a scene load put it back: set again)
+        frame();
+        CHECK(cdt_set == 1.f / 60, "picture: captureDeltaTime %g not set again", cdt_set);
+        uintptr_t (*ld)(uintptr_t, uintptr_t, uintptr_t, uintptr_t) = (uintptr_t (*)(uintptr_t, uintptr_t, uintptr_t, uintptr_t))icall("UnityEngine.SceneManagement.SceneManager::LoadSceneAsyncNameIndexInternal");
+        if (ld) ld(1, 2, 3, 4);
+        progress_calls = 0;
+        frame();
+        CHECK(progress_calls >= 5, "picture: the scene load not held (%d looks)", progress_calls);
+        while (frame_now < 6) frame();
+        // (game frames, Unity's frame count: game frame 3 is main frame 5, asked for once main frame 4 was shown)
+        CHECK(npic_names == 2 && !strcmp(pic_names[0], "pic-3.ppm") && !strcmp(pic_names[1], "pic-5.ppm") && pic_main_at[0] == 4 && pic_main_at[1] == 6,
+              "picture: the shots (%d: %s after %ld, %s after %ld)", npic_names, pic_names[0], pic_main_at[0], pic_names[1], pic_main_at[1]);
+        CHECK(paced_on, "picture: the sound not paced");
+        while (frame_now < 36) frame();
+        float before = rt ? rt() : 0;
+        CHECK(fabsf(before - (1.f + 36.f / 60)) < 0.01f, "picture: realtime %g at frame 36", before);
+        CHECK(access(done, F_OK) != 0 && cdt_set != 0, "picture: let go too early");
+        pthread_t um; pthread_create(&um, NULL, unity_main, NULL); pthread_join(um, NULL);
+        long uc_before = uc_ns[0];
+        frame();                                          // main frame 37, the game's 35: let go
+        CHECK(cdt_set == 0 && access(done, F_OK) == 0 && !paced_on, "picture: not let go at 37 (cdt %g)", cdt_set);
+        CHECK(npic_names == 2, "picture: a shot after letting go");
+        float at = rt ? rt() : 0;
+        usleep(200000);
+        frame(); frame();
+        float later = rt ? rt() : 0;
+        CHECK(fabsf(at - before) < 0.05f && later - at > 0.15f && later - at < 0.6f, "picture: realtime %g -> %g -> %g (the real rate after letting go)", before, at, later);
+        pthread_create(&um, NULL, unity_main, NULL); pthread_join(um, NULL);
+        double moved = (uc_ns[0] - uc_before) / 1e9;
+        CHECK(moved > 0.15 && moved < 0.8, "picture: Unity's clock moved %.3f s over the 0.2 s", moved);
+        CHECK(cdt_set == 0, "picture: the step set again after letting go");
+        lockstep_flush();
     } else if (!strcmp(mode, "hash") || !strcmp(mode, "dump") || !strcmp(mode, "nudge")) {
         setenv("UA_LOCKSTEP", "hash", 1);
         if (!strcmp(mode, "dump")) setenv("UA_LOCKSTEP_DUMP", "3", 1);

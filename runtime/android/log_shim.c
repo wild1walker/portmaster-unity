@@ -57,6 +57,14 @@ static char prio_char(int prio)
     return prio >= 0 && prio <= P_SILENT ? c[prio] : '?';
 }
 
+// messages written and their bytes, any thread (the hitch causes of ua_host's frame statistics)
+static unsigned long g_log_msgs, g_log_bytes;
+void android_log_stats(unsigned long *msgs, unsigned long *bytes)
+{
+    *msgs = __atomic_load_n(&g_log_msgs, __ATOMIC_RELAXED);
+    *bytes = __atomic_load_n(&g_log_bytes, __ATOMIC_RELAXED);
+}
+
 int __android_log_write(int prio, const char *tag, const char *text)
 {
     if (prio == P_DEFAULT || prio == P_UNKNOWN) prio = P_INFO;
@@ -65,6 +73,8 @@ int __android_log_write(int prio, const char *tag, const char *text)
     if (!text) text = "";
     size_t tl = strlen(tag), xl = strlen(text);
     while (xl && (text[xl - 1] == '\n' || text[xl - 1] == '\r')) xl--;   // Unity often ends with \n
+    __atomic_add_fetch(&g_log_msgs, 1, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&g_log_bytes, tl + xl, __ATOMIC_RELAXED);
     char stackbuf[2048], *buf = stackbuf;
     size_t need = tl + xl + 32;
     if (need > sizeof stackbuf && !(buf = malloc(need))) { buf = stackbuf; xl = sizeof stackbuf - tl - 32; }

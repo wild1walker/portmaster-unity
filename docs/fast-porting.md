@@ -157,3 +157,38 @@ log's text changes) and `streaming-assets-system-io` (`android_data.streaming_as
 where it reads them). Not marked: `mouse-current-null` (`UA_POINTER=1` draws a cursor: a picture change the porter
 decides). A fix is made once; a key `port.toml` sets inline or by dotted keys is refused (set it by hand); at most
 three rounds a run.
+
+### Stutters with their causes (item 2, 2026-11-30)
+
+Every frame over 50 ms now gets a `[hitch]` line from ua_host (frames.c; `UA_HITCH_CAUSES=0` turns it off) with what
+changed over that frame's last two swaps, from counters it keeps every frame (a `getrusage`, two per-thread CPU clocks,
+a few atomics): UnityMain's and the render thread's CPU time, Mono's collections (IL2CPP: a heap that shrank), the
+game's log messages, shader compiles / program links / binary loads with their milliseconds (counted at the bottom of
+the GL layers, glhooks.c), the last `SceneManager.LoadScene(Async)` (its internal call counted, lockstep.c), blocks
+read from storage, page faults and preemptions. `pmu test` reads them back for the measured window, names each one's
+cause (the first that holds: shader compile, GC, scene load, file I/O, log writes, main thread work, render thread
+work, CPU taken by others, a wait; the game's own log lines before it, Unity's unload after a scene load or stack
+traces, count too), and prints per variant `stutters: <n> frames over 50 ms: <cause> <n> (worst <ms>), ...; next:
+<what to try first>`; `--full` lists each one. Nothing is game-specific: the counters come from the loader's GL and
+log shims, the kernel and Unity's own internal calls.
+
+### A picture check for any Unity game (item 6, 2026-11-30)
+
+`UA_PIC=<frames>` (lockstep.c, frames.c) fixes the game's clock the way the lockstep checker does, but through Unity's
+own internal calls, so Mono and IL2CPP players alike, no game code: `Time.captureDeltaTime` 1/60 (`captureFramerate`
+before 2019.2; set again whenever a frame finds it changed), `Random.InitState(1)` at the first draw (every `Random`
+internal call that draws is wrapped: the donor's pong serves in its first `Start`, before any frame hook), Unity's own
+clock on UnityMain, `realtimeSinceStartup` and the unscaled getters (and Mono's clocks) from the frame count, scene
+loads held to the frame, the loading threads settled, the silent sound paced, and UnityMain waiting after each frame
+until the render thread has shown it. The game's frames `<frames>` (Unity's own `Time.frameCount`, not the frames
+presented: while the player starts and loads its first scene the count stays 0, and that took 63 frames in one run and
+65 in the next) are saved as `pic-<frame>.ppm`, each the swap after the frame before it was shown; 30 frames after the
+last one the clock is let go: the capture step back to 0, no more waits, every
+clock going on from the virtual time at the real rate (no jump), and `UA_PIC_DONE` written. `pmu test` sets it on every
+run of a game without pictures of its own (`--pic 300,600,900` by default), starts the measured part only after the
+let-go (run.sh waits for it; the [fps] window it falls in is left out; a run that never let go is dropped), and
+compares the shots with the first A run's outside the spots where the A runs themselves differ (dilated by 2 pixels:
+a video or particles the fixed clock does not reach); a shot the A runs differ in by more than a quarter is
+"unstable" and not compared. `UA_PIC_TEST_PIXEL=<x>x<y>` draws one magenta pixel into every frame (the check must catch
+it); `UA_LOCKSTEP_CLOCK=0 UA_LOCKSTEP_UNITY_CLOCK=0` takes the same shots on the real clock (a control).
+

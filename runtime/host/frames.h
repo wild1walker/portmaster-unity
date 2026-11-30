@@ -6,3 +6,4 @@ void frames_shot_next(void);   // a screenshot of the next swap's frame (a measu
 unsigned long frames_presented(void);
 // the first frame's time (CLOCK_MONOTONIC s; 0 before it): what [hitch] lines count from
 double frames_t_start(void);
+void frames_pic_next(const char *name);   // UA_PIC: the next swap's picture saved as <root>/<name> (lockstep.c)

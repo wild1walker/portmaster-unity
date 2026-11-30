@@ -82,6 +82,8 @@ void android_set_host_looper(void *(*current)(void),
 // Logging: minimum priority printed (ANDROID_LOG_VERBOSE=2 .. ANDROID_LOG_FATAL=7).
 // Default from env ANDROID_LOG_LEVEL (V/D/I/W/E/F or a number), else DEBUG.
 void android_log_set_min_priority(int prio);
+// __android_log_* messages written so far and their bytes (tag and text), any thread
+void android_log_stats(unsigned long *msgs, unsigned long *bytes);
 
 // Assets: directory that AAssetManager_* reads ("assets/" of the APK, unpacked).
 // Default from env ANDROID_ASSET_DIR, else "./assets".

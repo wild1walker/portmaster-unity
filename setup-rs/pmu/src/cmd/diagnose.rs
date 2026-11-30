@@ -459,7 +459,9 @@ mod tests {
         // (a clean run's lines, the G350's pong of 2026-11-29 among them: a normal quit is no crash)
         m.scan_text(
             "run.log",
-            "I/Unity: Loading scene 1\n[host] UA_FPS: 60.0 fps p50 16.6 p90 16.9\n[fj 4097675] up: UnityMain thread exits after 2771 frames\n[host] Unity stopped\nexit 0\n",
+            "I/Unity: Loading scene 1\n[host] UA_FPS: 60.0 fps p50 16.6 p90 16.9\n[fj 4097675] up: UnityMain thread exits after 2771 frames\n[host] Unity stopped\nexit 0\n\
+             W/Unity(51): The referenced script on this Behaviour is missing!\n(Filename:  Line: 1515)\n[media] codec: OMX.google.vp8.decoder for video/x-vnd.on2.vp8\n\
+             [fj 456947] up: getSystemService(\"location\") -> null\nnote: this(1)\n",
         );
         assert_eq!(m.matched(), 0);
         assert!(m.report().is_empty());

@@ -63,7 +63,7 @@ inputs did not change and goes on from the one that failed):
 
 ```sh
 PM_7ZZ=<7zzs.aarch64> PMU_ENV=PM_7ZZ pmu port auto <game> --name <name> --out <port repo> \
-  --donors donors [--device g350 --who <you>] [--answers "ID=value ..."] [--emu-secs 300]
+  --donors donors [--device g350 --who <you>] [--answers "ID=value ..."] [--emu-secs 300] [--secs 60] [--pic F,F,...]
 ```
 
 Known fixes are made on the way: when the rehearsal's or the device's logs match a
@@ -179,7 +179,12 @@ pmu test work/<name>/roms/ports/<name> --device g350 --who <you> [--variant B:UA
 EmulationStation's own launch, muOS in its game mode, Knulli with EmulationStation stopped; silent),
 puts back what it changed and deletes the copy. Each run records the picture (against the first A
 run's: a run whose picture differs is dropped), the `[fps]` windows, each thread's CPU, memory,
-temperatures and the log's known failures. Done: exit 0 and the summary table: one row per variant
+temperatures and the log's known failures. The picture of a game with no replay of its own (no `--shots`,
+`--shots-glob`): ua_host's `UA_PIC` fixes the game's clock until frames 300, 600 and 900 are shown and saved
+(`--pic F,...`), then lets it go and the timed part starts; spots where the A runs themselves differ (a video,
+particles) are masked, a shot they mostly differ in is "unstable" and not compared. Every frame over 50 ms
+gets its cause from ua_host's `[hitch]` line (GC, scene load, shader compile, file I/O, log writes, main or
+render thread work, a wait): the summary's `stutters:` line per variant, `--full` each one. Done: exit 0 and the summary table: one row per variant
 (fps, p50, p90, frames over 50 ms, memory, temperature, top threads, picture, log), then the verdict
 against the panel's own refresh (read from the run: fps within 1 %, p90 under 1.08 frame periods, at
 least period + 1.5 ms, 0 frames over 50 ms; on the G350 that is the 60 fps bar); `--full` adds every run. The files stay in `--out` (`summary.txt`,

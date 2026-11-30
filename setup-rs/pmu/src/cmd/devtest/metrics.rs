@@ -1,6 +1,7 @@
 //! What one run recorded, read back from run.sh's files: the [fps] windows (UA_FPS=5), the samples
-//! (temperatures, memory, CPU clock), each thread's CPU over the measured window, and the log's scan
-//! against docs/compat/symptoms.toml.
+//! (temperatures, memory, CPU clock), each thread's CPU over the measured window, the log's scan
+//! against docs/compat/symptoms.toml, and each frame over 50 ms with what happened at it (ua_host's
+//! `[hitch]` lines: frames.c's hitch causes) and the cause that explains it best.
 use std::collections::HashMap;
 
 /// One `[fps]` line of frames.c.
@@ -62,6 +63,123 @@ pub struct RunStats {
     pub ended: String,
     /// the panel's refresh (Hz): measured from the flips, else the display's mode; None: not logged
     pub refresh_hz: Option<f64>,
+    /// the frames over 50 ms in the measured window, with their causes
+    pub hitches: Vec<Hitch>,
+}
+
+/// One `[hitch]` line of frames.c: a frame over 50 ms and what changed over its last two frames.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Hitch {
+    pub ms: f64,
+    pub at_s: f64,
+    pub frame: u64,
+    /// the last two frames' length, and UnityMain's and the render thread's CPU in them (ms; -1 unknown)
+    pub span_ms: f64,
+    pub main_ms: f64,
+    pub render_ms: f64,
+    pub gc: u32,
+    pub log_msgs: u32,
+    pub log_kb: u32,
+    pub shaders: u32,
+    pub shader_ms: f64,
+    pub scene_before_s: Option<f64>,
+    pub disk_mb: f64,
+    pub major: u32,
+    pub minor: u32,
+    pub preempted: u32,
+    /// what the game logged in those frames that names a cause (a scene's unload, stack traces)
+    pub log_hint: String,
+    /// the cause that explains it best (`cause()`)
+    pub cause: String,
+}
+
+/// `[hitch] 87.3 ms at 25.6 s (frame 1530); last 2 frames 104 ms: main 80 ms cpu, render 5 ms cpu, gc 1, log 14 msgs 12 KB,
+/// shaders 2 / 38 ms, scene load 0.40 s before, disk 2.1 MB, faults 3 major / 1200 minor, preempted 5`
+pub fn parse_hitch(line: &str) -> Option<Hitch> {
+    let l = &line[line.find("[hitch] ")? + 8..];
+    let ms: f64 = l.split_whitespace().next()?.parse().ok()?;
+    let at_s = num_after(l, " ms at")?;
+    let mut h = Hitch { ms, at_s, main_ms: -1.0, render_ms: -1.0, span_ms: -1.0, ..Default::default() };
+    h.frame = num_after(l, "(frame").unwrap_or(0.0) as u64;
+    if let Some(i) = l.find("; last 2 frames") {
+        let c = &l[i..];
+        h.span_ms = num_after(c, "last 2 frames").unwrap_or(-1.0);
+        h.main_ms = num_after(c, "main").unwrap_or(-1.0);
+        h.render_ms = num_after(c, "render").unwrap_or(-1.0);
+        h.gc = num_after(c, ", gc").or_else(|| num_after(c, ", gc~")).unwrap_or(0.0) as u32;
+        if let Some(j) = c.find(", gc~") {
+            h.gc = num_after(&c[j..], "gc~").unwrap_or(0.0) as u32;
+        }
+        h.log_msgs = num_after(c, ", log").unwrap_or(0.0) as u32;
+        h.log_kb = num_after(c, "msgs").unwrap_or(0.0) as u32;
+        h.shaders = num_after(c, ", shaders").unwrap_or(0.0) as u32;
+        h.shader_ms = c.find(", shaders").and_then(|j| num_after(&c[j..], "/")).unwrap_or(0.0);
+        h.scene_before_s = num_after(c, ", scene load");
+        h.disk_mb = num_after(c, ", disk").unwrap_or(0.0);
+        h.major = num_after(c, ", faults").unwrap_or(0.0) as u32;
+        h.minor = c.find(", faults").and_then(|j| num_after(&c[j..], "major /")).unwrap_or(0.0) as u32;
+        h.preempted = num_after(c, ", preempted").unwrap_or(0.0) as u32;
+    }
+    Some(h)
+}
+
+/// The hitch's cause, the first that holds: shader programs built in it (a third of the frame or more), a garbage
+/// collection, a scene load (one started within 2 s, or Unity's unload of the last scene's assets logged), reads
+/// from storage (1 MB or more, or 20 major faults), log writes (3 or more messages with stack traces, or 8 KB),
+/// the main thread busy (60 % of the two frames), the render thread busy, other processes taking the CPU (5 or
+/// more preemptions), else a wait (the GPU, vsync, a lock or sleep: nothing counted ran).
+pub fn cause(h: &Hitch) -> String {
+    let span = if h.span_ms > 0.0 { h.span_ms } else { h.ms };
+    if h.shaders > 0 && h.shader_ms >= h.ms / 3.0 {
+        return format!("shader compile ({} programs, {:.0} ms)", h.shaders, h.shader_ms);
+    }
+    if h.gc > 0 {
+        return "GC (a garbage collection)".into();
+    }
+    if h.scene_before_s.is_some() || h.log_hint.contains("unload") {
+        return "scene load".into();
+    }
+    if h.disk_mb >= 1.0 || h.major >= 20 {
+        return format!("file I/O ({:.1} MB read, {} major faults)", h.disk_mb, h.major);
+    }
+    if (h.log_msgs >= 3 && h.log_hint.contains("stack")) || h.log_kb >= 8 {
+        return format!("log writes ({} messages, {} KB)", h.log_msgs, h.log_kb);
+    }
+    if h.main_ms >= 0.6 * span {
+        return format!("main thread work ({:.0} of {:.0} ms on a CPU: UA_HITCH_TRACE=50 names it)", h.main_ms, span);
+    }
+    if h.render_ms >= 0.6 * span {
+        return format!("render thread work ({:.0} of {:.0} ms)", h.render_ms, span);
+    }
+    if h.preempted >= 5 {
+        return format!("CPU taken by other threads or processes ({} preemptions)", h.preempted);
+    }
+    if h.main_ms < 0.0 {
+        return "unknown (no hitch causes in this ua_host)".into();
+    }
+    "waiting (the GPU, vsync, a lock or a sleep: little ran)".into()
+}
+
+/// What the game logged just before a `[hitch]` line (its `log_msgs` Android log messages) that names a cause.
+fn log_hint(before: &[&str], msgs: u32) -> String {
+    let mut hint = Vec::new();
+    let mut seen = 0;
+    for l in before.iter().rev().take(400) {
+        let is_msg = l.len() > 2 && l.as_bytes()[1] == b'/' && l.contains("): ");
+        if l.contains("(Filename:") && !hint.contains(&"stack") {
+            hint.push("stack");
+        }
+        if (l.contains("UnloadTime") || l.contains("Unloading") && l.contains("nused")) && !hint.contains(&"unload") {
+            hint.push("unload");
+        }
+        if is_msg {
+            seen += 1;
+            if seen >= msgs {
+                break;
+            }
+        }
+    }
+    hint.join(",")
 }
 
 fn median(v: &mut [f64]) -> f64 {
@@ -105,9 +223,31 @@ pub fn refresh_hz(log: &str) -> Option<f64> {
         .filter(|h| *h > 20.0 && *h < 250.0)
 }
 
+/// The log line where UA_PIC's fixed clock was let go (frames.c / lockstep.c), if the run had one.
+pub fn let_go_line(log: &str) -> Option<usize> {
+    log.lines().position(|l| l.starts_with("[picture] ") && l.contains("let go after"))
+}
+
 pub fn stats(log: &str, samp: &str, thr: &str, from_s: f64) -> RunStats {
     let mut st = RunStats { mem_min_mb: -1, rss_max_mb: -1, ..Default::default() };
-    let w: Vec<FpsWindow> = log.lines().filter_map(parse_fps).filter(|w| w.at_s >= from_s).collect();
+    // (a run with UA_PIC: only the windows after the one the fixed clock was let go in)
+    let lines: Vec<&str> = log.lines().collect();
+    let first = match let_go_line(log) {
+        Some(i) => lines.iter().enumerate().skip(i).find(|(_, l)| parse_fps(l).is_some()).map(|(j, _)| j + 1).unwrap_or(lines.len()),
+        None => 0,
+    };
+    let w: Vec<FpsWindow> = lines[first..].iter().filter_map(|l| parse_fps(l)).filter(|w| w.at_s >= from_s).collect();
+    // (the frames over 50 ms the windows count: from the first window's start on)
+    let w_start = w.first().map(|x| x.at_s - if x.fps > 0.0 { x.frames as f64 / x.fps } else { 0.0 }).unwrap_or(f64::INFINITY);
+    for (i, l) in lines.iter().enumerate().skip(first) {
+        if let Some(mut h) = parse_hitch(l) {
+            if h.at_s > w_start {
+                h.log_hint = log_hint(&lines[..i], h.log_msgs);
+                h.cause = cause(&h);
+                st.hitches.push(h);
+            }
+        }
+    }
     st.windows = w.len();
     if !w.is_empty() {
         let frames: u32 = w.iter().map(|x| x.frames).sum();
@@ -247,6 +387,48 @@ mod tests {
         assert_eq!(refresh_hz(paced), Some(60.0));
         let let_go = format!("{paced}[fbdev] flips no longer paced (refresh 107.4 Hz)\n[fbdev] refresh 107.50 Hz measured from the flips\n");
         assert_eq!(refresh_hz(&let_go), Some(107.5));
+    }
+
+    #[test]
+    fn hitch_lines_and_causes() {
+        let h = parse_hitch("[hitch] 87.3 ms at 25.6 s (frame 1530); last 2 frames 104 ms: main 80 ms cpu, render 5 ms cpu, gc 1, log 14 msgs 12 KB, shaders 2 / 38 ms, scene load 0.40 s before, disk 2.1 MB, faults 3 major / 1200 minor, preempted 5").unwrap();
+        assert_eq!((h.ms, h.at_s, h.frame, h.span_ms, h.main_ms, h.render_ms), (87.3, 25.6, 1530, 104.0, 80.0, 5.0));
+        assert_eq!((h.gc, h.log_msgs, h.log_kb, h.shaders, h.shader_ms), (1, 14, 12, 2, 38.0));
+        assert_eq!((h.scene_before_s, h.disk_mb, h.major, h.minor, h.preempted), (Some(0.4), 2.1, 3, 1200, 5));
+        assert!(cause(&h).starts_with("shader compile (2 programs, 38 ms)"));
+        // (the old line, no causes; an IL2CPP heap's shrink)
+        let old = parse_hitch("[hitch] 149.2 ms at 25.6 s").unwrap();
+        assert_eq!((old.ms, old.at_s, old.main_ms), (149.2, 25.6, -1.0));
+        assert!(cause(&old).starts_with("unknown"));
+        let g = parse_hitch("[hitch] 60.0 ms at 3.0 s (frame 9); last 2 frames 77 ms: main 70 ms cpu, render 4 ms cpu, gc~ 1").unwrap();
+        assert_eq!(g.gc, 1);
+        assert_eq!(cause(&g), "GC (a garbage collection)");
+        let mk = |rest: &str| parse_hitch(&format!("[hitch] 60.0 ms at 3.0 s (frame 9); last 2 frames 80 ms: {rest}")).unwrap();
+        assert_eq!(cause(&mk("main 70 ms cpu, render 4 ms cpu, scene load 0.30 s before")), "scene load");
+        assert!(cause(&mk("main 10 ms cpu, render 4 ms cpu, disk 3.0 MB")).starts_with("file I/O"));
+        assert!(cause(&mk("main 70 ms cpu, render 4 ms cpu")).starts_with("main thread work (70 of 80 ms"));
+        assert!(cause(&mk("main 10 ms cpu, render 60 ms cpu")).starts_with("render thread work"));
+        assert!(cause(&mk("main 10 ms cpu, render 4 ms cpu, preempted 9")).starts_with("CPU taken"));
+        assert!(cause(&mk("main 10 ms cpu, render 4 ms cpu")).starts_with("waiting"));
+        let mut lg = mk("main 70 ms cpu, render 4 ms cpu, log 4 msgs 3 KB");
+        lg.log_hint = "stack".into();
+        assert!(cause(&lg).starts_with("log writes (4 messages"));
+        // (the game's lines before the hitch: Unity's unload after a scene load)
+        let before = ["I/Unity(1): x", "I/Unity(1): Unloading 4 unused Assets to reduce memory usage. Loaded Objects now: 900.", "I/Unity(1): UnloadTime: 3.1 ms"];
+        assert_eq!(log_hint(&before, 2), "unload");
+    }
+
+    #[test]
+    fn picture_runs_time_after_letting_go() {
+        let w = |at: u32| format!("[fps] 60.0 fps, frame 16.7 avg / 18.0 p99 / 20.0 worst ms, late 0 hitch 0, gc 0 heap 30 MB (300 frames, 1200 total, {at} s) rss 200 MB, p50 16.6 p90 16.9 ms");
+        let slow = "[fps] 20.0 fps, frame 50.0 avg / 90.0 p99 / 99.0 worst ms, late 90 hitch 9, gc 0 heap 30 MB (100 frames, 400 total, 25 s) rss 200 MB, p50 50.0 p90 80.0 ms";
+        let log = format!("{}\n{slow}\n[hitch] 99.0 ms at 24.0 s\n[picture] frame 930: the fixed clock let go after 22.0 s (0 ms waited ...)\n{}\n[hitch] 70.0 ms at 31.0 s (frame 1300); last 2 frames 90 ms: main 80 ms cpu, render 3 ms cpu\n{}\n{}\n", w(20), w(30), w(35), w(40));
+        let s = stats(&log, "", "", 20.0);
+        // (the 20 s window and the slow one before letting go out; the one it was let go in out too)
+        assert_eq!(s.windows, 2);
+        assert_eq!(s.hitches.len(), 1);
+        assert_eq!((s.hitches[0].at_s, s.hitches[0].cause.starts_with("main thread work")), (31.0, true));
+        assert!(let_go_line(&log).is_some() && let_go_line("x\n").is_none());
     }
 
     #[test]

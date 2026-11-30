@@ -59,6 +59,8 @@ static void test_log(void)
     int saved = dup(2);
     dup2(fd, 2);
     android_log_set_min_priority(3 /* DEBUG */);
+    unsigned long m0, b0, m1, b1;
+    android_log_stats(&m0, &b0);
     __android_log_print(4, "Unity", "hello %d %s", 42, "world");
     __android_log_print(2, "Unity", "verbose is filtered");
     __android_log_write(6, "Mono", "error line\n");
@@ -67,6 +69,9 @@ static void test_log(void)
     memset(big, 'x', sizeof big - 1);
     big[sizeof big - 1] = 0;
     __android_log_print(3, "Big", "%s|end", big);
+    android_log_stats(&m1, &b1);
+    // (the counts the frame statistics' hitch causes read: messages written and their tag and text bytes; the filtered one not)
+    CHECK(m1 - m0 == 4 && b1 - b0 == 5 + strlen("hello 42 world") + 4 + strlen("error line") + 4 + strlen("warn 1.50") + 3 + (sizeof big - 1) + 4);
     fflush(stderr);
     dup2(saved, 2);
     close(saved);
