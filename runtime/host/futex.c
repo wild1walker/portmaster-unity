@@ -20,6 +20,16 @@
 //                        watch (e.g. UnityGfxDeviceW: the render thread, out of commands, waits for
 //                        the main thread's next ones); every other wait sleeps at once, still counted
 //                        as a kernel waiter, so the skipped wakes stay exact
+//   UA_FUTEX_SKIP=1      no watching: only the wakes with no thread asleep in the kernel on their word
+//                        are left out (Baselib marks a lane asleep before its own short spin, so most
+//                        of its wakes find the worker still awake: Hollow Knight's UnityMain and render
+//                        thread make ~3,400 and ~4,900 FUTEX_WAKEs a second, 78 - 81 % of them waking
+//                        nobody). Needs no timer (the G350 too). Only wakes libunity makes on words only
+//                        libunity waits on through this wrapper (a slot made by such a wait, no other
+//                        library's wait on it) are left out; any requeue, wake-op or PI operation seen
+//                        switches it off for the rest of the run. test_futex's stress mode is its proof
+//                        (a litmus test of the fences, then producers, consumers, timed waits and signals;
+//                        a lost wake-up stalls a word and fails: a skip made one waiter too eager fails in 3 s)
 //
 // The wake is left out only when no thread waits in the kernel on that word. Each wait that is
 // about to sleep registers in a table (by address): it increments the word's count, issues a
@@ -54,7 +64,7 @@
 // the loader's (hybris_compat.c); absent in the unit test
 void bionic_sem_stats(unsigned long long *spun, unsigned long long *slept) __attribute__((weak));
 
-static int g_stats_s, g_spin_us;
+static int g_stats_s, g_spin_us, g_skip;   // g_skip: kernel waiters counted per word, wakes with none left out
 static uint64_t g_spin_ticks, g_freq;
 
 // --- the ARM generic timer's virtual counter (../loader/armtimer.h: probed once at start); where user space
@@ -74,9 +84,31 @@ static inline uint64_t ticks(void)
 
 // --- kernel waiters per futex word
 #define TABLE 2048                // power of two; slots are never freed (Baselib's words live as long as the engine)
-struct slot { _Atomic(uintptr_t) addr; atomic_int kernel; };
+struct slot { _Atomic(uintptr_t) addr; atomic_int kernel; atomic_int foreign; };
 static struct slot g_table[TABLE];
 static atomic_int g_untracked;    // kernel waits without a slot, other futex operations waiting: no skipping
+static atomic_int g_noskip;       // a requeue, wake-op or PI operation went through the wrapper: no skipping from then on
+
+// UA_FUTEX_SKIP leaves out only wakes that libunity makes on words only libunity waits on through this wrapper
+// (Baselib's lanes, semaphores and events): a word some other library waits on, or one never waited on through the
+// wrapper (no slot), keeps every wake, since a waiter this wrapper does not see could be asleep on it. The caller is
+// told by its return address (relayout's copies count as the library they came from: the loader's so_module_at).
+const char *so_module_at(const void *addr, uintptr_t *bias) __attribute__((weak));
+#define RCACHE 64
+static struct { _Atomic(uintptr_t) ret; atomic_int ok; } g_rcache[RCACHE];
+static int from_libunity(const void *ret)
+{
+    if (!so_module_at) return 1;                       // (futex.c's own unit test: no loader, every caller counts)
+    uintptr_t r = (uintptr_t)ret;
+    unsigned h = (unsigned)((r >> 2) * 2654435761u) % RCACHE;
+    if (atomic_load_explicit(&g_rcache[h].ret, memory_order_acquire) == r) return atomic_load_explicit(&g_rcache[h].ok, memory_order_relaxed);
+    const char *m = so_module_at(ret, NULL);
+    int ok = m && strstr(m, "libunity.so") != NULL;
+    atomic_store_explicit(&g_rcache[h].ret, 0, memory_order_relaxed);
+    atomic_store_explicit(&g_rcache[h].ok, ok, memory_order_relaxed);
+    atomic_store_explicit(&g_rcache[h].ret, r, memory_order_release);
+    return ok;
+}
 
 static struct slot *slot_for(uintptr_t a, int make)
 {
@@ -180,6 +212,7 @@ static void log_stats(uint64_t now)
                     sw ? (c.swake_ticks - l->swake_ticks) * us / sw : 0.0, swaits / secs,
                     (c.swait_ticks - l->swait_ticks) * us / 1000 / secs);
         }
+        if (g_skip && !g_spin_us) fprintf(stderr, "; %.0f/s wakes left out (no kernel waiter)", skipped / secs);
         if (!g_spin_us) fputc('\n', stderr);
         if (g_spin_us)
             fprintf(stderr, ", spin: %.0f/s waits ended in user space (%.2f ms/s watching), %.0f/s wakes skipped\n",
@@ -233,7 +266,7 @@ static int watches(void)
 }
 
 // --- the wrapper
-static long futex_wait(long nr, int *addr, long op, long val, long a4, long a5, long a6)
+static long futex_wait(long nr, int *addr, long op, long val, long a4, long a5, long a6, const void *ret)
 {
     struct tstat *s = g_stats_s ? me() : NULL;
     uint64_t t0 = s || g_spin_us ? ticks() : 0;
@@ -250,8 +283,9 @@ static long futex_wait(long nr, int *addr, long op, long val, long a4, long a5, 
             if (ticks() >= end) break;
         }
     }
-    struct slot *sl = g_spin_us ? slot_for((uintptr_t)addr, 1) : NULL;
-    if (g_spin_us) {
+    struct slot *sl = g_skip ? slot_for((uintptr_t)addr, 1) : NULL;
+    if (sl && !from_libunity(ret) && !atomic_load_explicit(&sl->foreign, memory_order_relaxed)) atomic_store(&sl->foreign, 1);
+    if (g_skip) {
         // register as a kernel waiter, then re-read the word, both seq_cst: this load and the waker's
         // seq_cst-fenced read of the count are a store-buffering pair that the fences forbid both
         // sides of, so a wake cannot be skipped between here and the sleep. If the word already
@@ -269,7 +303,7 @@ static long futex_wait(long nr, int *addr, long op, long val, long a4, long a5, 
     if (s && g_spin_us) s->spin_ticks += t1 - t0;
     long r = syscall(nr, addr, op, val, a4, a5, a6);
     int e = errno;
-    if (g_spin_us) {
+    if (g_skip) {
         if (sl) atomic_fetch_sub(&sl->kernel, 1); else atomic_fetch_sub(&g_untracked, 1);
     }
     if (s) {
@@ -283,13 +317,18 @@ static long futex_wait(long nr, int *addr, long op, long val, long a4, long a5, 
     return r;
 }
 
-static long futex_wake(long nr, int *addr, long op, long val, long a4, long a5, long a6)
+static long futex_wake(long nr, int *addr, long op, long val, long a4, long a5, long a6, const void *ret)
 {
     struct tstat *s = g_stats_s ? me() : NULL;
-    if (g_spin_us) {
-        atomic_thread_fence(memory_order_seq_cst);          // the caller's store to the word, then the counts
+    if (g_skip && !atomic_load_explicit(&g_noskip, memory_order_relaxed) && from_libunity(ret)) {
+        // The store-buffering pair: the waiter makes its count (seq_cst RMW), a seq_cst fence, then re-reads the word
+        // (seq_cst) and sleeps only if it is unchanged; the waker's caller stored to the word, then this seq_cst fence,
+        // then the slot and count reads. With full barriers on both sides at least one sees the other's store: either
+        // the count here is non-zero (the wake goes to the kernel) or the waiter's re-read sees the new word and it
+        // never sleeps. A slot made concurrently is published before its count is raised, so the same pair covers it.
+        atomic_thread_fence(memory_order_seq_cst);
         struct slot *sl = slot_for((uintptr_t)addr, 0);
-        if (!atomic_load(&g_untracked) && (!sl || !atomic_load(&sl->kernel))) {
+        if (sl && !atomic_load(&g_untracked) && !atomic_load(&sl->foreign) && !atomic_load(&sl->kernel)) {
             if (s) { s->wakes_skipped++; maybe_log(ticks()); }
             return 0;                                      // nobody to wake in the kernel
         }
@@ -333,11 +372,20 @@ void ua_futex_note_sem_wait(uint64_t t0, uint64_t t1)
 static long w_syscall(long nr, long a1, long a2, long a3, long a4, long a5, long a6)
 {
     if (nr == NR_FUTEX || nr == NR_FUTEX64) {
+        const void *ret = __builtin_return_address(0);
         int cmd = (int)a2 & FUTEX_CMD_MASK;
-        if (cmd == FUTEX_WAIT) return futex_wait(nr, (int *)a1, a2, a3, a4, a5, a6);
-        if (cmd == FUTEX_WAKE) return futex_wake(nr, (int *)a1, a2, a3, a4, a5, a6);
+        if (cmd == FUTEX_WAIT) return futex_wait(nr, (int *)a1, a2, a3, a4, a5, a6, ret);
+        if (cmd == FUTEX_WAKE) return futex_wake(nr, (int *)a1, a2, a3, a4, a5, a6, ret);
         if (g_stats_s) me()->other++;
-        if (g_spin_us && (cmd == FUTEX_WAIT_BITSET || cmd == FUTEX_LOCK_PI || cmd == FUTEX_WAIT_REQUEUE_PI
+        if (g_skip && (cmd == FUTEX_REQUEUE || cmd == FUTEX_CMP_REQUEUE || cmd == FUTEX_WAKE_OP || cmd == FUTEX_LOCK_PI ||
+                       cmd == FUTEX_UNLOCK_PI || cmd == FUTEX_TRYLOCK_PI || cmd == FUTEX_WAIT_REQUEUE_PI || cmd == FUTEX_CMP_REQUEUE_PI
+#ifdef FUTEX_LOCK_PI2
+                       || cmd == FUTEX_LOCK_PI2
+#endif
+                       ) && !atomic_exchange(&g_noskip, 1))
+            // (a requeue moves kernel waiters to a word whose count does not have them: no skipping from here on)
+            fprintf(stderr, "[futex] futex operation %d seen: wakes are no longer left out\n", cmd);
+        if (g_skip && (cmd == FUTEX_WAIT_BITSET || cmd == FUTEX_LOCK_PI || cmd == FUTEX_WAIT_REQUEUE_PI
 #ifdef FUTEX_LOCK_PI2
                           || cmd == FUTEX_LOCK_PI2
 #endif
@@ -357,28 +405,32 @@ static so_shim g_shims[2];
 
 const so_shim *futex_table(void)
 {
-    const char *st = getenv("UA_FUTEX_STATS"), *sp = getenv("UA_FUTEX_SPIN");
+    const char *st = getenv("UA_FUTEX_STATS"), *sp = getenv("UA_FUTEX_SPIN"), *sk = getenv("UA_FUTEX_SKIP");
     g_stats_s = st && *st ? atoi(st) : 0;
     g_spin_us = sp && *sp ? atoi(sp) : 0;
     if (g_stats_s < 0) g_stats_s = 0;
     if (g_spin_us < 0) g_spin_us = 0;
     if (g_spin_us > 1000) g_spin_us = 1000;
+    int skip_only = sk && !strcmp(sk, "1");
     memset(g_shims, 0, sizeof g_shims);
-    if (!g_stats_s && !g_spin_us) return g_shims;          // nothing wrapped
+    if (!g_stats_s && !g_spin_us && !skip_only) return g_shims;   // nothing wrapped
     g_freq = armtimer_probe();
     if (!g_freq) {
         if (g_spin_us) fprintf(stderr, "[futex] the ARM generic timer cannot be read from user space: UA_FUTEX_SPIN off\n");
         g_spin_us = 0;
-        if (!g_stats_s) return g_shims;
-        g_mono = 1;
-        g_freq = 1000000000u;
-        fprintf(stderr, "[futex] UA_FUTEX_STATS: no timer counter readable here: timed with the monotonic clock (a system call)\n");
+        if (g_stats_s) {
+            g_mono = 1;
+            g_freq = 1000000000u;
+            fprintf(stderr, "[futex] UA_FUTEX_STATS: no timer counter readable here: timed with the monotonic clock (a system call)\n");
+        } else if (!skip_only) return g_shims;
+        else g_freq = 1000000000u, g_mono = 1;              // (skipping needs no clock; the log's own pacing uses it)
     }
+    g_skip = g_spin_us || skip_only;
     g_spin_ticks = g_freq * (uint64_t)g_spin_us / 1000000u;
     atomic_store(&g_next_log, ticks() + (uint64_t)(g_stats_s ? g_stats_s : 1) * g_freq);
     g_shims[0] = (so_shim){ "syscall", (void *)w_syscall };
-    fprintf(stderr, "[futex] the Android libraries' futex calls go through futex.c:%s%s\n",
-            g_stats_s ? " stats" : "", g_spin_us ? " user-space waits" : "");
+    fprintf(stderr, "[futex] the Android libraries' futex calls go through futex.c:%s%s%s\n",
+            g_stats_s ? " stats" : "", g_spin_us ? " user-space waits" : "", g_skip ? " wakes with no kernel waiter left out" : "");
     const char *th = getenv("UA_FUTEX_SPIN_THREADS");
     g_spin_threads = th && *th ? th : NULL;
     if (g_spin_us) fprintf(stderr, "[futex] UA_FUTEX_SPIN: waits watch their word %d us before sleeping%s%s\n", g_spin_us,
