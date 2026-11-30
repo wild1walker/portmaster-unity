@@ -211,8 +211,8 @@ the frames presented before Unity's `Time.frameCount` starts differ between runs
 before each shot until every frame given is shown). The baseline masks stay for what the clock cannot reach (a video,
 particles); on these three nothing needed one.
 
-`UA_PIC` (like `UA_LOCKSTEP*` and `UA_FRAME_HASH*`) fixes the game's clock and seeds its `Random`, so it never reaches a
-player: only `pmu test`'s run.sh sets it, for one run; `port new` refuses it in `[runtime*]` and in a question's `env`,
+`UA_PIC` (like `UA_LOCKSTEP*`, `UA_FRAME_HASH*` and `UA_INPUT_MONKEY*`) fixes the game's clock and seeds its `Random`
+(or presses the pad), so it never reaches a player: only `pmu test`'s run.sh sets it, for one run; `port new` refuses it in `[runtime*]` and in a question's `env`,
 `port package` refuses a port folder whose port.env, answers.env or launcher sets one, every launcher template unsets
 them after sourcing port.env and answers.env, and `port auto`'s `apply` refuses one (crates/port config.rs
 `TEST_ONLY_ENV`; tests: port's `check_switches_never_in_a_port`, pmu's `auto_rows_apply_parse`).
@@ -228,15 +228,28 @@ port auto reported it "still in the log" after its fix: it now matches the scrip
 
 muOS (RG34XX-SP), two 150 s runs: the fixed clock let go at the game's frame 2130 (48 s after the start: about 15 s of
 start-up and load, the intro video, the title), then **60.0 fps, 0 frames over 50 ms** at the title in both runs;
-p50 18.5, p90 20.1 ms: ua_host paces the flips at 60 on that panel (`flips paced at 60.0 fps (refresh 69.8 Hz)`), so a
-frame shows for one or two panel periods, and the verdict now allows one panel period of jitter for paced flips
-(it said "below" before). The stutters before the let-go, as `[hitch]` names them: the first scene's load 5.0 s (main
+p50 18.5, p90 20.1 ms: ua_host paces the flips at 60 on that panel, so a frame shows for one or two panel periods, and the
+verdict now allows one panel period of jitter for paced flips (it said "below" before). Which panel rate: muOS drives
+the RG34XX-SP's panel at 107.5 Hz (sunxi's `/sys/class/disp/disp/attr/sys` says `fps:107.5`; its mode's timings say
+59.968; Knulli runs the same panel at 59.8: the firmware's display setting, not the handheld). The paced line's
+`refresh 69.8 Hz` was ua_host's running mean of the flips, still on its way down from the mode's 60 when pacing began;
+it now logs the 10th percentile of the last 64 back-to-back flips (a flip is never sooner than one refresh). pmu test
+reads the rate from each run's own log: the paced line's rate for the frame rate and its `refresh` for the jitter,
+else `refresh <Hz> measured from the flips`, else the mode's. The stutters before the let-go, as `[hitch]` names them: the first scene's load 5.0 s (main
 3.8 s on a CPU, a collection, 15 programs linked in 418 ms, 5.9 MB read), the video's start 92-129 ms (shaders 51-56 ms,
 render thread), 118 ms in the video (main 29, render 41 ms: waiting, 91 preemptions: the decoder's threads), 82 ms at
 the title's start (main thread work 86 ms), and the picture check's own shots (120-131 ms each, in the warm-up).
 Picture: frame 600 (the intro video) differs between the A runs in 2.2 %, frames 1500 and 2100 (the title) in 18 %:
 the snowflakes and the swaying trees at its edges (particle systems' own random seeds, or an animation on unscaled
 time: what the fixed clock does not reach), masked; the logo, mountains, buttons and text are compared strictly.
+Found since in the emulated rig (two runs of the same install, shots at the game's frames 9000 and 10000, the title):
+libunity draws the C library's `rand()` (76 - 83 times by the title, `srand` 3 times), whose state the GL driver and
+SDL share: under `UA_PIC` the players' libraries now get a `rand`/`srand` of their own, seeded from `UA_LOCKSTEP_SEED`.
+That was not what moved the title: still 13 % differs, the snowflakes and the trees' sway, because the intro video
+plays on the real clock (the decoders' threads and the video's own timing), so the title scene starts at another of the
+game's frames each run and everything on it is that many frames on. The next step is the video on the frame clock
+under `UA_PIC` (its decoders waited for as the loading threads are, its clock the frame clock); until then a game with
+an intro video gets its fixed-frame shots masked there, or shots before the video.
 
 What still stands between it and the perfect bar: the G350 (its smoke test before: 57.4 fps, the hitches in the intro
 video, which VP8-decodes 1920x1080 slower than real time there: `this decoder cannot go faster`), and play itself: the

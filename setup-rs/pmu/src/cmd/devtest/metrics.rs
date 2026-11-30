@@ -53,6 +53,8 @@ pub struct RunStats {
     pub p90: f64,
     pub worst_p90: f64,
     pub over50: u32,
+    /// of over50, the frames in loads (`[hitch]` lines that is_load()), and their lengths (ms)
+    pub load_stalls: Vec<f64>,
     pub worst_ms: f64,
     pub mem_min_mb: i64,
     pub rss_max_mb: i64,
@@ -94,6 +96,14 @@ pub struct Hitch {
     pub log_hint: String,
     /// the cause that explains it best (`cause()`)
     pub cause: String,
+    /// a load's stall, not a stutter in play: a SceneManager.LoadScene(Async) within the 2 s before it (the scene's
+    /// first frames) or Unity's unload of the last scene's assets logged in its frames (`is_load()`)
+    pub load: bool,
+}
+
+/// Whether a hitch belongs to a load (counted apart from play: the perfect bar is 0 frames over 50 ms in play).
+pub fn is_load(h: &Hitch) -> bool {
+    h.scene_before_s.is_some() || h.log_hint.contains("unload")
 }
 
 /// `[hitch] 87.3 ms at 25.6 s (frame 1530); last 2 frames 104 ms: main 80 ms cpu, render 5 ms cpu, gc 1, log 14 msgs 12 KB,
@@ -165,6 +175,9 @@ pub fn cause(h: &Hitch) -> String {
 
 /// What the game logged just before a `[hitch]` line (its `log_msgs` Android log messages) that names a cause.
 fn log_hint(before: &[&str], msgs: u32) -> String {
+    if msgs == 0 {
+        return String::new();
+    }
     let mut hint = Vec::new();
     let mut seen = 0;
     for l in before.iter().rev().take(400) {
@@ -262,6 +275,10 @@ pub fn stats(log: &str, samp: &str, thr: &str, from_s: f64) -> RunStats {
             if h.at_s > w_start {
                 h.log_hint = log_hint(&lines[..i], h.log_msgs);
                 h.cause = cause(&h);
+                h.load = is_load(&h);
+                if h.load {
+                    st.load_stalls.push(h.ms);
+                }
                 st.hitches.push(h);
             }
         }
@@ -438,6 +455,18 @@ mod tests {
         // (the game's lines before the hitch: Unity's unload after a scene load)
         let before = ["I/Unity(1): x", "I/Unity(1): Unloading 4 unused Assets to reduce memory usage. Loaded Objects now: 900.", "I/Unity(1): UnloadTime: 3.1 ms"];
         assert_eq!(log_hint(&before, 2), "unload");
+    }
+
+    #[test]
+    fn loads_apart_from_play() {
+        let w = "[fps] 55.0 fps, frame 18.0 avg / 90.0 p99 / 120.0 worst ms, late 3 hitch 3, gc 0 heap 30 MB (275 frames, 1200 total, 25 s) rss 200 MB, p50 16.6 p90 17.0 ms";
+        let log = format!("[hitch] 120.0 ms at 21.0 s (frame 1000); last 2 frames 130 ms: main 100 ms cpu, render 3 ms cpu, scene load 0.30 s before\n\
+            I/Unity(1): UnloadTime: 3.1 ms\n[hitch] 70.0 ms at 22.0 s (frame 1010); last 2 frames 80 ms: main 70 ms cpu, render 3 ms cpu, log 1 msgs 1 KB\n\
+            [hitch] 60.0 ms at 24.0 s (frame 1100); last 2 frames 75 ms: main 70 ms cpu, render 3 ms cpu, gc 1\n{w}\n");
+        let s = stats(&log, "", "", 20.0);
+        assert_eq!(s.over50, 3);
+        assert_eq!(s.load_stalls, vec![120.0, 70.0]);
+        assert_eq!(s.hitches.iter().filter(|h| !h.load).count(), 1);
     }
 
     #[test]

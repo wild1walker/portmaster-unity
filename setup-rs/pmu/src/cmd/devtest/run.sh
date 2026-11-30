@@ -9,6 +9,7 @@
 #                (with PMU_PIC the window starts once UA_PIC's fixed clock is let go, pic.done, at <window> s or later)
 #   <name>-shot-<n>.ppm / <name>-<shots>  the run's pictures (shot.req, UA_FRAME_HASH_SHOTS, the game's own)
 #   <name>-pic-<frame>.ppm  UA_PIC's fixed-frame shots (PMU_PIC=<frame>,...: the game's clock fixed until they are taken)
+#   <name>-input.rec  PMU_RECORD: every input event of the run with the game's frame it reached the game in (UA_PIC_INPUT)
 #   <name>.end   written last, whatever happened (pmu test waits for it)
 # A memory watchdog stops the game (its own PID only) under 45 MB available. Nothing else is touched.
 R=$1; N=$2; SECS=${3:-60}; WIN=${4:-10}
@@ -24,6 +25,9 @@ set -a; [ -f "$G/port.env" ] && . "$G/port.env"; [ -f "$G/answers.env" ] && . "$
 [ -f "$R/env/$N.env" ] && while IFS= read -r kv; do [ -n "$kv" ] && export "$kv"; done < "$R/env/$N.env"
 export UA_FPS=5 SDL_AUDIODRIVER=dummy ANDROID_SLES_OUTPUT=none   # (silent whatever the variant says)
 [ -n "${PMU_PIC:-}" ] && export UA_PIC="$PMU_PIC" UA_PIC_DONE="$G/pic.done"
+# (the run's input recorded, stamped with the game's frames, or a record replayed: UA_PIC_INPUT)
+[ -n "${PMU_RECORD:-}" ] && export UA_PIC_INPUT="record:$O/$N-input.rec"
+[ -n "${PMU_REPLAY:-}" ] && export UA_PIC_INPUT="replay:$R/$PMU_REPLAY"
 { echo "[pmutest] $N start $(date +%T) secs $SECS window $WIN"; env | grep -E '^(UA_|SDL_|GC_|MONO_|ANDROID_)' | sort; } > "$O/$N.log"
 GL=$(ls /sys/class/devfreq/*/load 2>/dev/null | grep -iE 'gpu|mali|ff400000' | head -1)
 mem() { awk -v k="$1:" '$1 == k {print int($2 / 1024)}' "${2:-/proc/meminfo}"; }

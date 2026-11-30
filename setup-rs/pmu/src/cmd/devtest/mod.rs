@@ -50,8 +50,13 @@ pub struct Opts {
     pub shot_secs: Vec<u64>,
     pub shots_glob: Vec<String>,
     pub masks: Vec<picture::Mask>,
-    /// UA_PIC's fixed-frame shots (presented frames); empty: none
+    /// UA_PIC's fixed-frame shots (the game's frames); empty: none
     pub pic: Vec<u64>,
+    /// UA_INPUT_MONKEY's seed (and press interval): seeded presses into play, for soaks
+    pub monkey: Option<String>,
+    /// UA_PIC_INPUT: record every run's input (<run>-input.rec), or replay this record
+    pub record: bool,
+    pub replay: Option<String>,
     pub kbit: u32,
     pub full: bool,
     pub lock_wait: u64,
@@ -73,6 +78,9 @@ pub fn parse_args(args: &[String]) -> Result<Opts, String> {
         shots_glob: vec![],
         masks: vec![],
         pic: vec![],
+        monkey: None,
+        record: false,
+        replay: None,
         kbit: 32000,
         full: false,
         lock_wait: 4 * 3600,
@@ -90,6 +98,16 @@ pub fn parse_args(args: &[String]) -> Result<Opts, String> {
                 let v = val()?;
                 pic = Some(if v == "none" { vec![] } else { v.split(',').map(|x| x.trim().parse::<u64>().map_err(|_| format!("--pic: {x}"))).collect::<Result<_, _>>()? });
             }
+            "--monkey" => {
+                let v = val()?;
+                let (seed, every) = v.split_once(':').unwrap_or((&v, ""));
+                if seed.parse::<u32>().is_err() || (!every.is_empty() && every.parse::<f64>().map_or(true, |e| e < 0.05)) {
+                    return Err(format!("--monkey {v}: SEED[:SECONDS] (a number, and a press interval over 0.05 s)"));
+                }
+                o.monkey = Some(v);
+            }
+            "--record" => o.record = true,
+            "--replay" => o.replay = Some(val()?),
             "--device" => o.device = val()?,
             "--who" => o.who = val()?,
             "--out" => o.out = PathBuf::from(val()?),
@@ -141,6 +159,12 @@ pub fn parse_args(args: &[String]) -> Result<Opts, String> {
     }
     // (the game's own replay or pictures: theirs; else the fixed-frame shots any Unity game has)
     o.pic = pic.unwrap_or_else(|| if o.shot_secs.is_empty() && o.shots_glob.is_empty() { DEFAULT_PIC.to_vec() } else { vec![] });
+    if (o.record || o.replay.is_some()) && o.pic.is_empty() {
+        return Err("--record / --replay stamp the input with the game's frames under UA_PIC: not with --pic none, --shots or --shots-glob".into());
+    }
+    if o.record && o.replay.is_some() {
+        return Err("--record or --replay, not both".into());
+    }
     if o.out.as_os_str().is_empty() {
         o.out = PathBuf::from(format!("pmutest-{}-{}", o.device, Path::new(&o.game).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()));
     }
@@ -161,6 +185,15 @@ pub fn env_file(o: &Opts, v: &Variant) -> String {
     }
     if !o.pic.is_empty() {
         s += &format!("PMU_PIC={}\n", o.pic.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(","));
+    }
+    if let Some(m) = &o.monkey {
+        s += &format!("UA_INPUT_MONKEY={m}\nUA_INPUT_CLOCK=frames:60\n");
+    }
+    if o.record {
+        s += "PMU_RECORD=1\n";
+    }
+    if o.replay.is_some() {
+        s += "PMU_REPLAY=replay.rec\n";
     }
     s
 }
@@ -320,7 +353,8 @@ fn dir_mb(p: &Path) -> u64 {
 pub fn run(args: &[String]) -> ExitCode {
     let usage = "usage: pmu test <game folder> --device g350|muos|knulli [--variant NAME:VAR=v,...]... [--env VAR=v,...]\n\
                  [--secs 120] [--warmup 20] [--rounds 1] [--who NAME] [--out DIR] [--ua-host FILE] [--shots S,S] [--shots-glob GLOB]\n\
-                 [--mask NAME:x0,y0,x1,y1,maxdiff,maxpixels] [--pic F,F,...|none] [--kbit 32000] [--lock-wait S] [--brief|--full]";
+                 [--mask NAME:x0,y0,x1,y1,maxdiff,maxpixels] [--pic F,F,...|none] [--monkey SEED[:S]] [--record | --replay FILE]\n\
+                 [--kbit 32000] [--lock-wait S] [--brief|--full]";
     if args.iter().any(|a| a == "-h" || a == "--help") {
         println!("{usage}");
         return ExitCode::SUCCESS;
@@ -387,6 +421,11 @@ pub fn hold(o: &Opts) -> Result<bool, String> {
             d.ok(&format!("rm -rf {rq}/game && mv {rq}/{} {rq}/game", sh_quote(&base)), 60)?;
         }
         let mut files = vec![abs(&o.out.join("run.sh")), abs(&o.out.join("es.sh")), abs(&o.out.join("go.sh")), abs(&o.out.join("env"))];
+        if let Some(r) = &o.replay {
+            let tmp = o.out.join("replay.rec");
+            fs::copy(r, &tmp).map_err(|e| format!("--replay {r}: {e}"))?;
+            files.push(abs(&tmp));
+        }
         if let Some(h) = &o.ua_host {
             let tmp = o.out.join("ua_host");
             fs::copy(h, &tmp).map_err(|e| format!("{h}: {e}"))?;
@@ -650,6 +689,14 @@ mod tests {
         assert_eq!(parse_args(&args("x --device muos --pic 120,240")).unwrap().pic, vec![120, 240]);
         assert!(parse_args(&args("x --device muos --pic none")).unwrap().pic.is_empty());
         assert!(parse_args(&args("x --device muos --pic 1,x")).is_err());
+        // (input for soaks: the seeded monkey on the frame clock; a record of every run's input, or a replay of one)
+        let m = parse_args(&args("x --device muos --monkey 7:0.5 --record")).unwrap();
+        assert_eq!(env_file(&m, &m.variants[0]), "PMU_PIC=300,600,900\nUA_INPUT_MONKEY=7:0.5\nUA_INPUT_CLOCK=frames:60\nPMU_RECORD=1\n");
+        let r = parse_args(&args("x --device muos --replay /x/unsung.rec")).unwrap();
+        assert!(env_file(&r, &r.variants[0]).ends_with("PMU_REPLAY=replay.rec\n"));
+        for bad in ["--monkey x", "--monkey 7:0", "--record --pic none", "--record --replay /x/y", "--replay /x/y --shots 5"] {
+            assert!(parse_args(&args(&format!("x --device muos {bad}"))).is_err(), "{bad}");
+        }
     }
 
     #[test]

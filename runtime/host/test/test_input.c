@@ -5,6 +5,8 @@
 //   until they have, or 250 ms went by
 //   a press held longer is let go at once; a turn to the other direction is sent at once
 //   UA_DPAD_HOLD=0: no hold
+//   monkey   UA_INPUT_MONKEY=7 on the frame clock: presses within 20 s of frames, never Select; the same seed the
+//            same presses (input_test.sh runs it twice and compares the hashes)
 // Built and run by input_test.sh (aarch64, SDL 2.26).
 #include "../input.h"
 #include "../../jni/unityplayer.h"
@@ -42,7 +44,17 @@ void pointer_warp(double x, double y, int f) { (void)x; (void)y; (void)f; }
 void pointer_tick(void) {}
 int up_add_input_device(const struct up_input_device *d) { (void)d; return 1; }
 void up_remove_input_device(int id) { (void)id; }
-int up_inject_key(int id, int src, int a, int k, int r, int m) { (void)id; (void)src; (void)a; (void)k; (void)r; (void)m; return 1; }
+static unsigned long long key_hash = 1469598103934665603ull;
+static int keys, selects;
+int lockstep_pic_released(void) { return 1; }
+int up_inject_key(int id, int src, int a, int k, int r, int m)
+{
+    (void)id; (void)src; (void)r; (void)m;
+    keys++;
+    if (k == UP_KEYCODE_BUTTON_SELECT) selects++;
+    key_hash = (key_hash ^ (unsigned long long)(k * 4 + a) ^ (F << 20)) * 1099511628211ull;
+    return 1;
+}
 int up_inject_axes(int id, int src, int n, const int *axes, const float *v)
 {
     (void)id; (void)src;
@@ -58,7 +70,8 @@ static void frame(void) { F++; input_main_frame(); }
 
 int main(int argc, char **argv)
 {
-    int nohold = argc > 1 && !strcmp(argv[1], "nohold");
+    int nohold = argc > 1 && !strcmp(argv[1], "nohold"), monkey = argc > 1 && !strcmp(argv[1], "monkey");
+    if (monkey) { setenv("UA_INPUT_MONKEY", "7", 1); setenv("UA_INPUT_CLOCK", "frames:60", 1); }
     if (nohold) setenv("UA_DPAD_HOLD", "0", 1);
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
     if (SDL_Init(SDL_INIT_GAMECONTROLLER) != 0) { fprintf(stderr, "SDL: %s\n", SDL_GetError()); return 1; }
@@ -68,6 +81,13 @@ int main(int argc, char **argv)
     CHECK(input_init(640, 480) == 0);
     input_started();
     poll();
+    if (monkey) {
+        for (int i = 0; i < 1200; i++) { frame(); input_poll(); }
+        CHECK(keys > 20 && sends > 5 && selects == 0);
+        printf("monkey: %d keys, %d axis sends, hash %016llx\n", keys, sends, key_hash);
+        printf("%d checks, %d failures\n", checks, failures);
+        return failures != 0;
+    }
     const int R = SDL_CONTROLLER_BUTTON_DPAD_RIGHT, L = SDL_CONTROLLER_BUTTON_DPAD_LEFT;
 
     // a tap within one frame: down and up before the game drew a frame

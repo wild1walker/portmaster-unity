@@ -48,7 +48,11 @@
 //                     the last shot + 30; at the latest 3600 of UnityMain's frames after it), let go: the capture step back to 0, no holds or waits, and every clock
 //                     goes on from the virtual time at the real rate (no jump), so the rest of the run is timed as a
 //                     player has it. "[picture] ... let go" is logged and UA_PIC_DONE=<file> is created then.
-//                     UA_LOCKSTEP_CLOCK=0 with UA_LOCKSTEP_UNITY_CLOCK=0: the same shots on the real clock (a control)
+//                     UA_LOCKSTEP_CLOCK=0 with UA_LOCKSTEP_UNITY_CLOCK=0: the same shots on the real clock (a control).
+//                     UA_PIC_INPUT=record:<file>|replay:<file>: every input event (the pad's, scripted presses,
+//                     UA_INPUT_MONKEY's) held and given after a frame, written with the game's frame (Time.frameCount)
+//                     it reached the game in, or given at the same frames (the pad's own dropped), before and after
+//                     the let-go: a person or an agent records a way into a game's levels once, every test run replays it
 // Always (unless UA_HITCH_CAUSES=0): the internal call behind SceneManager.LoadScene(Async) is counted (and timed
 // from its last call) for the frame statistics' hitch causes (frames.c): lockstep_scene_loads().
 //
@@ -101,6 +105,7 @@ static int g_npic;
 static long g_pic_until;               // UnityMain's frame the fixed clock is let go at
 static char g_pic_done[512];
 static volatile int g_released;        // the fixed clock let go: clocks at the real rate from here
+static int g_pic_in;                    // UA_PIC_INPUT: 0 none, 1 record:<file>, 2 replay:<file> (stamped with the game's frames)
 static unsigned long g_pres_last;      // the frames shown at the last drain (pic_drain)
 static long g_sync_timeouts;
 static int g_causes = -1;              // UA_HITCH_CAUSES (on unless 0)
@@ -136,6 +141,11 @@ static void cfg(void)
         g_pic_until = (long)last + 30;
         if ((e = getenv("UA_PIC_UNTIL")) && atol(e) > 0) g_pic_until = atol(e);
         if ((e = getenv("UA_PIC_DONE")) && *e) snprintf(g_pic_done, sizeof g_pic_done, "%s", e);
+        if ((e = getenv("UA_PIC_INPUT")) && *e) {
+            if (!strncmp(e, "record:", 7) && e[7]) { g_pic_in = 1; snprintf(g_in_path, sizeof g_in_path, "%s", e + 7); }
+            else if (!strncmp(e, "replay:", 7) && e[7]) { g_pic_in = 2; snprintf(g_in_path, sizeof g_in_path, "%s", e + 7); }
+            else fprintf(stderr, "[picture] UA_PIC_INPUT=%s: not record:<file> or replay:<file>\n", e);
+        }
         e = "";
     }
     else if (!strncmp(e, "record:", 7)) { g_mode = M_RECORD; snprintf(g_in_path, sizeof g_in_path, "%s", e + 7); }
@@ -167,6 +177,37 @@ static void cfg(void)
     }
 }
 int lockstep_on(void) { cfg(); return g_mode != OFF; }
+
+/* ---- UA_PIC: the C library's rand for Unity's own libraries ------------------------------- */
+// libunity imports srand and rand (2017.4.40f1, and later players); the C library's one state is shared with every
+// other library in the process (the GL driver, SDL), whose calls come at any time, and Unity seeds it from the clock:
+// particle systems' automatic seeds and the like then differed between runs of one build (Unsung Warriors' title:
+// its snow, 7 % of the picture in the rig). Under UA_PIC the players' libraries get a state of their own, seeded from
+// UA_LOCKSTEP_SEED whatever they pass srand, so their draws come in the same order with the same values every run.
+static uint32_t g_rand_state = 1;
+static pthread_mutex_t g_rand_mx = PTHREAD_MUTEX_INITIALIZER;
+static long g_rand_calls, g_srand_calls;
+static void w_srand(unsigned s) { (void)s; pthread_mutex_lock(&g_rand_mx); g_rand_state = 0x9e3779b9u ^ (uint32_t)g_seed; g_srand_calls++; pthread_mutex_unlock(&g_rand_mx); }
+static int w_rand(void)
+{
+    pthread_mutex_lock(&g_rand_mx);
+    uint32_t x = g_rand_state ? g_rand_state : 0x9e3779b9u ^ (uint32_t)g_seed;
+    x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+    g_rand_state = x;
+    g_rand_calls++;
+    pthread_mutex_unlock(&g_rand_mx);
+    return (int)(x & 0x7fffffff);
+}
+static so_shim g_pic_shims[] = { { "rand", (void *)w_rand }, { "srand", (void *)w_srand }, { NULL, NULL } };
+const so_shim *lockstep_shims(void)
+{
+    static so_shim none[] = { { NULL, NULL } };
+    cfg();
+    if (g_mode != M_PICTURE || !g_clock) return none;
+    g_rand_state = 0x9e3779b9u ^ (uint32_t)g_seed;
+    return g_pic_shims;
+}
+void lockstep_rand_stats(long *rands, long *srands) { *rands = g_rand_calls; *srands = g_srand_calls; }
 static int pic_is_shot(long frame)
 {
     for (int i = 0; i < g_npic; i++) if ((long)g_pic[i] == frame) return 1;
@@ -447,7 +488,7 @@ static FILE *g_in;
 static long g_rec_end = -1;
 static int tap(const struct up_input_rec *r)
 {
-    if (g_mode == M_REPLAY) { __atomic_add_fetch(&g_dropped, 1, __ATOMIC_RELAXED); return 1; }
+    if (g_mode == M_REPLAY || (g_mode == M_PICTURE && g_pic_in == 2)) { __atomic_add_fetch(&g_dropped, 1, __ATOMIC_RELAXED); return 1; }
     pthread_mutex_lock(&g_in_mx);
     if (g_nheld == g_capheld) { g_capheld = g_capheld ? 2 * g_capheld : 64; g_held = realloc(g_held, g_capheld * sizeof *g_held); }
     g_held[g_nheld++] = *r;
@@ -505,7 +546,7 @@ static void given(long frame, const struct up_input_rec *r, int answer)
 static int give_inputs(long frame)
 {
     int n = 0;
-    if (g_mode == M_RECORD) {
+    if (g_mode == M_RECORD || (g_mode == M_PICTURE && g_pic_in == 1)) {
         pthread_mutex_lock(&g_in_mx);
         struct up_input_rec *h = g_held;
         int nh = g_nheld;
@@ -515,7 +556,7 @@ static int give_inputs(long frame)
         if (nh && g_in) fflush(g_in);
         free(h);
         n = nh;
-    } else if (g_mode == M_REPLAY) {
+    } else if (g_mode == M_REPLAY || (g_mode == M_PICTURE && g_pic_in == 2)) {
         while (g_next_rec < g_nrecs && g_rec_frame[g_next_rec] < frame) g_next_rec++;   // (none: records are in order)
         while (g_next_rec < g_nrecs && g_rec_frame[g_next_rec] == frame) { given(frame, &g_recs[g_next_rec], up_inject_rec(&g_recs[g_next_rec])); g_next_rec++; n++; }
     }
@@ -1302,6 +1343,17 @@ void lockstep_init(void)
     // UA_LOCKSTEP_EVENT_CLOCK=0: the events keep the real uptime
     const char *ec = getenv("UA_LOCKSTEP_EVENT_CLOCK");
     if (!(ec && !strcmp(ec, "0")) && g_mode != M_PICTURE) up_set_event_clock(event_clock);
+    if (g_mode == M_PICTURE && g_pic_in == 2 && !read_recs(g_in_path)) g_pic_in = 0;
+    if (g_mode == M_PICTURE && g_pic_in == 1) {
+        if (!(g_in = fopen(g_in_path, "w"))) { fprintf(stderr, "[picture] %s: cannot write the input record\n", g_in_path); g_pic_in = 0; }
+        else fprintf(g_in, "# lockstep input 1 fps=%d epoch=%lld frames=game\n", g_fps, (long long)g_epoch_unix);
+    }
+    if (g_mode == M_PICTURE && g_pic_in) {
+        up_set_input_tap(tap);
+        fprintf(stderr, "[picture] UA_PIC_INPUT: %s %s, stamped with the game's frames (Time.frameCount)%s\n", g_pic_in == 1 ? "recording every input event to" : "replaying",
+                g_in_path, g_pic_in == 2 ? ", the pad's own events dropped" : "");
+        if (g_pic_in == 2) fprintf(stderr, "[picture] %d input events in the record, the last at the game's frame %ld\n", g_nrecs, g_nrecs ? g_rec_frame[g_nrecs - 1] : 0L);
+    }
     if (g_mode == M_PICTURE) {
         char list[256] = "";
         for (int i = 0, n = 0; i < g_npic && n < (int)sizeof list - 16; i++) n += snprintf(list + n, sizeof list - n, "%s%lu", i ? "," : "", g_pic[i]);
@@ -1338,6 +1390,7 @@ static void pic_let_go(long frame, long game_frame)
     g_rel_real_ns = real_ns();
     __atomic_store_n(&g_released, 1, __ATOMIC_RELEASE);
     if (g_audio) android_sles_set_paced(0);
+    fprintf(stderr, "[picture] the players' libraries drew rand() %ld times (srand %ld)\n", g_rand_calls, g_srand_calls);
     fprintf(stderr, "[picture] frame %ld (the game's %ld): the fixed clock let go after %.1f s (%.0f ms waited for loading threads, %ld scene loads held, %ld shots whose frames were still coming after 3 s): the clocks go on at the real rate\n",
             frame, game_frame, (g_rel_real_ns - g_base_ns) / 1e9, g_wait_ms, g_loads_noted, g_sync_timeouts);
     if (g_pic_done[0]) { FILE *f = fopen(g_pic_done, "w"); if (f) { fprintf(f, "%ld\n", frame); fclose(f); } }
@@ -1360,9 +1413,15 @@ static void pic_drain(void)
     if (now_ms() - changed < 100) g_sync_timeouts++;
     g_pres_last = p;
 }
+static long g_game_frame;               // Time.frameCount after UnityMain's last frame (UA_PIC_INPUT's stamps)
+int lockstep_pic_released(void) { return g_mode != M_PICTURE || __atomic_load_n(&g_released, __ATOMIC_ACQUIRE); }
 static void pic_frame(void)
 {
-    if (__atomic_load_n(&g_released, __ATOMIC_ACQUIRE)) return;
+    if (__atomic_load_n(&g_released, __ATOMIC_ACQUIRE)) {
+        // (the input record and its replay go on after the let-go, by the game's frames)
+        if (g_pic_in) { long f = __atomic_add_fetch(&g_frame, 1, __ATOMIC_ACQ_REL); g_game_frame = r_frame_count ? r_frame_count() : f; give_inputs(g_game_frame); }
+        return;
+    }
     long frame = __atomic_add_fetch(&g_frame, 1, __ATOMIC_ACQ_REL);
     static int trace = -1;
     if (trace < 0) trace = getenv("UA_PIC_TRACE") && atoi(getenv("UA_PIC_TRACE")) > 0;
@@ -1378,6 +1437,8 @@ static void pic_frame(void)
     // (counted in the game's frames, Unity's Time.frameCount: it stays 0 while the player starts and loads its first scene,
     // a number of frames that differed by 2 between two runs of one build, 2026-11-30)
     long fc = r_frame_count ? r_frame_count() : frame;
+    g_game_frame = fc;
+    if (g_pic_in) give_inputs(fc);
     if (pic_is_shot(fc + 1)) {               // (once every frame given is shown, the next swap is the next frame's)
         pic_drain();
         char nm[48];
@@ -1418,6 +1479,7 @@ void lockstep_frame(void)
 void lockstep_flush(void)
 {
     static int done;
+    if (g_mode == M_PICTURE && g_in && !done) { done = 1; fprintf(g_in, "E %ld\n", g_game_frame); fclose(g_in); g_in = NULL; return; }
     if (g_mode == OFF || g_mode == M_PICTURE || done) return;
     done = 1;
     long frame = g_frame;

@@ -371,10 +371,10 @@ pub fn opt_len(o: &Val) -> usize {
 }
 
 /// ua_host's check-only switches: they fix the game's clock, seed its Random, hold its loads or read every frame back
-/// (UA_PIC, UA_PIC_*, UA_LOCKSTEP*, UA_FRAME_HASH*). `pmu test` sets them for one run; a port never does: port new
+/// (UA_PIC, UA_PIC_*, UA_LOCKSTEP*, UA_FRAME_HASH*), or press the pad itself (UA_INPUT_MONKEY*). `pmu test` sets them for one run; a port never does: port new
 /// refuses them in [runtime*] and the questions' env, package refuses a port.env or launcher that sets one, the
 /// launchers unset them, port auto never makes one (docs/runtime.md).
-pub const TEST_ONLY_ENV: &[&str] = &["UA_PIC", "UA_LOCKSTEP", "UA_FRAME_HASH"];
+pub const TEST_ONLY_ENV: &[&str] = &["UA_PIC", "UA_LOCKSTEP", "UA_FRAME_HASH", "UA_INPUT_MONKEY"];
 
 /// Whether a variable is one of TEST_ONLY_ENV's (the name or the name and `_...`: UA_PICTURE is not).
 pub fn test_only_env(k: &str) -> bool {

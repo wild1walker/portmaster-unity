@@ -199,7 +199,9 @@ memory on 1 GB ([performance.md](performance.md#2-memory-first-on-1-gb)), hitche
 
 `pmu test <port> --device g350` (launched through its own menu with its own profile, never retuned:
 no governor, clock or zram changes), with the port's defaults unchanged (the same profile as every
-device), driven into each scene with `--env UA_INPUT_SCRIPT=...` or the game's own test hooks:
+device), driven into each scene with a recorded way in (`pmu test --record` once while a person plays, or `--monkey <seed>
+--record` until one reaches a level; then `--replay <the run's input.rec>` on every run), the seeded monkey itself for
+soaks (`--monkey <seed> --secs 1800`), `--env UA_INPUT_SCRIPT=...` or the game's own test hooks:
 
 - the game's heaviest scenes (the busiest rooms, the boss fights, the biggest effects; how to find
   and reach them: [profiling.md](profiling.md#the-device-bench),
@@ -208,8 +210,13 @@ device), driven into each scene with `--env UA_INPUT_SCRIPT=...` or the game's o
 - one long session (30 min or more, room changes, deaths and loads), for memory growth and
   late hitches.
 
-Done: every window 60 fps (p90 under 18 ms, the jitter allowance) and 0 frames over 50 ms in play (loads behind a loading
-screen excepted), the picture the same as the baseline (frame hash / picdiff), no OOM, nothing new in
+Done: every window 60 fps (p90 under 18 ms, the jitter allowance) and 0 frames over 50 ms in play. **Loads are counted
+apart:** a frame over 50 ms whose `[hitch]` line shows a `SceneManager.LoadScene(Async)` within the 2 s before it (the
+scene's first frames) or Unity's unload of the last scene's assets in its log is a load stall; pmu test reports them as
+`loads: <n> frames > 50 ms, <ms> in all, the longest <ms>` beside the bar, which counts only the rest (`>50ms` and
+`loads` columns; `stutters in play:` and `load stalls (not play):` lines). A frame whose picture is unchanged or black is
+not yet told apart (that needs a readback in the frame), so a stall behind a still loading screen with no scene load in
+its last 2 s counts as play until it is; the picture the same as the baseline (frame hash / picdiff), no OOM, nothing new in
 the log. Not done: find the cost and cut it exactly (game play never changes): hitches
 ([performance.md](performance.md#3-hitches), `UA_HITCH_TRACE=50` + `pmu-dev hitchsum`), CPU or GPU
 bound ([performance.md](performance.md#5-frame-rate-gpu-bound-or-cpu-bound-per-scene),
