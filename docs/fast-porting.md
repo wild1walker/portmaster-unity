@@ -108,6 +108,8 @@ Two rules of that pattern matter to any G350 script, not only pmu test's: an A p
 previous run's game ending started nothing (`LAUNCH-NONE`, the third launch of a hold whose script went on as soon
 as ES was idle, 2026-11-30), and an A on ES's screensaver (about 5 idle minutes) launches the game the screensaver
 shows; so wait for perfnorm plus 20 s, and never let ES sit idle past ~4.5 minutes before a run.
+(A correction, 2026-11-30: that "pong" was the plain 2017.4.40f1 donor, donor/out, whose scene is Unity's default
+skybox with no Pong script; the pong build is donor/out-pong. Its identical pictures were of a still scene.)
 muOS and Knulli (the same pong, A B B A, 45 s runs, both on the first try, no change needed): muOS
 (RG34XX-SP, ssh -p 2222, its game mode) 106.4 - 106.5 fps, p90 10.7 ms; Knulli (adb, EmulationStation
 stopped for each run and started again) 59.6 fps, p50 16.8 ms, p90 17.8 - 18.1 ms (its panel's own
@@ -191,4 +193,21 @@ compares the shots with the first A run's outside the spots where the A runs the
 a video or particles the fixed clock does not reach); a shot the A runs differ in by more than a quarter is
 "unstable" and not compared. `UA_PIC_TEST_PIXEL=<x>x<y>` draws one magenta pixel into every frame (the check must catch
 it); `UA_LOCKSTEP_CLOCK=0 UA_LOCKSTEP_UNITY_CLOCK=0` takes the same shots on the real clock (a control).
+
+Proof on Knulli (2026-11-30): the donors' pong (tools/donor's Pong.cs: `Time.deltaTime` moves the ball, `Random.Range`
+serves it) of three Unity lines, IL2CPP arm64 through `pmu apk`, `pmu test --variant T:UA_PIC_TEST_PIXEL=320x240
+--variant R:UA_LOCKSTEP_CLOCK=0,UA_LOCKSTEP_UNITY_CLOCK=0`, 50 s runs, A1 T1 R1 R2 T2 A2 in one hold each:
+
+| Unity | A1 vs A2 (frames 300, 600, 900) | T (one magenta pixel) | R (the real clock) | timed after the let-go |
+|---|---|---|---|---|
+| 2017.4.40f1 | the same, all 3 | caught in all 3 shots of both runs: 1 pixel, box (320,240) | 50 - 643 pixels differ | 59.6 fps on its 59.6 Hz panel, p90 17.7 ms, 0 frames over 50 ms |
+| 2021.3.20f1 | the same, all 3 | the same: 1 pixel each | 1362 - 2689 pixels | 30.0 fps (the APK's own Android pacing) |
+| 6000.0.61f1 | the same, all 3 | the same: 1 pixel each | 993 - 2698 pixels | 30.0 fps (the same) |
+
+Three things had to be found on the way, each a cause of A runs 1-2 frames apart (0.2 % of the pixels): the game's
+first `Random` draw comes in its first scene's `Start`, before any after-frame hook (seeded at the first draw now);
+the frames presented before Unity's `Time.frameCount` starts differ between runs (63, 65; 120 on 2017.4: shots by
+`frameCount` now); and the render thread runs 1-3 frames behind UnityMain by a count that also differs (UnityMain waits
+before each shot until every frame given is shown). The baseline masks stay for what the clock cannot reach (a video,
+particles); on these three nothing needed one.
 
