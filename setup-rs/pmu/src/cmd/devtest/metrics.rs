@@ -83,7 +83,23 @@ pub fn refresh_hz(log: &str) -> Option<f64> {
             l[..i].trim_end().rsplit(|c: char| c == ' ' || c == ',').next()?.parse::<f64>().ok()
         })
     };
-    find("[fbdev] refresh ", " Hz measured")
+    // (frames ua_host paces show at that rate, whatever the panel's: `[fbdev] flips paced at 60.0 fps
+    // (refresh 69.7 Hz; ...)`, a game capped at 60 on muOS's 107.5 Hz panel)
+    let paced = log.lines().rev().find(|l| l.contains("[fbdev] flips paced at ")).and_then(|l| {
+        let r = &l[l.find("paced at ")? + 9..];
+        r.split_whitespace().next()?.parse::<f64>().ok()
+    });
+    // (the last word of the two: positions counted from the end, the smaller one is the later line)
+    let unpaced_after = match (
+        log.lines().rev().position(|l| l.contains("[fbdev] flips no longer paced")),
+        log.lines().rev().position(|l| l.contains("[fbdev] flips paced at ")),
+    ) {
+        (Some(u), Some(p)) => u < p,
+        _ => false,
+    };
+    paced
+        .filter(|_| !unpaced_after)
+        .or_else(|| find("[fbdev] refresh ", " Hz measured"))
         .or_else(|| find("[fbdev] mode refresh ", " Hz"))
         .or_else(|| find("[display] ", " Hz, swap interval"))
         .filter(|h| *h > 20.0 && *h < 250.0)
@@ -226,6 +242,11 @@ mod tests {
         // (the flips' measurement wins over the mode: muOS's panel)
         assert_eq!(refresh_hz("[fbdev] mode refresh 59.97 Hz (its timings)\nx\n[fbdev] refresh 107.50 Hz measured from the flips\n"), Some(107.5));
         assert_eq!(refresh_hz("[display] auto: fbdev (/dev/fb0 and an fbdev-only libEGL)\nOpenSL: 48000 Hz\n"), None);
+        // (paced flips: the paced rate, unless pacing let go later; unsung-warriors on muOS, 2026-11-30)
+        let paced = "[fbdev] mode refresh 59.97 Hz (its timings)\n[fbdev] flips paced at 60.0 fps (refresh 69.7 Hz; UA_FB_PACE=auto)\n";
+        assert_eq!(refresh_hz(paced), Some(60.0));
+        let let_go = format!("{paced}[fbdev] flips no longer paced (refresh 107.4 Hz)\n[fbdev] refresh 107.50 Hz measured from the flips\n");
+        assert_eq!(refresh_hz(&let_go), Some(107.5));
     }
 
     #[test]
