@@ -17,6 +17,8 @@ cd "$G" || exit 1
 rm -f shot-*.ppm wshot-*.ppm shot.req input.req frames.txt
 unset UA_AUDIO AUDIODEV ANDROID_SLES_PIPE_CMD
 export SDL_AUDIODRIVER=dummy ANDROID_SLES_OUTPUT=none UA_FPS=5
+# (the port's own settings first, as its launcher reads them; then the run's variant)
+set -a; [ -f "$G/port.env" ] && . "$G/port.env"; [ -f "$G/answers.env" ] && . "$G/answers.env"; set +a
 [ -f "$R/env/$N.env" ] && while IFS= read -r kv; do [ -n "$kv" ] && export "$kv"; done < "$R/env/$N.env"
 export UA_FPS=5 SDL_AUDIODRIVER=dummy ANDROID_SLES_OUTPUT=none   # (silent whatever the variant says)
 { echo "[pmutest] $N start $(date +%T) secs $SECS window $WIN"; env | grep -E '^(UA_|SDL_|GC_|MONO_|ANDROID_)' | sort; } > "$O/$N.log"

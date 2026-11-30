@@ -324,7 +324,7 @@ pub fn run(args: &[String]) -> ExitCode {
     }
 }
 
-fn hold(o: &Opts) -> Result<bool, String> {
+pub fn hold(o: &Opts) -> Result<bool, String> {
     let d = device::device(&o.device).unwrap();
     let game = PathBuf::from(&o.game);
     let has_host = game.join("ua_host").is_file() || o.ua_host.is_some();

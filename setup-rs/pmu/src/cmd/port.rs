@@ -37,7 +37,7 @@ fn status(r: port::Result<PathBuf>) -> ExitCode {
 }
 
 pub fn run(args: &[String]) -> ExitCode {
-    let usage = "usage: pmu port [-h] {check,new,package,routes} ...";
+    let usage = "usage: pmu port [-h] {check,new,package,routes,auto} ...";
     let Some(sub) = args.first() else {
         eprintln!("{usage}\npmunity port: error: the following arguments are required: cmd");
         return ExitCode::from(2);
@@ -48,6 +48,10 @@ pub fn run(args: &[String]) -> ExitCode {
         "package" => package(rest),
         "check" => check(rest),
         "routes" => routes(rest),
+        "auto" => match repo() {
+            Ok(r) => super::port_auto::run(rest, r),
+            Err(c) => c,
+        },
         "-h" | "--help" => {
             println!("{usage}\n\npmu port check, new, package and routes (crates/port, crates/check)");
             ExitCode::SUCCESS

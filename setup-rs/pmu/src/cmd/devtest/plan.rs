@@ -177,7 +177,9 @@ pub fn verdict(variants: &[Variant], runs: &[Run], g350: bool) -> String {
             continue;
         }
         let fps = mean(&kept.iter().map(|s| s.fps).collect::<Vec<_>>());
-        let p90 = kept.iter().map(|s| s.worst_p90).fold(0.0, f64::max);
+        // (judged per run: each run's p90 over its windows; the worst single window is shown, not judged)
+        let p90 = kept.iter().map(|s| s.p90).fold(0.0, f64::max);
+        let worst_win = kept.iter().map(|s| s.worst_p90).fold(0.0, f64::max);
         let hitches: u32 = kept.iter().map(|s| s.over50).sum();
         let known: Vec<f64> = kept.iter().filter_map(|s| s.refresh_hz).collect();
         let hz = if known.is_empty() { 60.0 } else { mean(&known) };
@@ -190,7 +192,7 @@ pub fn verdict(variants: &[Variant], runs: &[Run], g350: bool) -> String {
             (false, false) => format!("below its {hz:.1} Hz panel"),
         };
         parts.push(format!(
-            "{}: {what} ({fps:.1} fps, p90 max {p90:.1} ms, {hitches} frames > 50 ms{})",
+            "{}: {what} ({fps:.1} fps, p90 max {p90:.1} ms (worst window {worst_win:.1}), {hitches} frames > 50 ms{})",
             v.name,
             if known.is_empty() { "; refresh not in the log: 60 Hz assumed" } else { "" }
         ));
@@ -270,7 +272,7 @@ mod tests {
         let full = table(&vs, &runs, true);
         assert!(full.contains("B2       70.0") && full.contains("DROPPED: picture differs") && full.contains("picture: shot-1.ppm: 3 pixels"), "{full}");
         let vd = verdict(&vs, &runs, true);
-        assert!(vd.starts_with("A: below the 60 fps bar (59.7 fps, p90 max 17.1 ms, 1 frames > 50 ms); B: meets the 60 fps bar"), "{vd}");
+        assert!(vd.starts_with("A: below the 60 fps bar (59.7 fps, p90 max 17.1 ms (worst window 17.1), 1 frames > 50 ms); B: meets the 60 fps bar"), "{vd}");
         let steady = vec![run("A1", 0, stats(60.3, 16.9, 0), None)];
         assert!(verdict(&vs[..1], &steady, true).starts_with("A: meets the 60 fps bar"), "the G350's steady 60 is 16.9 ms p90");
     }
@@ -286,8 +288,13 @@ mod tests {
         let mut k61 = k.clone();
         k61.refresh_hz = Some(61.0);
         assert!(verdict(&vs, &[run("A1", 0, k61, None)], false).starts_with("A: below its 61.0 Hz panel"));
+        // (a worse single window is shown, not judged: Knulli's 18.5 ms window in a run of 18.0)
+        let mut kw = k.clone();
+        kw.worst_p90 = 18.5;
+        let vw = verdict(&vs, &[run("A1", 0, kw, None)], false);
+        assert!(vw.starts_with("A: keeps up") && vw.contains("worst window 18.5"), "{vw}");
         let mut kp = k.clone();
-        kp.worst_p90 = 18.5;
+        kp.p90 = 18.5;
         assert!(verdict(&vs, &[run("A1", 0, kp, None)], false).starts_with("A: below"));
         let mut kh = k.clone();
         kh.over50 = 1;
