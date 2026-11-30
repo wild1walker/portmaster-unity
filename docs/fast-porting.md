@@ -313,3 +313,16 @@ The five went with the logins. A run is now left alone for its whole length even
 a hold takes that much longer. muOS's and Knulli's numbers
 had the same polling, over muOS's ssh (no systemd --user there) and Knulli's adb, not measured.
 
+### Unsung Warriors: open items (2026-11-30)
+
+- The 81 ms main-thread spike at one menu step (the game's frames 4359 - 4363 in every run, muOS and G350): not yet
+  traced (`UA_HITCH_TRACE=50` + `pmu-dev hitchsum`, `UA_JIT_WARM=1` for a first-time compile).
+- The G350's menu frames take about 18 ms (p50 17.9, 55.7 fps): the menu screen itself is over the 60 fps budget there;
+  not yet split into CPU and GPU (profiling.md, "the device bench").
+- Gameplay needs a recorded way in: the monkey cannot type the profile name and quits through the menu's Quit; a person
+  plays to the first level once with `pmu test --record`, then `--replay` on every run, for the heaviest scenes and a
+  30-minute session.
+- The 1080p VP8 intro video decodes slower than real time on the G350 (`this decoder cannot go faster`, p90 42 ms
+  during it): a stutter in the intro, and the fixed-frame shot taken during it unstable.
+- The title's trees and snow are timed by something the fixed clock does not reach (15 - 18 % of the title masked).
+
