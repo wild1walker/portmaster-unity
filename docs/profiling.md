@@ -2522,6 +2522,9 @@ holds, A B B and A B: the closing A of the second could not run, EmulationStatio
 
 The wakes move (UnityMain sleeps less, the workers pay +0.9 ms), but the frame rate and UnityMain's CPU stay inside the
 G350's run-to-run spread (about 1.5 fps and 1 ms): no gain shown, so it stays an option.
+(These G350 runs, and the GL thread's below, were polled over a new ssh login every 5 s and sampled Mali's memory with a
+`sudo` every second while timed, in A and B runs alike: extra CPU and preemptions in every run, fixed in the scripts
+since; the verdicts compare runs that all carried it.)
 On the other lines it is inert, as the call sites say: Hollow Knight 6000.0 in game made 23 semaphore posts in a whole
 run with it on (no hand-off), DFU's 2022.3 player 484 (no hand-off; its job workers post once a second), both at their
 usual frame rates (muOS).
