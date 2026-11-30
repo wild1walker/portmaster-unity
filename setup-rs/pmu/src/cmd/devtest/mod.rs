@@ -198,6 +198,10 @@ pub fn env_file(o: &Opts, v: &Variant) -> String {
     s
 }
 
+/// Shell test: true when a game (ua_host / ua_host64) runs on the handheld, by /proc/*/comm, which works
+/// the same on busybox (muOS, Knulli) and procps (dArkOS).
+pub const GAME_RUNS: &str = "(for d in /proc/[0-9]*; do read -r c < $d/comm 2>/dev/null || continue; case $c in ua_host|ua_host64) exit 0;; esac; done; exit 1)";
+
 /// The launcher a run starts with (go.sh in the test root): `go.sh <name> <secs> <window>`, or with
 /// no arguments the run named in <root>/next (the G350's ES entry runs it so).
 pub fn go_sh(d: &Device, root: &str) -> String {
@@ -547,7 +551,9 @@ pub fn hold(o: &Opts) -> Result<bool, String> {
         Launch::MuosGameMode => d.sh("/mnt/mmc/uatest/muos-game.sh stop", 120).map(|x| x.0),
         Launch::AdbStopEs => Ok(String::new()),
     };
-    let gone = d.sh(&format!("pgrep -x ua_host >/dev/null && echo GAME-RUNS; rm -rf {rq}; [ -e {rq} ] && echo LEFT || echo DELETED; df -m {} | tail -1", sh_quote(d.uatest)), 300);
+    // (/proc comm, not pgrep with -x: busybox compares the whole argv0 there, so a game started as
+    // ./ua_host is missed on muOS)
+    let gone = d.sh(&format!("{GAME_RUNS} && echo GAME-RUNS; rm -rf {rq}; [ -e {rq} ] && echo LEFT || echo DELETED; df -m {} | tail -1", sh_quote(d.uatest)), 300);
     d.close();
     drop(_hold);
     let runs = result?;
@@ -667,6 +673,14 @@ fn wait_es_idle(d: &Device, rq: &str, secs: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn game_check_reads_proc_comm_not_pgrep() {
+        // (busybox pgrep -x compares the whole argv0: a game started as ./ua_host was missed on muOS)
+        assert!(GAME_RUNS.contains("/proc/[0-9]*") && GAME_RUNS.contains("ua_host|ua_host64"));
+        let src = include_str!("mod.rs").to_string() + include_str!("es.sh") + include_str!("run.sh");
+        assert!(!src.contains(&["pgrep -x", " ua_host"].concat()), "an argv0-matching pgrep check of the game came back");
+    }
 
     fn args(s: &str) -> Vec<String> {
         s.split_whitespace().map(String::from).collect()

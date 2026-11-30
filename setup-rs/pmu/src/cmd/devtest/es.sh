@@ -14,7 +14,7 @@ pl() { ps -eo args | grep -E '^sh -c -- sudo [p]erfmax' | head -1; }
 case $2 in
 prep)
   [ -e "$B/prepped" ] && { echo PREP-DONE; exit 0; }
-  pgrep -x ua_host >/dev/null && { echo "PREP-BUSY: a game is running"; exit 1; }
+  for d in /proc/[0-9]*; do read -r c < $d/comm 2>/dev/null || continue; case $c in ua_host|ua_host64) echo "PREP-BUSY: a game is running"; exit 1;; esac; done
   mkdir -p "$B" || exit 1
   cp -p $ES/es_settings.cfg "$B/es_settings.cfg" || exit 1
   amixer sget Playback | grep -o -m1 'Front Left: [0-9]*' | awk '{print $3}' > "$B/volume"
