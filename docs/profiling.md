@@ -2456,7 +2456,23 @@ shares. The first census looked at how the threads sleep and wake, at the libc b
 `pthread_cond_*`, `sched_yield` and `nanosleep`, and so does 6000.0.61f1. Unity 2017.x's job queue sleeps on bionic's
 semaphore (`CappedSemaphore::Signal(n)` posts n times; the loader's `sem_*`, runtime/loader/hybris_compat.c). Baselib's
 job system (2022.3's and 6000.0's players; 6000.0 read from its disassembly) gives each worker lane a futex word of its
-own and wakes a sleeping lane with `FUTEX_WAKE` 1 through the `syscall` import (runtime/host/futex.c's wrapper). Neither
+own and wakes a sleeping lane with `FUTEX_WAKE` 1 through the `syscall` import (runtime/host/futex.c's wrapper). Which
+primitive each line uses, from the call sites in the armeabi-v7a players' libunity (GNU objdump: calls to the PLT
+entries; `syscall` calls whose first argument is 240, `__NR_futex`):
+
+| player | `sem_post` / `sem_wait` call sites | `syscall` call sites (futex) | job threads seen at run time |
+|---|---|---|---|
+| 2017.4.40f1 | 7 / 6 | 8 (0) | Cuphead: "Worker Thread" x 3 asleep in `sem_wait` |
+| 2018.4.36f1 | 4 / 3 | 10 (2) | (not run) |
+| 2019.4.8f1, 2019.4.40f1 | 2 / 2 | 14 (6) | (not run) |
+| 2020.3.49f1 | 2 / 2 | 14 (4) | (not run) |
+| 2021.3.16f1 | 2 / 2 | 18 (7) | (not run) |
+| 2022.3 (DFU's arm64 player) | 1 / 1 | 12 | "Job.Worker 0-2" + "Background Job" in futex waits |
+| 6000.0.61f1 (Hollow Knight, arm64) | 2 / 2 | 18 | "Job.Worker 0" + "Background Job" in futex waits |
+
+So 2017.4 sleeps its job workers on bionic semaphores only, from 2018.4 Baselib's futex calls appear, and from 2019.4 the
+semaphore is down to two call sites; whichever a 2018.4 - 2021.3 game's job queue uses, both paths are ours (the loader's
+`sem_*`, futex.c's `syscall`), so a change at this layer reaches every line. Neither
 kernel has the syscall trace events (G350 4.4.189, muOS 4.9.170: no `raw_syscalls`), so the census reads per-thread
 `/proc` counters (CPU split user/system, context switches, `schedstat`'s wait for a core where the kernel keeps it: muOS
 yes, G350 no), every process's CPU (kernel threads too), `UA_FUTEX_STATS` (now with the semaphore's posts, wakes and
