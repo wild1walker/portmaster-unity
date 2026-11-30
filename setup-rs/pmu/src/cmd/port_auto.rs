@@ -340,6 +340,8 @@ impl Ctx<'_> {
             "device" => {
                 let Some(dev) = &o.device else { return Ok("no --device: skipped".into()) };
                 let installed = self.work().join("roms/ports").join(&o.name);
+                // (a folder of its own per handheld: smoke tests of the same port on two handhelds at once)
+                let dd = self.dir.join(format!("device-{dev}"));
                 let a: Vec<String> = [
                     installed.display().to_string(),
                     "--device".into(),
@@ -349,21 +351,21 @@ impl Ctx<'_> {
                     "--secs".into(),
                     o.secs.to_string(),
                     "--out".into(),
-                    self.dir.join("device").display().to_string(),
+                    dd.display().to_string(),
                 ]
                 .to_vec();
                 let t = devtest::parse_args(&a).map_err(err)?;
                 let ok = devtest::hold(&t).map_err(err)?;
-                let summary = fs::read_to_string(self.dir.join("device/summary.txt")).unwrap_or_default();
+                let summary = fs::read_to_string(dd.join("summary.txt")).unwrap_or_default();
                 let _ = fs::write(&lp, &summary);
                 let mut logs = vec![];
-                if let Ok(rd) = fs::read_dir(self.dir.join("device/res/out")) {
+                if let Ok(rd) = fs::read_dir(dd.join("res/out")) {
                     for e in rd.flatten().filter(|e| e.file_name().to_string_lossy().ends_with(".log")) {
                         logs.push((e.file_name().to_string_lossy().to_string(), fs::read_to_string(e.path()).unwrap_or_default()));
                     }
                 }
                 if !ok {
-                    return Err(("a device run did not count (summary.txt)".into(), logs));
+                    return Err((format!("a device run did not count ({})", dd.join("summary.txt").display()), logs));
                 }
                 Ok(summary.lines().last().unwrap_or("").to_string())
             }
