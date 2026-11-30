@@ -7,7 +7,8 @@ the end (or `pmu diagnose`) points there. The plan behind it: [fast-porting.md](
 **Done means a perfect port: 60 fps with no stutters on the BattleXP G350** (RK3326, 1 GB, no swap,
 dArkOS: the R36S class, the minimum target), with every rule below met. Stutters are measured, not
 judged by eye: in every timed run `UA_FPS=5` logs each window's frames over 50 ms (`hitch`) and its
-`p50 <ms> p90 <ms>`; done is 60 fps (p90 under 18 ms: a steady 60 shows 16.8 - 16.9 ms there, a missed vsync 33 ms) and no frame over 50 ms in play, across the
+`p50 <ms> p90 <ms>`; done is 60 fps and 0 frames over 50 ms in play (how 60 fps is read: p90 under 18 ms, an allowance for
+vsync's jitter: a steady 60 measures 16.8 - 16.9 ms there, a missed vsync 33 ms), across the
 game's heaviest scenes and a long session (30 min or more). A port that runs but misses 60 or stutters
 there is not done: the steps end with that check (step 7), and only a port that passes it is published (step 8; step 9
 runs alongside every fix).
@@ -182,7 +183,7 @@ device), driven into each scene with `--env UA_INPUT_SCRIPT=...` or the game's o
 - one long session (30 min or more, room changes, deaths and loads), for memory growth and
   late hitches.
 
-Done: every window 60 fps with p90 under 18 ms, no frame over 50 ms in play (loads behind a loading
+Done: every window 60 fps (p90 under 18 ms, the jitter allowance) and 0 frames over 50 ms in play (loads behind a loading
 screen excepted), the picture the same as the baseline (frame hash / picdiff), no OOM, nothing new in
 the log. Not done: find the cost and cut it exactly (game play never changes): hitches
 ([performance.md](performance.md#3-hitches), `UA_HITCH_TRACE=50` + `pmu-dev hitchsum`), CPU or GPU
