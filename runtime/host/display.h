@@ -23,6 +23,7 @@ int display_quit_requested(void);           // the window was closed (SDL_QUIT)
 // What UA_DISPLAY=auto picks ("fbdev" or "sdl") and why. Only looks at files and libEGL's
 // client extension string.
 const char *display_auto_choice(char *why, size_t n);
+int display_sdl_possible(void);   // UA_DISPLAY / auto would take the SDL path (where a present thread can start)
 
 // SDL2 backend (display_sdl.c): window + EGL objects for egl_glue; 0 on success, -1 with SDL's
 // video subsystem shut down again.

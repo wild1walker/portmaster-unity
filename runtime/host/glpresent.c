@@ -29,6 +29,7 @@
 #include <string.h>
 
 #include "glpresent.h"
+#include "display.h"
 
 typedef unsigned GLenum; typedef unsigned GLuint; typedef int GLint; typedef int GLsizei; typedef unsigned GLbitfield;
 typedef unsigned char GLboolean; typedef void *GLsync; typedef uint64_t GLuint64;
@@ -382,6 +383,11 @@ const so_shim *glpresent_table(void *(*next)(const char *name), int sync)
     memset(g_shims, 0, sizeof g_shims);
     const char *e = getenv("UA_PRESENT_THREAD");
     int thread = e && (!strcmp(e, "1") || !strcmp(e, "full"));
+    if (thread && !display_sdl_possible()) {
+        // only the SDL path starts a present thread: elsewhere (the fbdev path) the wrappers would pass every call through
+        fprintf(stderr, "[present] UA_PRESENT_THREAD=%s: not on the SDL display path here: no present thread, no wrappers\n", e);
+        thread = 0;
+    }
     if (!thread && !sync) return g_shims;
 #define N(f) do { void *p = next ? next("gl" #f) : NULL; *(void **)&r_##f = p ? p : gl_driver("gl" #f); } while (0)
     N(BindFramebuffer); N(GetIntegerv); N(GetFramebufferAttachmentParameteriv); N(InvalidateFramebuffer); N(DiscardFramebufferEXT);

@@ -341,6 +341,27 @@ int main(void)
     unsetenv("UA_EGL_PBUFFER");
     if (fbdev) setenv("ANDROID_FBDEV", fbdev, 1); else unsetenv("ANDROID_FBDEV");
 
+    // the present thread's wrappers only where the SDL path can start one (display_sdl_possible)
+    {
+        const char *ud = getenv("UA_DISPLAY") ? strdup(getenv("UA_DISPLAY")) : NULL, *pt = getenv("UA_PRESENT_THREAD") ? strdup(getenv("UA_PRESENT_THREAD")) : NULL;
+        setenv("UA_PRESENT_THREAD", "full", 1);
+        setenv("UA_DISPLAY", "fbdev", 1);
+        CHECK(!display_sdl_possible() && glpresent_table(NULL, 0)[0].name == NULL);
+        CHECK(glpresent_table(NULL, 1)[0].name != NULL);                 // UA_ROTATE's frame still gets them
+        setenv("UA_EGL_PBUFFER", "1", 1); setenv("UA_DISPLAY", "auto", 1);
+        CHECK(!display_sdl_possible() && glpresent_table(NULL, 0)[0].name == NULL);
+        unsetenv("UA_EGL_PBUFFER");
+        setenv("UA_DISPLAY", "sdl", 1);
+        CHECK(display_sdl_possible() && glpresent_table(NULL, 0)[0].name != NULL);
+        const char *fb0 = getenv("ANDROID_FBDEV") ? strdup(getenv("ANDROID_FBDEV")) : NULL;
+        setenv("ANDROID_FBDEV", "/nonexistent/fb0", 1); setenv("UA_DISPLAY", "auto", 1);
+        CHECK(display_sdl_possible() && glpresent_table(NULL, 0)[0].name != NULL);
+        if (fb0) setenv("ANDROID_FBDEV", fb0, 1); else unsetenv("ANDROID_FBDEV");
+        if (ud) setenv("UA_DISPLAY", ud, 1); else unsetenv("UA_DISPLAY");
+        if (pt) setenv("UA_PRESENT_THREAD", pt, 1); else unsetenv("UA_PRESENT_THREAD");
+        glpresent_table(NULL, 0);                                         // as the run's own variables ask
+        fprintf(stderr, "test: present-thread wrappers only where the SDL path can start one\n");
+    }
     int present = getenv("TEST_PRESENT") != NULL;
     if (present) CHECK(glpresent_table(NULL, 0)[0].name != NULL);      // (ua_host's GL chain makes the table at its start)
     CHECK(display_init("test_display") == 0);

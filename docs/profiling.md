@@ -2296,6 +2296,31 @@ The picture:
   `CUPHEAD_TEST_DETERMINISTIC` (1/60 s of game time a frame) does not cover. Until the replay is identical under any
   pacing, gameplay identity under `full` is not shown, and it is not a default.
 
+**`full` on the H700 handhelds, and the boss replay's split (2026-11-29).** On the fbdev path no present thread can start,
+but until now `UA_PRESENT_THREAD` still put glpresent's GL wrappers in (passing every call through). A first Knulli A/B
+read run-and-gun 2 fps lower with them (54.1, 54.2 -> 52.2, 52.0 fps, short windows), so they now go in only where the
+SDL path can be taken (runtime.md). With that build (G350 and Knulli, the same APK):
+
+| | off | `UA_PRESENT_THREAD=full` |
+|---|---|---|
+| G350 boss, fps (p50, frames over 50 ms) | 37.97 (25.8 ms, 2) | 48.30 (20.3 ms, 0) |
+| Knulli run-and-gun, frames 300 - 1800, fps (wall time / `[fps]` lines) | 54.97 / 55.13, 54.45 / 52.95 | 56.71 / 53.57, 56.41 / 54.60 |
+| Knulli run-and-gun, the 8 level frames | identical | identical to off |
+
+On the Knulli the variable now does nothing (the log says so) and the frames are bit for bit the same. Whatever
+the earlier 2 fps was, the build now has nothing there to cost it.
+
+The boss's two outcomes, read again with more runs: every `full` run (eight, with and without input, before and
+after the test hook below) is outcome 1, the same as the off runs a1G, a3G, e1G, w2G. Same positions on screen;
+the difference is rounding: 1 - 9 % of the pixels by 1, at most 88 pixels a frame by 3 - 11 (the sun's glow ring, one
+edge at the genie's turban), SSIM (luma) >= 0.99962. The "third outcome" read earlier came from comparing against
+outcome-2 off runs. What splits the off runs is still open; the test hook now counts a level's frames from its
+scene's load (portmaster-cuphead `cupg350-hooks` f4fb8e5: the Level appears 0 frames after it, so that was not it).
+`UA_ICALL_COUNT` with `UA_ICALL_SHOW` shows the boss reading the engine's clock as `Time.get_realtimeSinceStartup`
+about 4 times a frame (the port's test hook and helpers) and `Time.get_unscaledTime` once a frame (caller not yet
+known). Reading the port's helpers (Decor, AtlasTrim, BlurIdle) found nothing that draws from `UnityEngine.Random`
+or switches a gameplay script: they use the wall clock only to decide when to do their work.
+
 **The picture check on these two levels.** Two things are not deterministic, and the comparison (cupg350's
 `piccmp.py`) allows exactly these:
 - **Platforming_Level_1_2.** Cuphead stands still in the deterministic hold. The edge of an animated foreground leaf
