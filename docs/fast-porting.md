@@ -274,3 +274,10 @@ like this the way in is a person's: `pmu test --record` while they play to the f
 every run; the monkey alone suits games whose menus lead into play without typing (and it can quit a game whose menu
 offers it).
 
+The same soak on the G350 (2026-11-30, when Terraria left it free; ES started once, A1 and A2 in one hold): the same
+presses, the game quit itself from its menu after 182 - 185 s again. In the menus: **54.7 fps (54.8, 54.6), p90 18.8 ms,
+worst window 24.0 ms, 7 frames over 50 ms in play**: five of 52 - 54 ms with 29 - 126 preemptions (another process had
+the CPU), two of 77 - 85 ms of main-thread work at the same menu step as on muOS (the game's frames 4360 - 4362 in both
+runs), 0 load stalls; so below the bar, in the menus already. Picture: the intro video's shot (frame 600) unstable, 72 %
+apart between the runs; the title's 15 % masked.
+
