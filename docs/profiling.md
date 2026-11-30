@@ -2307,7 +2307,7 @@ SDL path can be taken (runtime.md). With that build (G350 and Knulli, the same A
 | Knulli run-and-gun, frames 300 - 1800, fps (wall time / `[fps]` lines) | 54.97 / 55.13, 54.45 / 52.95 | 56.71 / 53.57, 56.41 / 54.60 |
 | Knulli run-and-gun, the 8 level frames | identical | identical to off |
 
-On the Knulli the variable now does nothing (the log says so) and the frames are bit for bit the same. Whatever
+On the Knulli the variable now does nothing (the log says so) and the frames are bit for bit the same. muOS (2026-11-29, one pair, run-and-gun): the same log line, the 8 frames identical, 52.6 -> 53.1 fps (`[fps]` lines). The Cuphead launcher sets `UA_PRESENT_THREAD=full` since portmaster-cuphead 44a9db4. **Open (test quality only):** what splits the boss's off runs into two outcomes. Whatever
 the earlier 2 fps was, the build now has nothing there to cost it.
 
 The boss's two outcomes, read again with more runs: every `full` run (eight, with and without input, before and
