@@ -204,6 +204,12 @@ terminal's width over adb, so a check by path (`ps -ef | grep <folder>/setup/pmu
 patchscript and pmu went on running after the test's hold had ended (2026-11-30: twice, about 10 minutes each, on the
 RG34XX-SP while another session's runs were due). A run that cannot finish within one devlock hold does not belong on
 a shared handheld in pieces: run it in the container, or ask for a longer hold.
+Nor through `pgrep -x ua_host`: muOS's busybox pgrep compares `-x` against the whole argv0, so a game started as
+`./ua_host` is invisible to it (2026-11-30: an aborted Cuphead run's game went on after its hold, through another
+session's four muOS runs at 0 fps, until the kernel's OOM killer took it). devlock.py's "a game still runs" check and
+pmu test's (`GAME_RUNS`, es.sh) read `/proc/*/comm` instead. A `pgrep -f <pattern>` sent over ssh also matches the
+remote shell that carries the pattern: write it as `[x]pattern`. Never release a lock by killing the hold: clean up
+first, from a trap that also runs when the hold is aborted.
 
 The bench's game writes its log straight into `run.log` on the handheld's card (`>> run.log 2>&1`), so a
 log line can stall the frame that writes it while the card is busy: on muOS (Blasphemous, 2026-11-17, with
