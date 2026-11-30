@@ -887,6 +887,36 @@ textures.
 The rule from this: a guide pays where the hard blocks are the cost, i.e. at 5x5 and larger footprints (no direct
 fit) and at medium; at 4x4 the guided pass already writes most blocks.
 
+## Where the rest of a guided setup goes (2026-11-29)
+
+Hollow Knight's whole first-run setup on the RG34XX-SP (Knulli) with the ASTC guide, `PMU_PROF=1` (the release candidate's
+setup, GOG's game folder; the conversion ran in one go, 23:50:30 - 00:12:36 by patchlog.txt's clock):
+
+| step | wall | its largest stages (`prof:`; main-thread stages are wall time, `astc` / `prepare` / `resize` / `decode` are summed over the cores) |
+|---|---|---|
+| shaders | 41 s | open 23.6 s (1006 files) |
+| settings, audio | 10 s | |
+| textures | 1167 s | astc 688 s, prepare 128 s, **commit 119 s**, **journal 81 s (769 writes)**, read 73 s, resize 54 s, **open 35 s**, decode 26 s, guided 16 s |
+| lazy | 108 s | **journal 55 s (500 writes)**, **commit 29 s**, open 9 s |
+| (the resumed run's checks: every step opens its files again) | 23 s | open 14 s |
+| packing (android-data) | 349 s | planning and asmpatch ~32 s; the tree, 1360 files, ~110 s; verify (1006 serialized files loaded) and the 1812 MiB stored APK written and verified ~205 s |
+| installing | 5 s | |
+
+Exact cuts in the order of the minutes they could save (estimates from these numbers; nothing changed yet):
+
+1. **The journal**: 769 + 500 writes, 136 s on the main thread. One write per commit batch (it already writes at each
+   batch's mark) instead of per file, keeping what a stop can lose to the last batch: about 2 minutes.
+2. **The commits' syncs**: 119 + 29 s. The batches sync each file; one `syncfs` per batch on the card keeps the same
+   ordering guarantee (the mark after the data): an estimated 1 - 1.5 minutes.
+3. **Opening every file in three steps** (shaders, textures, lazy: 1006, 2010 and 1509 opens, 68 s, plus 14 s on a
+   resumed run): one parse of each serialized file shared by the steps that touch it: about 1 minute.
+4. **Packing's verify**: every serialized file loaded again after the tree is built; checking only the files the
+   conversion wrote (the rest are the game's own, already loaded by `port check`'s rules): an estimated 0.5 - 1 minute.
+5. **The APK**: 1.8 GB written once more as a stored zip; writing the converted files straight into it was judged not
+   worth it before ("Packing straight into the APK", above) and stays so unless the tree goes.
+
+Together about 5 of the 19.7 minutes; the encoder (with the guide) is the other 11 - 12.
+
 ## GPU encoding with a CPU fallback (2026-11-19): measured, not worth it
 
 The idea: the handheld's Mali-G31 encodes ASTC with GPU-ASTC (JanTrueno's GLES 3.1 compute encoder with
