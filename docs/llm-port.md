@@ -58,6 +58,19 @@ rehearsal and the handheld: the setup takes it as it is.
 
 ## The steps
 
+Steps 1-6 in one command, cached and resumable (run it again after a fix: it skips the steps whose
+inputs did not change and goes on from the one that failed):
+
+```sh
+PM_7ZZ=<7zzs.aarch64> PMU_ENV=PM_7ZZ pmu port auto <game> --name <name> --out <port repo> \
+  --donors donors [--device g350 --who <you>] [--answers "ID=value ..."] [--emu-secs 300]
+```
+
+Done: exit 0 and `port auto: <name> done: <zip>`. On a failure it prints one line
+`port auto: <step> failed: <why>`, the symptoms.toml rows the step's logs match, the step's last lines
+and its log (`<port repo>/.auto/<step>.log`); fix that, run it again (`--from <step>` redoes a step and
+those after it). The steps one by one, when a step needs a closer look:
+
 Each step: the command, then what "done" means. On anything else run
 `pmu diagnose <log file | port dir>` (step 0 below) before reading any doc.
 
