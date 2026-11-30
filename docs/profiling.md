@@ -2503,11 +2503,25 @@ measured alone (`wb2`, three sleepers on one word, the cores busy): muOS 4.6 us 
 | lost wakeups (`check` in the tests), the 8 level frames | | 0; identical to the first off run's in every run |
 
 Half of the posts no longer make a system call and the workers wait for a core half as long, but on muOS the frame
-rate does not move (the poster's saving there is ~0.3 ms a frame); it stays opt-in until the G350, where the wakes cost
-three times as much, shows a gain. Placing UnityMain on a core of its own with the existing `UA_AFFINITY`
+rate does not move (the poster's saving there is ~0.3 ms a frame); on the G350 (below) neither. Placing UnityMain on a core of its own with the existing `UA_AFFINITY`
 (`UnityMain:3 *:0-2`) did not cut its wait for a core (2.0 / 1.7 against 0.8 / 1.8 ms a frame): threads Unity starts
 from UnityMain carry that name until they rename themselves and were put on its core too, so placement has to happen
 when a thread is made, not by polling.
+
+**`UA_SEM_WAKE=handoff` on the G350** (Cuphead, the same run-and-gun window, the port's `UA_PRESENT_THREAD=full`; two
+holds, A B B and A B: the closing A of the second could not run, EmulationStation did not launch it):
+
+| | off | handoff |
+|---|---|---|
+| fps (wall time over the window) | 37.45, 39.01 | 37.95, 38.27, 37.34 |
+| UnityMain, ms of CPU a frame | 24.46, 23.35 | 23.75, 23.95, 24.29 |
+| job workers, ms of CPU a frame | 4.77, 4.55 | 5.67, 5.53, 5.61 |
+| UnityMain's sleeps a frame | 5.8, 5.3 | 3.6, 3.5, 3.5 |
+| posts that left their wake to one in flight; hand-offs (threads woken) | | about half the posts; 143,000 - 151,000 (274,000 - 288,000) a run |
+| the 8 level frames | | identical to the off runs' in every run |
+
+The wakes move (UnityMain sleeps less, the workers pay +0.9 ms), but the frame rate and UnityMain's CPU stay inside the
+G350's run-to-run spread (about 1.5 fps and 1 ms): no gain shown, so it stays an option.
 
 **Placement at a thread's creation (2026-11-30).** `UA_AFFINITY` now gives a new thread the `*` rule at its start and a
 named rule only once it renames itself (runtime.md), so only the real UnityMain lands on its core. muOS, the same A B B A:

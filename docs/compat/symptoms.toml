@@ -516,6 +516,15 @@ seen_in = ["every port"]
 example = ["no ua_host at /x/runtime/host/out/arm64/ua_host: build it first (docs/building.md)", "/x/runtime/host/out/arm64/ua_host: build the runtime first (runtime/build.sh)"]
 
 [[symptom]]
+id = "g350-es-launch-none"
+signature = '''LAUNCH-NONE'''
+cause = "EmulationStation took no launch on the G350: the A came seconds after the previous run's game ended (ES not yet taking input) or on its screensaver (about 5 idle minutes)."
+fix = "wait until ES is idle (perfnorm done) and 20 s more before the A, and start a run within ~4.5 idle minutes (pmu test does both; a script of your own must too)"
+doc = "fast-porting.md#the-plan"
+seen_in = ["a G350 A/B script without the 20 s pause (2026-11-30: the third launch of a hold)"]
+example = ["LAUNCH-NONE"]
+
+[[symptom]]
 id = "device-unreachable"
 signature = '''cannot reach .* \(ssh must work without a password prompt|the handheld does not answer: '''
 cause = "tools/device/test.sh or pmu test could not reach the handheld (no key, the handheld off, asleep or on another address, its USB link down, no adb device)."

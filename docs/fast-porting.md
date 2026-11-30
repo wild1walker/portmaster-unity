@@ -104,6 +104,10 @@ twice. Both hangs came 4 s after the second run's game ended, when the third run
 pattern (ES started once a hold, one A a run, perfnorm plus 20 s between runs) the third hold ran
 A1 B1 B2 A2 whole: 60.2 - 60.3 fps, p90 16.8 ms, 0 frames over 50 ms, every picture the same as A1's,
 the copy deleted and ES put back.
+Two rules of that pattern matter to any G350 script, not only pmu test's: an A pressed within seconds of the
+previous run's game ending started nothing (`LAUNCH-NONE`, the third launch of a hold whose script went on as soon
+as ES was idle, 2026-11-30), and an A on ES's screensaver (about 5 idle minutes) launches the game the screensaver
+shows; so wait for perfnorm plus 20 s, and never let ES sit idle past ~4.5 minutes before a run.
 muOS and Knulli (the same pong, A B B A, 45 s runs, both on the first try, no change needed): muOS
 (RG34XX-SP, ssh -p 2222, its game mode) 106.4 - 106.5 fps, p90 10.7 ms; Knulli (adb, EmulationStation
 stopped for each run and started again) 59.6 fps, p50 16.8 ms, p90 17.8 - 18.1 ms (its panel's own
