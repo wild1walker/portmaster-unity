@@ -69,7 +69,7 @@ fn mean(v: &[f64]) -> f64 {
 /// The table: one row per variant over its kept runs; with `full`, one row per run and its threads.
 pub fn table(variants: &[Variant], runs: &[Run], full: bool) -> String {
     let mut o = String::new();
-    o += "variant  runs  fps    min   p50   p90   p90max  >50ms  mem_min  rss_max  temp  top threads (% of a core)     picture        log\n";
+    o += "variant  runs  fps    min   p50   p90   p90max  >50ms  loads  mem_min  rss_max  temp  top threads (% of a core)     picture        log\n";
     for (vi, v) in variants.iter().enumerate() {
         let mine: Vec<&Run> = runs.iter().filter(|r| r.variant == vi).collect();
         let kept: Vec<&RunStats> = mine.iter().filter(|r| r.dropped.is_none()).filter_map(|r| r.stats.as_ref()).collect();
@@ -91,7 +91,7 @@ pub fn table(variants: &[Variant], runs: &[Run], full: bool) -> String {
         let f = |g: &dyn Fn(&RunStats) -> f64| mean(&kept.iter().map(|s| g(s)).collect::<Vec<_>>());
         let top = top_threads(&kept, 3);
         o += &format!(
-            "{:<8} {}/{}   {:<6.1} {:<5.1} {:<5.1} {:<5.1} {:<7.1} {:<6.1} {:<8} {:<8} {:<5.0} {:<30} {:<14} {}\n",
+            "{:<8} {}/{}   {:<6.1} {:<5.1} {:<5.1} {:<5.1} {:<7.1} {:<6.1} {:<6.1} {:<8} {:<8} {:<5.0} {:<30} {:<14} {}\n",
             v.name,
             kept.len(),
             mine.len(),
@@ -100,7 +100,8 @@ pub fn table(variants: &[Variant], runs: &[Run], full: bool) -> String {
             f(&|s| s.p50),
             f(&|s| s.p90),
             kept.iter().map(|s| s.worst_p90).fold(0.0, f64::max),
-            f(&|s| s.over50 as f64),
+            f(&|s| play_over50(s) as f64),
+            f(&|s| s.load_stalls.len() as f64),
             kept.iter().map(|s| s.mem_min_mb).filter(|&m| m >= 0).min().unwrap_or(-1),
             kept.iter().map(|s| s.rss_max_mb).max().unwrap_or(-1),
             kept.iter().map(|s| s.temp_max_c).fold(0.0, f64::max),
@@ -112,22 +113,29 @@ pub fn table(variants: &[Variant], runs: &[Run], full: bool) -> String {
     // the stutters' causes (frames.c's [hitch] lines), per variant over its kept runs
     for (vi, v) in variants.iter().enumerate() {
         let hs: Vec<&Hitch> = runs.iter().filter(|r| r.variant == vi && r.dropped.is_none()).filter_map(|r| r.stats.as_ref()).flat_map(|s| s.hitches.iter()).collect();
-        if !hs.is_empty() {
-            o += &format!("{} stutters: {}\n", v.name, causes_line(&hs));
+        let (load, play): (Vec<&Hitch>, Vec<&Hitch>) = hs.iter().partition(|h| h.load);
+        if !play.is_empty() {
+            o += &format!("{} stutters in play: {}\n", v.name, causes_line(&play));
+        }
+        if !load.is_empty() {
+            let total: f64 = load.iter().map(|h| h.ms).sum();
+            let worst = load.iter().map(|h| h.ms).fold(0.0, f64::max);
+            o += &format!("{} load stalls (not play): {} frames over 50 ms, {total:.0} ms in all, the longest {worst:.0} ms\n", v.name, load.len());
         }
     }
     if full {
-        o += "\nrun      fps    p50   p90   >50ms  windows  cpu MHz  ended / dropped\n";
+        o += "\nrun      fps    p50   p90   >50ms  loads  windows  cpu MHz  ended / dropped\n";
         for r in runs {
             match &r.stats {
                 Some(s) => {
                     o += &format!(
-                        "{:<8} {:<6.1} {:<5.1} {:<5.1} {:<6} {:<8} {:<8.0} {}{}\n",
+                        "{:<8} {:<6.1} {:<5.1} {:<5.1} {:<6} {:<6} {:<8} {:<8.0} {}{}\n",
                         r.name,
                         s.fps,
                         s.p50,
                         s.p90,
-                        s.over50,
+                        play_over50(s),
+                        s.load_stalls.len(),
                         s.windows,
                         s.cpu_mhz,
                         s.ended,
@@ -136,7 +144,7 @@ pub fn table(variants: &[Variant], runs: &[Run], full: bool) -> String {
                     let th: Vec<String> = s.threads.iter().take(8).map(|(n, p)| format!("{n} {p:.0}")).collect();
                     o += &format!("         threads: {}\n", th.join(", "));
                     for h in &s.hitches {
-                        o += &format!("         stutter {:.0} ms at {:.1} s (frame {}): {}\n", h.ms, h.at_s, h.frame, h.cause);
+                        o += &format!("         {} {:.0} ms at {:.1} s (frame {}): {}\n", if h.load { "load stall" } else { "stutter" }, h.ms, h.at_s, h.frame, h.cause);
                     }
                 }
                 None => o += &format!("{:<8} -- {}\n", r.name, r.dropped.clone().unwrap_or_default()),
@@ -184,6 +192,11 @@ pub fn next_step(cause: &str) -> &'static str {
     }
 }
 
+/// A run's frames over 50 ms in play: the [fps] windows' count less the loads' (`[hitch]` lines a load explains).
+pub fn play_over50(s: &RunStats) -> u32 {
+    s.over50.saturating_sub(s.load_stalls.len() as u32)
+}
+
 fn top_threads(kept: &[&RunStats], n: usize) -> String {
     let mut sum: Vec<(String, f64)> = Vec::new();
     for s in kept {
@@ -225,7 +238,8 @@ pub fn verdict(variants: &[Variant], runs: &[Run], g350: bool) -> String {
         // (judged per run: each run's p90 over its windows; the worst single window is shown, not judged)
         let p90 = kept.iter().map(|s| s.p90).fold(0.0, f64::max);
         let worst_win = kept.iter().map(|s| s.worst_p90).fold(0.0, f64::max);
-        let hitches: u32 = kept.iter().map(|s| s.over50).sum();
+        let hitches: u32 = kept.iter().map(|s| play_over50(s)).sum();
+        let loads: Vec<f64> = kept.iter().flat_map(|s| s.load_stalls.iter().cloned()).collect();
         let known: Vec<f64> = kept.iter().filter_map(|s| s.refresh_hz).collect();
         let hz = if known.is_empty() { 60.0 } else { mean(&known) };
         let period = 1000.0 / hz;
@@ -239,8 +253,13 @@ pub fn verdict(variants: &[Variant], runs: &[Run], g350: bool) -> String {
             (false, true) => format!("keeps up with its {hz:.1} Hz panel"),
             (false, false) => format!("below its {hz:.1} Hz panel"),
         };
+        let load_txt = if loads.is_empty() {
+            String::new()
+        } else {
+            format!("; loads: {} frames > 50 ms, {:.0} ms in all, the longest {:.0} ms", loads.len(), loads.iter().sum::<f64>(), loads.iter().cloned().fold(0.0, f64::max))
+        };
         parts.push(format!(
-            "{}: {what} ({fps:.1} fps, p90 max {p90:.1} ms (worst window {worst_win:.1}), {hitches} frames > 50 ms{})",
+            "{}: {what} ({fps:.1} fps, p90 max {p90:.1} ms (worst window {worst_win:.1}), {hitches} frames > 50 ms in play{load_txt}{})",
             v.name,
             if known.is_empty() { "; refresh not in the log: 60 Hz assumed" } else { "" }
         ));
@@ -284,6 +303,7 @@ mod tests {
             p90,
             worst_p90: p90,
             over50: hitch,
+            load_stalls: vec![],
             worst_ms: 30.0,
             mem_min_mb: 300,
             rss_max_mb: 400,
@@ -322,7 +342,7 @@ mod tests {
         let full = table(&vs, &runs, true);
         assert!(full.contains("B2       70.0") && full.contains("DROPPED: picture differs") && full.contains("picture: shot-1.ppm: 3 pixels"), "{full}");
         let vd = verdict(&vs, &runs, true);
-        assert!(vd.starts_with("A: below the 60 fps bar (59.7 fps, p90 max 17.1 ms (worst window 17.1), 1 frames > 50 ms); B: meets the 60 fps bar"), "{vd}");
+        assert!(vd.starts_with("A: below the 60 fps bar (59.7 fps, p90 max 17.1 ms (worst window 17.1), 1 frames > 50 ms in play); B: meets the 60 fps bar"), "{vd}");
         let steady = vec![run("A1", 0, stats(60.3, 16.9, 0), None)];
         assert!(verdict(&vs[..1], &steady, true).starts_with("A: meets the 60 fps bar"), "the G350's steady 60 is 16.9 ms p90");
     }
@@ -336,10 +356,26 @@ mod tests {
         a2.hitches = vec![h(70.0, "main thread work (60 of 80 ms on a CPU: UA_HITCH_TRACE=50 names it)")];
         let runs = vec![run("A1", 0, a1, None), run("A2", 0, a2, None)];
         let t = table(&[v("A")], &runs, false);
-        assert!(t.contains("A stutters: 4 frames over 50 ms: scene load 2 (worst 149 ms), main thread work 1 (worst 70 ms), GC 1 (worst 60 ms); next: allowed behind a loading screen"), "{t}");
+        assert!(t.contains("A stutters in play: 4 frames over 50 ms: scene load 2 (worst 149 ms), main thread work 1 (worst 70 ms), GC 1 (worst 60 ms); next: allowed behind a loading screen"), "{t}");
         assert!(next_step("GC").starts_with("UA_GC_BUDGET") && next_step("waiting").starts_with("UA_HITCH_TRACE"));
         let full = table(&[v("A")], &runs, true);
         assert!(full.contains("stutter 149 ms at 0.0 s (frame 0): scene load\n"), "{full}");
+    }
+
+    /// The perfect bar counts play only: a load's stalls are reported apart, with their lengths.
+    #[test]
+    fn loads_do_not_fail_the_bar() {
+        let vs = [v("A")];
+        let mut s = stats(60.0, 16.9, 2);
+        s.load_stalls = vec![149.0, 80.0];
+        s.hitches = vec![Hitch { ms: 149.0, cause: "scene load".into(), load: true, ..Default::default() }, Hitch { ms: 80.0, cause: "scene load".into(), load: true, ..Default::default() }];
+        let runs = vec![run("A1", 0, s.clone(), None)];
+        let vd = verdict(&vs, &runs, true);
+        assert!(vd.starts_with("A: meets the 60 fps bar") && vd.contains("0 frames > 50 ms in play; loads: 2 frames > 50 ms, 229 ms in all, the longest 149 ms"), "{vd}");
+        let t = table(&vs, &runs, false);
+        assert!(t.contains("A load stalls (not play): 2 frames over 50 ms, 229 ms in all, the longest 149 ms") && !t.contains("stutters in play"), "{t}");
+        s.over50 = 3; // (one more, in play)
+        assert!(verdict(&vs, &[run("A1", 0, s, None)], true).starts_with("A: below"));
     }
 
     #[test]

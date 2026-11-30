@@ -242,10 +242,10 @@ fn validate_errors() {
 #[test]
 fn check_switches_never_in_a_port() {
     use port::config::{test_only_assignments, test_only_env};
-    for k in ["UA_PIC", "UA_PIC_TEST_PIXEL", "UA_PIC_DONE", "UA_LOCKSTEP", "UA_LOCKSTEP_FREEZE", "UA_FRAME_HASH", "UA_FRAME_HASH_SHOTS"] {
+    for k in ["UA_PIC", "UA_PIC_TEST_PIXEL", "UA_PIC_DONE", "UA_PIC_INPUT", "UA_LOCKSTEP", "UA_LOCKSTEP_FREEZE", "UA_FRAME_HASH", "UA_FRAME_HASH_SHOTS", "UA_INPUT_MONKEY", "UA_INPUT_MONKEY_FROM"] {
         assert!(test_only_env(k), "{k}");
     }
-    for k in ["UA_PICTURE", "UA_PICK", "UA_FPS", "UA_LOCK"] {
+    for k in ["UA_PICTURE", "UA_PICK", "UA_FPS", "UA_LOCK", "UA_INPUT_SCRIPT", "UA_INPUT_CLOCK"] {
         assert!(!test_only_env(k), "{k}");
     }
     let sh = "# UA_PIC=1 in a comment\nexport UA_FPS=5\nUA_PIC=300,600 ./ua_host\n[ -n \"${UA_LOCKSTEP+x}\" ] || export UA_LOCKSTEP=hash\nX=\"$UA_PIC_DONE\"\nexport UA_PICTURE=high\n";
@@ -265,12 +265,12 @@ fn check_switches_never_in_a_port() {
     let tdir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../templates");
     for route in ["mono-arm64", "il2cpp-arm64", "apk", "box64"] {
         let l = std::fs::read_to_string(tdir.join(route).join("launcher.sh")).unwrap();
-        let (env_at, unset_at) = (l.find("source \"$GAMEDIR/port.env\"").unwrap(), l.find("unset UA_PIC ${!UA_PIC_*} ${!UA_LOCKSTEP*} ${!UA_FRAME_HASH*}").unwrap_or(0));
+        let (env_at, unset_at) = (l.find("source \"$GAMEDIR/port.env\"").unwrap(), l.find("unset UA_PIC ${!UA_PIC_*} ${!UA_LOCKSTEP*} ${!UA_FRAME_HASH*} ${!UA_INPUT_MONKEY*}").unwrap_or(0));
         assert!(unset_at > env_at, "{route}: no unset after port.env");
         assert!(l.find("source \"$GAMEDIR/answers.env\"").is_none_or(|a| a < unset_at), "{route}: answers.env after the unset");
         let out = Command::new("bash")
             .arg("-c")
-            .arg("UA_PIC=1 UA_PIC_DONE=x UA_LOCKSTEP=hash UA_FRAME_HASH_SHOTS=3 UA_PICTURE=high; unset UA_PIC ${!UA_PIC_*} ${!UA_LOCKSTEP*} ${!UA_FRAME_HASH*}; echo \"[$UA_PIC$UA_PIC_DONE$UA_LOCKSTEP$UA_FRAME_HASH_SHOTS|$UA_PICTURE]\"")
+            .arg("UA_PIC=1 UA_PIC_DONE=x UA_LOCKSTEP=hash UA_FRAME_HASH_SHOTS=3 UA_INPUT_MONKEY=7 UA_PICTURE=high; unset UA_PIC ${!UA_PIC_*} ${!UA_LOCKSTEP*} ${!UA_FRAME_HASH*} ${!UA_INPUT_MONKEY*}; echo \"[$UA_PIC$UA_PIC_DONE$UA_LOCKSTEP$UA_FRAME_HASH_SHOTS$UA_INPUT_MONKEY|$UA_PICTURE]\"")
             .output()
             .unwrap();
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "[|high]");

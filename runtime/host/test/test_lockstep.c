@@ -556,6 +556,30 @@ int main(int argc, char **argv)
         CHECK(nsent >= 3 && sent_ms[2] - sent_ms[0] == 33 && sent_ms[0] > up_ms - 5000 && sent_ms[0] <= up_ms + 100,
               "event times %lld %lld (uptime %lld)", (long long)sent_ms[0], (long long)sent_ms[2], up_ms);
         if (rec) { lockstep_flush(); CHECK(strstr(slurp(in), "E 6\n") != NULL, "the record's end:\n%s", slurp(in)); }
+    } else if (!strcmp(mode, "picrec") || !strcmp(mode, "picplay")) {
+        // UA_PIC_INPUT: events stamped with the game's frames (two start-up frames, then Unity's count), given after the
+        // frame; recorded on through the let-go; replayed at the same game frames, the pad's own dropped
+        int rec = !strcmp(mode, "picrec");
+        char e[600]; snprintf(e, sizeof e, "%s:%s/pic.rec", rec ? "record" : "replay", dir);
+        setenv("UA_PIC", "2", 1); setenv("UA_PIC_UNTIL", "3", 1); setenv("UA_PIC_INPUT", e, 1); unsetenv("UA_LOCKSTEP_HASH");
+        lockstep_early();
+        void (*add)(const char *, const void *) = lockstep_dlsym_hook("il2cpp_add_internal_call", (void *)add_icall);
+        add("UnityEngine.Time::get_frameCount", (const void *)fake_frame_count);
+        lockstep_init();
+        CHECK(g_tap != NULL, "picture input: no tap");
+        frame(); frame(); frame();                         // (game frame 1 done)
+        CHECK(key(96, 1) == 1, "the tap's answer");
+        if (rec) CHECK(nsent == 0, "an event sent before the frame ended");
+        frame();                                           // game frame 2: given after it
+        while (frame_now < 8) frame();                     // (let go at the game's frame 3)
+        CHECK(key(96, 0) == 1, "the tap's answer after letting go");
+        frame();                                           // game frame 7
+        CHECK(nsent == 2 && sent_frame[0] == 4 && sent_frame[1] == 9, "%d sent, after main frames %ld %ld", nsent, sent_frame[0], sent_frame[1]);
+        if (rec) {
+            lockstep_flush();
+            char *t = slurp(e + 7);
+            CHECK(strstr(t, "frames=game") && strstr(t, "\n2 ") && strstr(t, "\n7 ") && strstr(t, "E 7\n"), "the record:\n%s", t);
+        }
     } else if (!strcmp(mode, "settle")) {
         setenv("UA_LOCKSTEP", "hash", 1);
         lockstep_init();

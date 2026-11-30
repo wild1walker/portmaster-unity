@@ -378,6 +378,8 @@ static int g_mode = FLIP_DRIVER;
 static int g_queue;                         // host flips: frames the render thread may be ahead now
 static int g_queue_max, g_queue_auto;       // at most buffers - 2; auto: 1 while frames keep up
 static double g_period = 1 / 60.0;          // the refresh period (an average of back-to-back flips)
+static double g_b2b[64];                    // the last back-to-back flips' intervals (panel_hz_now)
+static int g_nb2b;
 static int g_pace_mode = -1;                // UA_FB_PACE: -1 not read yet, 0 off, 1 auto, 2 a fixed rate
 static double g_pace_hz;                    // UA_FB_PACE=<hz>
 static double g_pace_slot;                  // the clock the paced pans follow: the next one's time
@@ -740,6 +742,7 @@ static void flipped(double t, unsigned yoffset, unsigned yres, double t_call, in
     // (not from paced flips: a pan held back to its slot is no refresh apart from the one before, and
     // the average crept up until the pacing let go: muOS, 107.5 Hz read as 68 - 70)
     if (b2b && !g_pace_cur && iv > 0.002 && iv < 1.4 * g_period) {
+        g_b2b[g_nb2b++ % 64] = iv;
         g_period += (iv - g_period) / 16;
         // (once, after 600 back-to-back flips: the panel's refresh as the flips measure it, which pmu test
         // judges a run's frame rate against; the mode's timings can be off: muOS 107.5 against 59.968)
@@ -781,6 +784,19 @@ static int pan(int fd, struct fb_var_screeninfo *v)
     c.yres = ch;
     g_crop = 1;
     return r_ioctl(fd, FBIOPAN_DISPLAY, &c);
+}
+
+// The panel's refresh for the log: the 10th percentile of the last 64 back-to-back flips' intervals (a flip is never
+// sooner than one refresh; a missed one is two). g_period's running mean was still on its way down from the mode's
+// timings when pacing began on muOS (logged "refresh 69.8 Hz" where the panel runs 107.5, sunxi's "fps:107.5"), 2026-11-30
+static double panel_hz_now(void)
+{
+    int n = g_nb2b < 64 ? g_nb2b : 64;
+    if (n < 16) return 1 / g_period;
+    double v[64];
+    memcpy(v, g_b2b, n * sizeof v[0]);
+    for (int i = 1; i < n; i++) { double x = v[i]; int j = i; while (j > 0 && v[j - 1] > x) { v[j] = v[j - 1]; j--; } v[j] = x; }
+    return 1 / v[n / 10];
 }
 
 // UA_FB_PACE (above): the period host flips are paced at now, 0 for none
@@ -837,9 +853,9 @@ static void *flip_main(void *arg)
             sleep_s(g_pace_slot - g_period / 2 - t);             // (the pan shows at the first vblank after)
             g_pace_slot += pp;
             if (g_pace_cur != pp) fprintf(stderr, "[fbdev] flips paced at %.1f fps (refresh %.1f Hz; UA_FB_PACE=%s)\n", 1 / pp,
-                                           1 / g_period, g_pace_mode == 2 ? "<hz>" : "auto");
+                                           panel_hz_now(), g_pace_mode == 2 ? "<hz>" : "auto");
         } else if (g_pace_cur > 0) {
-            fprintf(stderr, "[fbdev] flips no longer paced (refresh %.1f Hz)\n", 1 / g_period);
+            fprintf(stderr, "[fbdev] flips no longer paced (refresh %.1f Hz)\n", panel_hz_now());
         }
         g_pace_cur = pp;
         double tc = now();

@@ -609,6 +609,7 @@ int main(int argc, char **argv)
     hitches_init();                            // UA_HITCH_TRACE
     prof_init(root);                           // UA_PROF
     threads_init();                            // UA_AFFINITY, UA_NICE
+    so_add_shims(lockstep_shims());            // UA_PIC: the players' rand/srand on a state of their own (lockstep.c)
     so_add_shims(futex_table());               // UA_FUTEX_STATS, UA_FUTEX_SPIN: Baselib's futex calls
     so_add_shims(memledger_table());           // UA_MEM_LEDGER: who mapped what (the census reports it)
     so_set_load_hook(on_load);                 // libunity (unityhooks.c), libmono (monoinvoke.c)

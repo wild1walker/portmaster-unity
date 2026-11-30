@@ -27,6 +27,13 @@
 // two of its reads would never be seen (jumps and other buttons are key events, which queue). So a
 // d-pad direction sent stays until two more frames were shown, or 250 ms went by, however soon it
 // was let go; a press held longer than that is let go as it is (UA_DPAD_HOLD=0: no hold).
+// UA_INPUT_MONKEY=<seed>[:<every s>] (a test's switch, never a port's): presses chosen by a seeded generator, one about
+// every <every> s (0.6; each gap 0.5 - 1.5 times it), held 0.1 - 2 s: mostly A and the d-pad, some Start, X, Y, the
+// shoulders, rarely B, never Select: through menus into play, for stutter and frame-rate soaks (pmu test --monkey).
+// The same seed gives the same presses at the same times (UA_INPUT_CLOCK=frames:60: the same frames); with UA_PIC it
+// starts once the fixed clock is let go (the fixed-frame shots stay the menu's), UA_INPUT_MONKEY_FROM=<s> later still.
+// Its presses go where scripted ones go (UA_PIC_INPUT=record:<file> writes them: a monkey run that reached a level is a
+// replay from then on)
 // UA_INPUT_LOG=1: for a control that sticks, is missed or comes late: every pad button as SDL gave it
 // with the key sent and Unity's answer, and the axes sent whenever a stick, trigger or the d-pad
 // crosses half travel ("[input] <s> f<frames shown> ..."; the seconds are the [hitch] lines'). Always
@@ -38,8 +45,10 @@
 #include "osk.h"
 #include "pointer.h"
 #include "../jni/unityplayer.h"
+#include "lockstep.h"
 
 #include <SDL2/SDL.h>
+#include <stdint.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -255,7 +264,8 @@ static void send_axes(struct pad *p);
 #define MAX_PRESS 512
 #define KEY_PTR (-2)              // ptr=<x>/<y>: hat_x/hat_y unused, at pos[]
 #define KEY_TEXT (-3)             // text=<chars>: text[]
-static struct press { double at; int key; int hat_x, hat_y; int down; int stick; double period; float pos[2]; int frac; char text[24]; } script[MAX_PRESS];
+static struct press { double at; int key; int hat_x, hat_y; int down; int stick; double period; float pos[2]; int frac; char text[24]; int quiet; } script[MAX_PRESS];
+static int g_parse_quiet;         // presses parsed now are not logged one by one (UA_INPUT_MONKEY's)
 static int nscript, next_press;
 static double t_start;
 static double g_frame_clock;      // UA_INPUT_CLOCK=frames:<fps>: script seconds are frames / <fps>
@@ -328,8 +338,8 @@ static void script_parse_at(const char *spec, double base)
             int hx, hy, stick, k = script_key(b, &hx, &hy, &stick);
             if (k < 0) continue;
             if (period > 0 && hold >= period) hold = period * 0.9;
-            script[nscript++] = (struct press){ at, k, hx, hy, 1, stick, period, { 0, 0 }, 0, "" };
-            script[nscript++] = (struct press){ at + hold, k, hx, hy, 0, stick, period, { 0, 0 }, 0, "" };
+            script[nscript++] = (struct press){ at, k, hx, hy, 1, stick, period, { 0, 0 }, 0, "", g_parse_quiet };
+            script[nscript++] = (struct press){ at + hold, k, hx, hy, 0, stick, period, { 0, 0 }, 0, "", g_parse_quiet };
         }
     }
     qsort(script + next_press, nscript - next_press, sizeof script[0], cmp_press);
@@ -414,6 +424,52 @@ static struct pad *scripted_pad(void)
 // SCRIPT_HOLD_FRAMES frames were presented since the last press, and the first press waits
 // SCRIPT_PAD_FRAMES frames after the pad is taken (a virtual pad appears then, and games such as
 // Rewired's take a frame or two to list it). At 60 fps that is 33 ms; real pads are not affected.
+// UA_INPUT_MONKEY (above): the next press, chosen and timed by a seeded xorshift generator
+static uint32_t g_monkey;               // the generator's state; 0: off
+static double g_monkey_every = 0.6, g_monkey_next = -1, g_monkey_from;
+static long g_monkey_presses;
+static uint32_t monkey_rand(void) { uint32_t x = g_monkey; x ^= x << 13; x ^= x >> 17; x ^= x << 5; return g_monkey = x; }
+static double monkey_unit(void) { return (monkey_rand() >> 8) / 16777216.0; }
+const char *input_monkey_pick(uint32_t r, double *hold_lo, double *hold_hi)
+{
+    static const struct { const char *b; int w; double lo, hi; } t[] = {
+        { "a", 26, 0.1, 0.3 }, { "right", 16, 0.3, 2.0 }, { "down", 8, 0.1, 0.4 }, { "up", 7, 0.1, 0.4 }, { "left", 7, 0.2, 1.2 },
+        { "x", 10, 0.1, 0.5 }, { "y", 6, 0.1, 0.5 }, { "start", 6, 0.1, 0.2 }, { "r1", 4, 0.1, 0.3 }, { "l1", 4, 0.1, 0.3 },
+        { "b", 3, 0.1, 0.2 }, { "right+a", 3, 0.3, 1.0 } };
+    int total = 0;
+    for (unsigned i = 0; i < sizeof t / sizeof t[0]; i++) total += t[i].w;
+    int k = (int)(r % (uint32_t)total);
+    for (unsigned i = 0; i < sizeof t / sizeof t[0]; i++) { if (k < t[i].w) { *hold_lo = t[i].lo; *hold_hi = t[i].hi; return t[i].b; } k -= t[i].w; }
+    *hold_lo = *hold_hi = 0.1;
+    return "a";
+}
+static void script_parse_at(const char *spec, double base);
+static void monkey_run(double t)
+{
+    if (!g_monkey || !lockstep_pic_released()) return;
+    if (g_monkey_next < 0) {
+        g_monkey_next = t > g_monkey_from ? t : g_monkey_from;
+        fprintf(stderr, "[input] monkey: presses from %.1f s, about one every %.2f s (UA_INPUT_MONKEY)\n", g_monkey_next, g_monkey_every);
+    }
+    while (t >= g_monkey_next) {
+        double lo, hi;
+        const char *b = input_monkey_pick(monkey_rand(), &lo, &hi);
+        double hold = lo + (hi - lo) * monkey_unit();
+        char spec[64];
+        snprintf(spec, sizeof spec, "0:%s", b);
+        // (each button of a chord held as long)
+        char full[96] = "";
+        for (char *save, *tok = strtok_r(spec + 2, "+", &save); tok; tok = strtok_r(NULL, "+", &save))
+            snprintf(full + strlen(full), sizeof full - strlen(full), "%s%s~%.2f", full[0] ? "+" : "0:", tok, hold);
+        g_parse_quiet = 1;
+        script_parse_at(full, g_monkey_next);
+        g_parse_quiet = 0;
+        if (++g_monkey_presses <= 20 || g_monkey_presses % 100 == 0)
+            fprintf(stderr, "[input] monkey %.2f s: %s held %.2f s (press %ld)\n", g_monkey_next, b, hold, g_monkey_presses);
+        g_monkey_next += g_monkey_every * (0.5 + monkey_unit());
+    }
+}
+
 #define SCRIPT_HOLD_FRAMES 2
 #define SCRIPT_PAD_FRAMES 3
 static void script_run(void)
@@ -421,6 +477,7 @@ static void script_run(void)
     static struct pad *sp;
     static unsigned long pad_frame, down_frame;
     double t = now_s() - t_start;
+    monkey_run(t);
     while (next_press < nscript && script[next_press].at <= t)
     {
         const struct press *q = &script[next_press];
@@ -454,7 +511,7 @@ static void script_run(void)
         }
         if (!sp) sp = scripted_pad();
         if (!sp) continue;
-        if (p->period <= 0)
+        if (p->period <= 0 && !p->quiet)
             fprintf(stderr, "[input] script %.2f s: %s %d/%d,%d\n", t, p->down ? "down" : "up", p->key, p->hat_x, p->hat_y);
         if (p->down) down_frame = frames_presented();
         if (p->key)
@@ -485,6 +542,15 @@ void input_started(void)
     }
     t_start = now_s();
     if (getenv("UA_INPUT_SCRIPT")) script_parse(getenv("UA_INPUT_SCRIPT"));
+    const char *mk = getenv("UA_INPUT_MONKEY");
+    if (mk && *mk && strcmp(mk, "0")) {
+        g_monkey = (uint32_t)strtoul(mk, NULL, 10) * 2654435761u + 0x9e3779b9u;
+        if (!g_monkey) g_monkey = 1;
+        const char *c2 = strchr(mk, ':');
+        if (c2 && atof(c2 + 1) > 0.05) g_monkey_every = atof(c2 + 1);
+        if (getenv("UA_INPUT_MONKEY_FROM")) g_monkey_from = atof(getenv("UA_INPUT_MONKEY_FROM"));
+        fprintf(stderr, "[input] UA_INPUT_MONKEY=%s: seeded presses%s\n", mk, lockstep_pic_released() ? "" : ", once UA_PIC's fixed clock is let go");
+    }
     pointer_start();
     const char *vd = SDL_WasInit(SDL_INIT_VIDEO) ? SDL_GetCurrentVideoDriver() : NULL;
     if (vd && strcmp(vd, "dummy") && strcmp(vd, "offscreen") && !SDL_GetKeyboardFocus())
@@ -678,7 +744,7 @@ void input_poll(void)
     }
     for (int i = 0; i < MAX_PADS; i++) if ((moved[i] || pads[i].hat_held) && (pads[i].gc || pads[i].virt)) send_axes(&pads[i]);
     live_input();                       // (input.req, read by live_poll's thread)
-    if (next_press < nscript) script_run();
+    if (next_press < nscript || g_monkey) script_run();
     // the soft keyboard opened or closed (the game sees a centred pad while it is open), or the
     // d-pad changed roles (UA_DPAD_SWAP): the pads' axes again
     int again = osk_tick();
