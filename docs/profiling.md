@@ -219,6 +219,37 @@ through the launcher's `tee` (`exec > >(tee log.txt) 2>&1`), a pipe of 64 KB tha
 (Blasphemous logs nothing per frame: 27 lines, 3.6 KB a minute over an 18-minute Knulli soak, the most
 2.8 KB in one second and 6.4 KB in ten, at room changes), so the card's delay lands on `tee`, not the game.
 
+### Bench pitfalls that skewed a day of numbers (Terraria 1.4.6.1 on .NET 10, 2026-11-30)
+
+Each of these made A/B pairs disagree for reasons outside the change being measured. Check them before chasing a
+slow window; they apply to any port, whatever the runtime.
+
+- **Learning runs against reading runs.** A runtime that learns a profile (.NET's TieredPGO writing counts, any
+  "learn in sessions 1, 2, 4, ..." scheme) runs the counting copy of the hot code, roughly 2x slower per call, while
+  its JIT compiles everything twice. Installing a new test build restarted the session count, so 3 of 4 runs in a
+  hold were learning runs: the G350's pirate fight read 44-52 fps in them and 60-61 in reading runs of the same build.
+  Run one learning run per new build, then force reading (`TR_PGO=read` in Terraria) for every timed run, and print
+  the mode in the log. For players the profile is now learnt by a silent scripted run at setup, never in play.
+- **Logins during a run (dArkOS).** Every ssh login on the G350 starts systemd --user, a session dbus and
+  mpris-proxy: about 0.75 CPU-seconds in a burst, ~50 ms stutters in the run being measured. Keep one ssh session
+  open for the whole run (launch, wait and sample inside it) and never poll, scp or read temperatures from another
+  shell while a timed run is going. Device-lock status commands must not touch the handheld during someone's hold.
+- **The frontend's memory differs between launches.** EmulationStation on the G350 was ~120 MB at the first launch
+  of a hold and ~210 MB from the second on: every later run had ~100 MB less available. Compare A and B in matching
+  launch slots (or A B B A); the later slots are what a player coming back from another game gets.
+- **Another job's leftovers.** A process left running by another agent's aborted run (313 MB) made four runs read
+  0 fps. busybox `pgrep -x` compares the whole argv0, so `./name` was missed: check `/proc/*/comm`, and start every
+  timed run with a clean check (available memory over a floor, no game process running).
+- **A summary that averaged the wrong windows.** A test script's awk averaged only windows 7 and later and read
+  fields by stale positions (RSS printed as "late frames"). Print every window by name instead.
+- **Ruled out on muOS's exFAT card:** small file writes (20-200 kB every 2 s, as record files) did not slow 4 kB
+  page reads (p99 under 12 ms, no system gaps), so rare whole-system stalls there are not the game's writes.
+
+A driver finding from the same day, for any GLES port on Mali: the first draw of a session into a render target that
+keeps its contents (no clear), followed by binding the screen, made the driver do one-time work (70-80 ms of CPU and
+~90 faults into libmali, which on Knulli lives on a squashfs): 335-554 ms on the first in-world frame after a cold
+boot. Doing one such pass on a 16x16 target during the loading screen moved it there (38-84 ms first frames).
+
 ## Worked example: Hollow Knight, King's Pass (Unity 6000.0, Mono)
 
 On the RG34XX-SP the game ran King's Pass at 32 - 34 fps (2026-10-22; 33 - 37 with the host's flips:
