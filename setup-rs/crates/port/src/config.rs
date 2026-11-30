@@ -370,6 +370,43 @@ pub fn opt_len(o: &Val) -> usize {
     }
 }
 
+/// ua_host's check-only switches: they fix the game's clock, seed its Random, hold its loads or read every frame back
+/// (UA_PIC, UA_PIC_*, UA_LOCKSTEP*, UA_FRAME_HASH*). `pmu test` sets them for one run; a port never does: port new
+/// refuses them in [runtime*] and the questions' env, package refuses a port.env or launcher that sets one, the
+/// launchers unset them, port auto never makes one (docs/runtime.md).
+pub const TEST_ONLY_ENV: &[&str] = &["UA_PIC", "UA_LOCKSTEP", "UA_FRAME_HASH"];
+
+/// Whether a variable is one of TEST_ONLY_ENV's (the name or the name and `_...`: UA_PICTURE is not).
+pub fn test_only_env(k: &str) -> bool {
+    TEST_ONLY_ENV.iter().any(|p| k == *p || k.strip_prefix(p).is_some_and(|r| r.starts_with('_')))
+}
+
+/// The check-only variables a shell text sets (`X=...`, `export X=...`, `[ -n "${X+x}" ] || export X=...`), comments
+/// left out.
+pub fn test_only_assignments(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let code = line.split('#').next().unwrap_or("");
+        let b = code.as_bytes();
+        let mut i = 0;
+        while i < b.len() {
+            if b[i].is_ascii_uppercase() && (i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_' || b[i - 1] == b'$' || b[i - 1] == b'{')) {
+                let s = i;
+                while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
+                    i += 1;
+                }
+                let name = &code[s..i];
+                if i < b.len() && b[i] == b'=' && test_only_env(name) && !out.iter().any(|x| x == name) {
+                    out.push(name.to_string());
+                }
+            } else {
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
 /// validate(cfg): stops with every error found.
 pub fn validate(cfg: &Dict) -> Result<()> {
     let p = cfg.dict("port");
@@ -390,6 +427,8 @@ pub fn validate(cfg: &Dict) -> Result<()> {
         for k in cfg.dict(sec).keys() {
             if !rx::env(k) {
                 errs.push(format!("{sec}.{k}: not an environment variable name"));
+            } else if test_only_env(k) {
+                errs.push(format!("{sec}.{k}: a check's switch (it fixes the game's clock or reads every frame back): pmu test sets it for a run, a port never does"));
             }
         }
     }
@@ -417,7 +456,9 @@ pub fn validate(cfg: &Dict) -> Result<()> {
             }
         }
         if let Some(e) = qd.get("env").filter(|e| e.truthy()) {
-            if !e.as_str().is_some_and(rx::env) {
+            if e.as_str().is_some_and(test_only_env) {
+                errs.push(format!("questions.{idr}: env {}: a check's switch, never a port's", e.repr()));
+            } else if !e.as_str().is_some_and(rx::env) {
                 errs.push(format!("questions.{idr}: env {} is not a variable name", e.repr()));
             }
         }

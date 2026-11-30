@@ -981,6 +981,17 @@ fn write_submission(ctx: &PackCtx, out: &Path, launcher: &str, imgs: &[(&str, Op
 }
 
 /// The release zip of a port folder made by `port new`; returns its path.
+/// The check-only variables (config::TEST_ONLY_ENV) the port folder's port.env, answers.env and launcher set.
+pub fn test_only_in_port(port_src: &Path, name: &str, title: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for rel in [format!("{name}/port.env"), format!("{name}/answers.env"), format!("{title}.sh")] {
+        if let Ok(t) = fs::read_to_string(port_src.join(&rel)) {
+            out.extend(crate::config::test_only_assignments(&t).into_iter().map(|k| format!("{rel}: {k}")));
+        }
+    }
+    out
+}
+
 pub fn package(repo: &Repo, port_src: &str, opts: &PackOpts, log: &mut dyn FnMut(&str)) -> Result<PathBuf> {
     let port_src = abspath(Path::new(port_src));
     if std::env::var("PMUNITY_PORT_HOOKS").is_ok_and(|h| h.split(',').any(|m| !m.is_empty())) {
@@ -1005,6 +1016,18 @@ pub fn package(repo: &Repo, port_src: &str, opts: &PackOpts, log: &mut dyn FnMut
     if !AARCH64_ROUTES.contains(&rname.as_str()) {
         return Err(exit(format!(
             "this port folder was made for the {rname} route (an armhf setup and player; armhf was removed, tag last-armhf): run `port new` again, which takes the mono-arm64 route"
+        )));
+    }
+    // (a check's switches never reach a player: port.toml's, the port folder's port.env and its launcher)
+    let mut bad: Vec<String> = Vec::new();
+    for sec in ["runtime", "runtime_low", "runtime_lowmem"] {
+        bad.extend(cfg.dict(sec).keys().filter(|k| crate::config::test_only_env(k)).map(|k| format!("[{sec}] {k}")));
+    }
+    bad.extend(test_only_in_port(&port_src, &name, &title));
+    if !bad.is_empty() {
+        return Err(exit(format!(
+            "{}: a check's switch (it fixes the game's clock or reads every frame back; pmu test sets it for one run): never in a release",
+            bad.join(", ")
         )));
     }
     let (covers, why) = crate::text::pmu_covers(&cfg);

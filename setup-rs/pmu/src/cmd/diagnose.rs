@@ -67,6 +67,9 @@ pub fn parse_apply(s: &str) -> Result<Apply, String> {
         return Err(format!("apply {s:?}: a table and key of letters, digits and _"));
     }
     port::toml::loads(&format!("x = {value}")).map_err(|e| format!("apply {s:?}: the value: {e}"))?;
+    if port::config::test_only_env(key) {
+        return Err(format!("apply {s:?}: {key} is a check's switch (pmu test sets it for a run), never a port's"));
+    }
     Ok(Apply { table: table.into(), key: key.into(), value: value.into() })
 }
 
@@ -427,6 +430,11 @@ mod tests {
         }
         assert!(parse_apply("toml:runtime.UA_X = \"1\"").unwrap().env_only());
         assert!(parse_apply("toml:a.b = [1,").is_err() && parse_apply("env:X=1").is_err() && parse_apply("toml:x = 1").is_err());
+        // (a check's switches never become a port's: UA_PIC fixes the game's clock and seeds its Random)
+        for k in ["UA_PIC", "UA_PIC_TEST_PIXEL", "UA_LOCKSTEP", "UA_FRAME_HASH_SHOTS"] {
+            assert!(parse_apply(&format!("toml:runtime.{k} = \"1\"")).is_err(), "{k}");
+        }
+        assert!(parse_apply("toml:runtime.UA_PICTURE = \"high\"").is_ok());
         assert!(parse("[[symptom]]\nid=\"a\"\nsignature=\"x\"\ncause=\"c\"\nfix=\"f\"\ndoc=\"d.md\"\nauto=true\n").is_err());
     }
 

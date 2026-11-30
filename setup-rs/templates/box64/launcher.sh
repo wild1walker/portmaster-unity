@@ -55,6 +55,9 @@ fi
 EXE=; GAME_DIR=
 [ -f "$GAMEDIR/game.env" ] && source "$GAMEDIR/game.env"
 [ -f "$GAMEDIR/port.env" ] && source "$GAMEDIR/port.env"
+# a check's switches never reach a player (they fix the game's clock, seed its Random or read every frame back:
+# pmu test sets them for one run; docs/runtime.md, UA_PIC)
+unset UA_PIC ${!UA_PIC_*} ${!UA_LOCKSTEP*} ${!UA_FRAME_HASH*}
 GD="$GAMEDIR/gamedata/$GAME_DIR"
 if [ -z "$EXE" ] || [ ! -f "$GD/$EXE" ]; then
   # (game.env did not reach the card whole, or the game's folder was moved or deleted)
