@@ -198,6 +198,13 @@ never the menu's lines, whatever ua_host or settings the run has (2026-11-12, G3
 runs lost to it, first blamed on the stripped ua_host). Keep a known-good copy of the prefs beside
 the test copy and check the key before a run (`grep -c GameLangSet data/shared_prefs/*.prefs`).
 
+A test that stops its own processes on a shared handheld finds them through `/proc/<pid>/cmdline` (and the process
+group in `/proc/<pid>/stat`, field 5), never through `ps`: Knulli's busybox `ps -ef` cuts the command line at the
+terminal's width over adb, so a check by path (`ps -ef | grep <folder>/setup/pmu`) matched nothing while a setup's
+patchscript and pmu went on running after the test's hold had ended (2026-11-30: twice, about 10 minutes each, on the
+RG34XX-SP while another session's runs were due). A run that cannot finish within one devlock hold does not belong on
+a shared handheld in pieces: run it in the container, or ask for a longer hold.
+
 The bench's game writes its log straight into `run.log` on the handheld's card (`>> run.log 2>&1`), so a
 log line can stall the frame that writes it while the card is busy: on muOS (Blasphemous, 2026-11-17, with
 `UA_PROF` writing its recording at the same time) UnityMain sat 459 ms in `write()` from a Unity log line,
