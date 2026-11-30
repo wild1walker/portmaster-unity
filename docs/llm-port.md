@@ -162,7 +162,8 @@ puts back what it changed and deletes the copy. Each run records the picture (ag
 run's: a run whose picture differs is dropped), the `[fps]` windows, each thread's CPU, memory,
 temperatures and the log's known failures. Done: exit 0 and the summary table: one row per variant
 (fps, p50, p90, frames over 50 ms, memory, temperature, top threads, picture, log), then the verdict
-against the 60 fps bar; `--full` adds every run. The files stay in `--out` (`summary.txt`,
+against the panel's own refresh (read from the run: fps within 1 %, p90 under 1.08 frame periods, at
+least period + 1.5 ms, 0 frames over 50 ms; on the G350 that is the 60 fps bar); `--full` adds every run. The files stay in `--out` (`summary.txt`,
 `res/out/<run>.log`). Proven on all three handhelds with a test game (2026-11-29). Then the release itself through the firmware: unzip it into `ports/`, launch
 from the menu, check the setup's progress screen, the questions, a setup with the network off, the
 pad, sound, saves and the exit hotkey ([porting.md](porting.md#8-on-a-device)).

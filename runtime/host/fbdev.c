@@ -464,7 +464,7 @@ void fbdev_setup(void)
     // flips tell)
     double ht = (double)v.xres + v.left_margin + v.right_margin + v.hsync_len, vt = (double)v.yres + v.upper_margin + v.lower_margin + v.vsync_len;
     double p = v.pixclock ? v.pixclock * 1e-12 * ht * vt : 0;
-    if (p > 1 / 250.0 && p < 1 / 20.0) g_period = p;
+    if (p > 1 / 250.0 && p < 1 / 20.0) { g_period = p; fprintf(stderr, "[fbdev] mode refresh %.2f Hz (its timings)\n", 1 / p); }
     if (want <= 0 && g_mode == FLIP_HOST && g_buffers < 4) want = fit >= 4 ? 4 : 3;
     // UA_ASPECT with bars above and below: no copy. Unity draws into the bottom lines of its surface
     // (GL's origin), so a surface of the bar above plus the picture has the picture where the panel
@@ -739,7 +739,13 @@ static void flipped(double t, unsigned yoffset, unsigned yres, double t_call, in
     g_last_flip = t;
     // (not from paced flips: a pan held back to its slot is no refresh apart from the one before, and
     // the average crept up until the pacing let go: muOS, 107.5 Hz read as 68 - 70)
-    if (b2b && !g_pace_cur && iv > 0.002 && iv < 1.4 * g_period) g_period += (iv - g_period) / 16;
+    if (b2b && !g_pace_cur && iv > 0.002 && iv < 1.4 * g_period) {
+        g_period += (iv - g_period) / 16;
+        // (once, after 600 back-to-back flips: the panel's refresh as the flips measure it, which pmu test
+        // judges a run's frame rate against; the mode's timings can be off: muOS 107.5 against 59.968)
+        static int n_b2b;
+        if (++n_b2b == 600) fprintf(stderr, "[fbdev] refresh %.2f Hz measured from the flips\n", 1 / g_period);
+    }
     double expect = g_pace_cur > g_period ? g_pace_cur : g_period;     // (paced flips: a refresh or two apart)
     if (g_mode == FLIP_HOST && g_queue_auto && iv > 1.5 * expect && g_queue < g_queue_max) {
         g_queue = g_queue_max;                       // a missed refresh: the GPU gets the next frame again

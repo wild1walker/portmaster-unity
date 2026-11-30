@@ -162,10 +162,13 @@ fn short(n: &str) -> String {
     n.chars().take(10).collect()
 }
 
-/// The verdict line against the done bar: 60 fps, p90 under 18 ms (vsync's own jitter keeps a steady 60 at
-/// 16.8 - 16.9 ms on the G350; a missed vsync is 33 ms), no frame over 50 ms; a run with a differing
-/// picture does not count.
-pub fn verdict(variants: &[Variant], runs: &[Run]) -> String {
+/// Whether runs keep up with their panel: fps within 1 % of the refresh, p90 under 1.08 frame periods
+/// (at least 1.5 ms over one period: a fast panel's frame times jitter by about that much in absolute
+/// terms, muOS's 9.3 ms period read 10.7 at p90 with every frame on time; a missed refresh is a whole
+/// period more), no frame over 50 ms (a run with a differing picture does not count). The panel's refresh is read
+/// from each run's log (metrics::refresh_hz), 60 Hz when no log line tells it. On the G350, the done
+/// goal's device, that is the 60 fps bar itself.
+pub fn verdict(variants: &[Variant], runs: &[Run], g350: bool) -> String {
     let mut parts = Vec::new();
     for (vi, v) in variants.iter().enumerate() {
         let kept: Vec<&RunStats> = runs.iter().filter(|r| r.variant == vi && r.dropped.is_none()).filter_map(|r| r.stats.as_ref()).collect();
@@ -176,8 +179,21 @@ pub fn verdict(variants: &[Variant], runs: &[Run]) -> String {
         let fps = mean(&kept.iter().map(|s| s.fps).collect::<Vec<_>>());
         let p90 = kept.iter().map(|s| s.worst_p90).fold(0.0, f64::max);
         let hitches: u32 = kept.iter().map(|s| s.over50).sum();
-        let ok = fps >= 59.5 && p90 < 18.0 && hitches == 0;
-        parts.push(format!("{}: {} ({fps:.1} fps, p90 max {p90:.1} ms, {hitches} frames > 50 ms)", v.name, if ok { "meets the 60 fps bar" } else { "below the bar" }));
+        let known: Vec<f64> = kept.iter().filter_map(|s| s.refresh_hz).collect();
+        let hz = if known.is_empty() { 60.0 } else { mean(&known) };
+        let period = 1000.0 / hz;
+        let ok = fps >= 0.99 * hz && p90 < (1.08 * period).max(period + 1.5) && hitches == 0;
+        let what = match (g350, ok) {
+            (true, true) => "meets the 60 fps bar".to_string(),
+            (true, false) => "below the 60 fps bar".to_string(),
+            (false, true) => format!("keeps up with its {hz:.1} Hz panel"),
+            (false, false) => format!("below its {hz:.1} Hz panel"),
+        };
+        parts.push(format!(
+            "{}: {what} ({fps:.1} fps, p90 max {p90:.1} ms, {hitches} frames > 50 ms{})",
+            v.name,
+            if known.is_empty() { "; refresh not in the log: 60 Hz assumed" } else { "" }
+        ));
     }
     parts.join("; ")
 }
@@ -225,6 +241,7 @@ mod tests {
             cpu_mhz: 1512.0,
             threads: vec![("UnityMain".into(), 80.0), ("UnityGfxDeviceW".into(), 40.0)],
             ended: "ran the full 60 s: stopping the game".into(),
+            refresh_hz: Some(60.0),
         }
     }
 
@@ -252,9 +269,38 @@ mod tests {
         assert!(rows[1].contains("UnityMain 80 UnityGfxDe 40"), "{t}");
         let full = table(&vs, &runs, true);
         assert!(full.contains("B2       70.0") && full.contains("DROPPED: picture differs") && full.contains("picture: shot-1.ppm: 3 pixels"), "{full}");
-        let vd = verdict(&vs, &runs);
-        assert!(vd.starts_with("A: below the bar (59.7 fps, p90 max 17.1 ms, 1 frames > 50 ms); B: meets the 60 fps bar"), "{vd}");
+        let vd = verdict(&vs, &runs, true);
+        assert!(vd.starts_with("A: below the 60 fps bar (59.7 fps, p90 max 17.1 ms, 1 frames > 50 ms); B: meets the 60 fps bar"), "{vd}");
         let steady = vec![run("A1", 0, stats(60.3, 16.9, 0), None)];
-        assert!(verdict(&vs[..1], &steady).starts_with("A: meets the 60 fps bar"), "the G350's steady 60 is 16.9 ms p90");
+        assert!(verdict(&vs[..1], &steady, true).starts_with("A: meets the 60 fps bar"), "the G350's steady 60 is 16.9 ms p90");
+    }
+
+    #[test]
+    fn judged_against_each_panel() {
+        let vs = [v("A")];
+        // Knulli: a 59.5 Hz panel (p50 16.8 ms), 59.6 fps, p90 18.0 ms: keeps up (16.81 + 1.5 = 18.31)
+        let mut k = stats(59.6, 18.0, 0);
+        k.refresh_hz = Some(59.5);
+        assert!(verdict(&vs, &[run("A1", 0, k.clone(), None)], false).starts_with("A: keeps up with its 59.5 Hz panel"));
+        // (the same run judged as if at 61 Hz fails its fps; p90 past the allowance fails; one frame over 50 ms always fails)
+        let mut k61 = k.clone();
+        k61.refresh_hz = Some(61.0);
+        assert!(verdict(&vs, &[run("A1", 0, k61, None)], false).starts_with("A: below its 61.0 Hz panel"));
+        let mut kp = k.clone();
+        kp.worst_p90 = 18.5;
+        assert!(verdict(&vs, &[run("A1", 0, kp, None)], false).starts_with("A: below"));
+        let mut kh = k.clone();
+        kh.over50 = 1;
+        assert!(verdict(&vs, &[run("A1", 0, kh, None)], false).starts_with("A: below"));
+        // muOS: 107.5 Hz flips, 106.5 fps, p90 10.7 ms: keeps up; 100 fps there does not
+        let mut m = stats(106.5, 10.7, 0);
+        m.refresh_hz = Some(107.5);
+        assert!(verdict(&vs, &[run("A1", 0, m.clone(), None)], false).starts_with("A: keeps up with its 107.5 Hz panel"));
+        m.fps = 100.0;
+        assert!(verdict(&vs, &[run("A1", 0, m, None)], false).starts_with("A: below its 107.5 Hz panel"));
+        // no refresh in the log: 60 Hz, said so
+        let mut u = stats(60.0, 16.8, 0);
+        u.refresh_hz = None;
+        assert!(verdict(&vs, &[run("A1", 0, u, None)], false).contains("60 Hz assumed"));
     }
 }
