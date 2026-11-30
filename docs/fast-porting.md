@@ -134,5 +134,7 @@ its seek limit with three containers (a 16-minute link of pmu's tests); (5) the 
 again for 43 min, so the smoke test went to muOS. Each run went on from where it stopped. The muOS
 smoke test: 59.9 fps (the game paces itself at 60), 5 frames over 50 ms in the first seconds after the
 warm-up, and the log scan matched `stack-trace-every-log` (the game logs with script stack traces: the
-settings step's `stack_trace_types`), the kind of finding the smoke test is for. The G350 smoke test
-waits for Terraria's agent to release it.
+settings step's `stack_trace_types`), the kind of finding the smoke test is for. **The G350 smoke test is
+pending**: Terraria's agent holds the G350 back to back (each hold queued while the last runs), and
+Terraria goes first, so `port auto --device g350` (the cache skips every step but the device's, about
+8 min on the handheld) waits for a gap in its holds.
