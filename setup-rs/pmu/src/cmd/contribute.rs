@@ -109,6 +109,7 @@ impl LineRules {
         LineRules {
             personal: vec![
                 (r(r"/Users/[A-Za-z0-9._-]+"), "a macOS home folder"),
+                (r(r"/Volumes/[A-Za-z0-9._-]+"), "a macOS drive"),
                 (r(r"/home/[A-Za-z0-9._-]+"), "a Linux home folder"),
                 (r(r"(?i)[A-Z]:\\Users\\"), "a Windows home folder"),
                 (r(r"\b(?:\d{1,3}\.){3}\d{1,3}\b"), "an IP address"),
@@ -564,6 +565,7 @@ mod tests {
         assert!(r.line_refusal("docs/x.md", &format!("adb -s {} shell", "0123456789ABCDEF")).is_some());
         // allowed: placeholders, noreply, loopback, versions, a common name
         assert!(r.line_refusal("docs/x.md", "the folder /Users/<name> on a Mac").is_none());
+        assert!(r.line_refusal("docs/x.md", &format!("/{}/Work/x.sh", "Volumes")).unwrap().contains("drive"));
         assert!(r.line_refusal("docs/x.md", &format!("{}@users.noreply.github.com", "wild1walker")).is_none());
         assert!(r.line_refusal("docs/x.md", "listen on 127.0.0.1:2222").is_none());
         assert!(r.line_refusal("docs/x.md", "Unity 2017.4.40.1 and 6000.0.61.2").is_none());

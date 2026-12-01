@@ -1,5 +1,5 @@
-//! The handhelds `pmu test` knows, and how a command or a copy reaches each: ssh (the G350 over its
-//! USB network, muOS over the USB pipe's port 2222) or adb (Knulli). Every command is run with a
+//! The handhelds `pmu test` knows, and how a command or a copy reaches each: ssh (the G350, muOS; the
+//! address, port and key from the porter's environment or ssh config, none built in) or adb (Knulli). Every command is run with a
 //! timeout and decided on a marker it echoes (adb on Knulli returns no exit status: `echo
 //! __PMU_RC=$?` is appended and read back); copies are rate-limited (USB network load once hung the
 //! G350). On the porter's computer through pmu.sh, ssh and adb run there (port::host).
@@ -11,7 +11,7 @@ use std::process::Command;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Link {
-    Ssh { target: String, port: u16, key: String },
+    Ssh { target: String, port: Option<u16>, key: Option<String> },
     Adb { serial: Option<String> },
 }
 
@@ -39,16 +39,22 @@ pub struct Device {
     pub launch: Launch,
 }
 
-/// The three handhelds (2026-11-29), each overridable: PMU_TEST_G350, PMU_TEST_MUOS (user@host[:port]),
-/// PMU_TEST_KEY (the ssh key), PMU_TEST_ADB_SERIAL.
+/// The three handhelds (2026-11-29), each from the porter's environment (pmu.sh passes these on):
+/// PMU_TEST_G350, PMU_TEST_MUOS (user@host[:port]; unset: ssh's own config for the host `g350` / `muos`),
+/// PMU_TEST_KEY (an ssh key; unset: ssh's own config and agent), PMU_TEST_ADB_SERIAL. No address or key
+/// is built in.
 pub fn device(name: &str) -> Option<Device> {
+    device_with(name, &|v| std::env::var(v).ok().filter(|s| !s.is_empty()))
+}
+
+fn device_with(name: &str, env: &dyn Fn(&str) -> Option<String>) -> Option<Device> {
     // (`~/` stays for the shell that runs ssh to expand: the porter's computer's home under pmu.sh)
-    let key = std::env::var("PMU_TEST_KEY").unwrap_or_else(|_| "~/.ssh/id_handheld".into());
-    let ssh = |v: &str, dflt: &str, port: u16| {
-        let t = std::env::var(v).unwrap_or_else(|_| dflt.to_string());
+    let key = env("PMU_TEST_KEY");
+    let ssh = |v: &str, alias: &str| {
+        let t = env(v).unwrap_or_else(|| alias.to_string());
         let (target, port) = match t.rsplit_once(':') {
-            Some((h, p)) if p.parse::<u16>().is_ok() => (h.to_string(), p.parse().unwrap()),
-            _ => (t, port),
+            Some((h, p)) if p.parse::<u16>().is_ok() => (h.to_string(), p.parse().ok()),
+            _ => (t, None),
         };
         Link::Ssh { target, port, key: key.clone() }
     };
@@ -56,17 +62,17 @@ pub fn device(name: &str) -> Option<Device> {
     // pid 7 or so, hence the start time too; %C hashes host, port and user)
     static TOKEN: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     let token = TOKEN.get_or_init(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos() ^ d.as_secs() as u32).unwrap_or(0) % 1_000_000);
-    let mux = match std::env::var("PMU_TEST_MUX").as_deref() {
-        Ok("0") => None,
+    let mux = match env("PMU_TEST_MUX").as_deref() {
+        Some("0") => None,
         _ => Some(format!("~/.ssh/pmu-{}-{token}-%C", std::process::id())),
     };
     Some(match name {
-        "g350" => Device { mux: mux.clone(), name: "g350", lock: "g350", link: ssh("PMU_TEST_G350", "user@handheld", 22), uatest: "/roms/uatest", launch: Launch::EsMenu },
+        "g350" => Device { mux: mux.clone(), name: "g350", lock: "g350", link: ssh("PMU_TEST_G350", "g350"), uatest: "/roms/uatest", launch: Launch::EsMenu },
         "muos" => Device {
             mux: mux.clone(),
             name: "muos",
             lock: "muos",
-            link: ssh("PMU_TEST_MUOS", "root@127.0.0.1", 2222),
+            link: ssh("PMU_TEST_MUOS", "muos"),
             uatest: "/mnt/mmc/uatest",
             launch: Launch::MuosGameMode,
         },
@@ -74,7 +80,7 @@ pub fn device(name: &str) -> Option<Device> {
             mux: None,
             name: "knulli",
             lock: "knulli",
-            link: Link::Adb { serial: std::env::var("PMU_TEST_ADB_SERIAL").ok() },
+            link: Link::Adb { serial: env("PMU_TEST_ADB_SERIAL") },
             uatest: "/userdata/roms/uatest",
             launch: Launch::AdbStopEs,
         },
@@ -136,7 +142,12 @@ impl Device {
         if scp {
             v.push("-q".into());
         }
-        for o in ["-i", key, "-o", "IdentitiesOnly=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3", "-o", "BatchMode=yes"] {
+        if let Some(k) = key {
+            for o in ["-i", k, "-o", "IdentitiesOnly=yes"] {
+                v.push(o.to_string());
+            }
+        }
+        for o in ["-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3", "-o", "BatchMode=yes"] {
             v.push(o.to_string());
         }
         if let Some(cp) = &self.mux {
@@ -145,8 +156,10 @@ impl Device {
                 v.push(o);
             }
         }
-        v.push(if scp { "-P" } else { "-p" }.into());
-        v.push(port.to_string());
+        if let Some(p) = port {
+            v.push(if scp { "-P" } else { "-p" }.into());
+            v.push(p.to_string());
+        }
         v
     }
 
@@ -276,27 +289,43 @@ pub fn clip(s: &str, n: usize) -> String {
 mod tests {
     use super::*;
 
+    /// A device under a made-up environment (the real one never decides a test).
+    fn dev(name: &str) -> Device {
+        device_with(name, &|v| match v {
+            "PMU_TEST_G350" => Some("me@handheld:22".into()),
+            "PMU_TEST_MUOS" => Some("root@localhost:2222".into()),
+            "PMU_TEST_KEY" => Some("~/.ssh/k".into()),
+            _ => None,
+        })
+        .unwrap()
+    }
+
     #[test]
     fn devices_and_their_links() {
-        let g = device("g350").unwrap();
+        let g = dev("g350");
         assert_eq!(g.launch, Launch::EsMenu);
-        assert!(matches!(&g.link, Link::Ssh { target, port: 22, .. } if target == "user@handheld"));
-        let m = device("muos").unwrap();
-        assert!(matches!(&m.link, Link::Ssh { target, port: 2222, key } if target == "root@127.0.0.1" && key.ends_with(".ssh/id_handheld")));
-        assert_eq!(device("knulli").unwrap().link, Link::Adb { serial: None });
+        assert!(matches!(&g.link, Link::Ssh { target, port: Some(22), .. } if target == "me@handheld"));
+        let m = dev("muos");
+        assert!(matches!(&m.link, Link::Ssh { target, port: Some(2222), key: Some(key) } if target == "root@localhost" && key == "~/.ssh/k"));
+        assert_eq!(dev("knulli").link, Link::Adb { serial: None });
         assert!(device("rg35xx").is_none());
+        // (nothing set: ssh's own config names the host, port and key)
+        let bare = device_with("g350", &|_| None).unwrap();
+        assert_eq!(bare.link, Link::Ssh { target: "g350".into(), port: None, key: None });
+        let a = bare.shell_argv("true");
+        assert!(!a.contains(&"-i".to_string()) && !a.contains(&"-p".to_string()) && a.contains(&"g350".to_string()), "{a:?}");
     }
 
     #[test]
     fn marked_commands() {
-        let k = device("knulli").unwrap();
+        let k = dev("knulli");
         let a = k.shell_argv("ls /x");
         assert_eq!(a[..2], ["adb".to_string(), "shell".to_string()]);
         assert!(a[2].ends_with("\necho __PMU_RC=$?"));
         // (Knulli's adb: \r\n, and the exit status of adb itself means nothing)
         assert_eq!(read_marked("a\r\nb\r\n__PMU_RC=3\r\n"), ("a\nb".to_string(), Some(3)));
         assert_eq!(read_marked("half the output"), ("half the output".to_string(), None));
-        let m = device("muos").unwrap();
+        let m = dev("muos");
         let a = m.shell_argv("true");
         assert!(a.contains(&"-p".to_string()) && a.contains(&"2222".to_string()) && a.contains(&"BatchMode=yes".to_string()));
     }
@@ -304,29 +333,29 @@ mod tests {
     /// One ssh connection a hold (a login on dArkOS costs ~0.75 CPU-seconds): commands and copies share it; adb has none.
     #[test]
     fn one_connection_a_hold() {
-        let g = device("g350").unwrap();
+        let g = dev("g350");
         let cp = g.mux.clone().unwrap();
         assert!(cp.starts_with("~/.ssh/pmu-") && cp.ends_with("-%C") && cp.contains(&std::process::id().to_string()), "{cp}");
-        assert_eq!(device("muos").unwrap().mux.unwrap(), cp, "one socket name a pmu");
+        assert_eq!(dev("muos").mux.unwrap(), cp, "one socket name a pmu");
         assert!(cp.len() < 40, "a socket path within the limit once expanded: {cp}");
         for a in [g.shell_argv("true"), g.copy_argv(&["/x".into()], "/roms/uatest/me", 1), g.fetch_argv("/r/out", Path::new("/o"))] {
             assert!(a.contains(&"ControlMaster=auto".to_string()) && a.contains(&format!("ControlPath={cp}")) && a.contains(&"ControlPersist=3600".to_string()), "{a:?}");
         }
-        assert_eq!(g.close_argv().unwrap(), vec!["ssh".to_string(), "-o".into(), format!("ControlPath={cp}"), "-O".into(), "exit".into(), "user@handheld".into()]);
-        let k = device("knulli").unwrap();
+        assert_eq!(g.close_argv().unwrap(), vec!["ssh".to_string(), "-o".into(), format!("ControlPath={cp}"), "-O".into(), "exit".into(), "me@handheld".into()]);
+        let k = dev("knulli");
         assert!(k.mux.is_none() && k.close_argv().is_none());
     }
 
     #[test]
     fn copies_are_rate_limited() {
-        let g = device("g350").unwrap();
+        let g = dev("g350");
         let a = g.copy_argv(&["/x/game".into()], "/roms/uatest/me", 32000);
         assert_eq!(a[0], "scp");
         let l = a.iter().position(|x| x == "-l").unwrap();
         assert_eq!(a[l + 1], "32000");
-        assert_eq!(a.last().unwrap(), "user@handheld:/roms/uatest/me/");
+        assert_eq!(a.last().unwrap(), "me@handheld:/roms/uatest/me/");
         assert!(a.contains(&"-P".to_string()));
-        let k = device("knulli").unwrap().copy_argv(&["/x/a".into()], "/userdata/roms/uatest/me", 1);
+        let k = dev("knulli").copy_argv(&["/x/a".into()], "/userdata/roms/uatest/me", 1);
         assert_eq!(k, vec!["adb", "push", "/x/a", "/userdata/roms/uatest/me/"]);
     }
 

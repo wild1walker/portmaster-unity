@@ -42,6 +42,9 @@ Most of it was not new work:
    launches through the firmware's own menu path, a timeout on every wait, records everything at
    once (picture, fps with p50/p90, frames over 50 ms, per-thread CPU, memory, temperatures, log
    scan), runs every queued variant in one hold (A B B A), puts the device back, deletes its copy.
+   No address, key or lock path is built in: PMU_DEVLOCK names the lock script, PMU_TEST_G350 /
+   PMU_TEST_MUOS (user@host[:port]; unset: ssh config's `g350` / `muos` host) and PMU_TEST_KEY the
+   handhelds (pmu.sh passes them on).
    Output: one summary table.
 5. **Short output by default.** `--brief` on every pmu command (at most ~20 lines: verdict, numbers,
    the next command); full logs stay in files and are named, not printed.

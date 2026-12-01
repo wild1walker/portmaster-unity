@@ -18,6 +18,8 @@
 #                the port folder
 #   DONORS, PMU_DIR, PYBUNDLE, PMUNITY_MONO64_WORK, BOX64_OUT, NUGET_PACKAGES, PMUNITY_ASMPATCH, DOTNET,
 #   OUT          passed to pmu (paths mounted); DOTNET defaults to this computer's dotnet when there is one
+#   PMU_DEVLOCK, PMU_TEST_G350, PMU_TEST_MUOS, PMU_TEST_KEY, PMU_TEST_ADB_SERIAL, PMU_TEST_MUX
+#                passed to pmu test as they are (its lock script and handhelds: none built in)
 #   PMU_ENV      more variables passed (names, space-separated: pmu-dev.sh's)
 # (pmu.sh --serve <dir> runs the request loop alone, until <dir>/stop: crates/port's tests.)
 set -euo pipefail
@@ -92,7 +94,7 @@ mkdir -p "$X/tmp"
 # stops pmu too; a stopped pmu.sh port auto had left its pmu running, still queued for a handheld, 2026-11-30)
 args=(--rm --init --pull=never --platform linux/arm64 -w "$PWD" -e PMU_HOST_EXEC="$X" -e TMPDIR="$X/tmp" -e PMUNITY_REPO="$PM")
 for m in "${mounts[@]}"; do args+=(-v "$m:$m"); done
-for v in $VARS PMUNITY_ASMPATCH DOTNET ${PMU_ENV:-}; do [ -z "${!v:-}" ] || args+=(-e "$v=${!v}"); done
+for v in $VARS PMUNITY_ASMPATCH DOTNET PMU_DEVLOCK PMU_TEST_G350 PMU_TEST_MUOS PMU_TEST_KEY PMU_TEST_ADB_SERIAL PMU_TEST_MUX ${PMU_ENV:-}; do [ -z "${!v:-}" ] || args+=(-e "$v=${!v}"); done
 case $(uname -s) in Linux) args+=(--user "$(id -u):$(id -g)") ;; esac
 
 docker run "${args[@]}" "$IMG" "$BIN" "$@" &

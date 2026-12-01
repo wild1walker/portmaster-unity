@@ -17,7 +17,7 @@
 //! The G350 runs through EmulationStation's own launch (es.sh: a test entry, one A, dArkOS's perfmax);
 //! muOS over ssh -p 2222 inside its game mode (muos-game.sh); Knulli over adb with EmulationStation
 //! stopped for each run. Every wait has a timeout; every command's status comes back as an echoed
-//! marker. The lock is the shared devlock.py (PMU_DEVLOCK), which every agent's scripts use.
+//! marker. The lock is a shared devlock.py the porter names in PMU_DEVLOCK (none built in), which every script on that computer uses.
 mod device;
 mod metrics;
 mod picture;
@@ -246,13 +246,16 @@ pub fn started(d: &Device, out: &str) -> Result<(), String> {
     }
 }
 
-fn devlock() -> String {
-    std::env::var("PMU_DEVLOCK").unwrap_or_else(|_| "<work>/vanilla/devlock.py".into())
+fn devlock() -> Result<String, String> {
+    std::env::var("PMU_DEVLOCK")
+        .ok()
+        .filter(|p| !p.is_empty())
+        .ok_or_else(|| "set PMU_DEVLOCK to the device lock script (devlock.py) every test on this computer shares".to_string())
 }
 
-fn devlock_cmd(d: &Device, args: &[&str]) -> Command {
+fn devlock_cmd(d: &Device, lock: &str, args: &[&str]) -> Command {
     let mut c = Command::new("python3");
-    c.arg("-I").arg(devlock()).args(args).env("DEVLOCK_DEVICE", d.lock);
+    c.arg("-I").arg(lock).args(args).env("DEVLOCK_DEVICE", d.lock);
     c
 }
 
@@ -287,12 +290,13 @@ pub fn hold_line(devlock: &str, lock: &str, who: &str, held: &str, rel: &str, lo
 
 impl Hold {
     fn take(d: &Device, o: &Opts) -> Result<Hold, String> {
+        let lock = devlock()?;
         let t0 = Instant::now();
         loop {
-            let st = port::host::output(&mut devlock_cmd(d, &["status"])).map_err(|e| format!("devlock.py status: {e}"))?;
+            let st = port::host::output(&mut devlock_cmd(d, &lock, &["status"])).map_err(|e| format!("devlock.py status: {e}"))?;
             let text = String::from_utf8_lossy(&st.stdout).to_string();
             if !st.status.success() {
-                return Err(format!("devlock.py ({}) status failed: {}", devlock(), String::from_utf8_lossy(&st.stderr).trim()));
+                return Err(format!("devlock.py ({lock}) status failed: {}", String::from_utf8_lossy(&st.stderr).trim()));
             }
             if !terraria_queued(&text, &o.who) {
                 break;
@@ -308,7 +312,7 @@ impl Hold {
             let _ = fs::remove_file(f);
         }
         let x = std::env::var("PMU_HOST_EXEC").ok();
-        let line = hold_line(&devlock(), d.lock, &o.who, &abs(&held), &abs(&rel), &abs(&log), o.lock_wait + 6 * 3600, x.as_deref());
+        let line = hold_line(&lock, d.lock, &o.who, &abs(&held), &abs(&rel), &abs(&log), o.lock_wait + 6 * 3600, x.as_deref());
         let mut c = Command::new("/bin/sh");
         c.arg("-c").arg(line);
         port::host::status(&mut c).map_err(|e| format!("devlock.py: {e}"))?;
@@ -484,7 +488,11 @@ pub fn hold(o: &Opts) -> Result<bool, String> {
                 }
                 c
             } else {
-                port::host::output(&mut devlock_cmd(&d, &["cool"])).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
+                devlock()
+                    .ok()
+                    .and_then(|l| port::host::output(&mut devlock_cmd(&d, &l, &["cool"])).ok())
+                    .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                    .unwrap_or_default()
             };
             println!("== {name} ({}) {c}", o.variants[*vi].name);
             let st = d.sh(&start_line(&d, &root, name, o.secs, o.warmup), 120)?;
