@@ -4332,3 +4332,64 @@ Scripted tests through the console, lessons (2026-11-24, the 64-bit build on muO
   PR01 03 04 05 07 08 09 10 11 12 14 15 16 101 201 202 203.
 - `execution y` turns on the game's debug executions, but the enemy must still be stunned in reach: the one room with
   enemies near the start that was tried (D01Z01S03) has shield soldiers on ledges a scripted walk does not reach.
+
+## UnityMain's memory waits on the G350 (Enter the Gungeon, Bullet Hell, 2026-12-01)
+
+What UnityMain's cycles wait for, counted (`hwcount` on UnityMain, the render thread and ua_host's GL thread, 20 s)
+and event-sampled (`UA_PROF_EVENT`, 20 s each: `raw:0xe7` load-miss stalls every 400,000, `raw:0x17` L2 refills
+every 5,000, `raw:0xe1` i-cache stalls every 400,000), the 64-bit RC on the G350 (Cortex-A35, a 256 KB L2 shared by
+the four cores), Bullet Hell's busiest room, ~32 fps. Per frame:
+
+| UnityMain | a frame | share of the cycles |
+|---|---|---|
+| cycles (user) | 41.4 M (IPC 0.20; the clock averages ~1.23 GHz under the thermal governor) | |
+| load-miss stalls (`ld_dep_stall`) | 16.4 M | 40 % |
+| i-cache stalls (`ic_dep_stall`) | 10.3 M | 25 % |
+| instruction micro-TLB stalls (`iutlb_dep_stall`) | 1.3 M | 3 % |
+| address and store interlocks (`agu_dep_stall`, `st_dep_stall`) | 3.2 M | 8 % |
+| L1D / L1I / L2 refills | 136 K / 156 K / 172 K | |
+| L1D / L1I micro-TLB refills | 20.5 K / 11.0 K | |
+| mispredicted branches | 3.5 a 1000 cycles (~3 %) | |
+
+- **Code is about 40 % of UnityMain's DRAM traffic.** The 256 KB L2 cannot hold the frame's code: the i-cache
+  stalls (a quarter of the cycles) are spread over libunity (about half), the game's JIT code (a third), Mono's
+  trampolines, runtime and libc. One DRAM refill costs about 145 cycles (the stall cycles over the L2 refills).
+- **The load-miss stalls**: managed code 46 %, libunity 45 %, Mono's runtime and libc 6 %; very flat. The game's own
+  `PhysicsEngine` (LateUpdate, the rigidbody sort, the tree query) is about 15 %; `Camera.Render` (inside
+  Pixelator's `OnRenderImage`) 15.5 %; the instance-ID and wrapper lookups (`core::hash_map<int, Object*>::lookup`,
+  `GetCachedPtrFromScriptingWrapper`, `ScriptingWrapperFor`, `Object.op_Equality`, `GameObject::IsActive`,
+  `QueryComponentByType`) about 6 %; transforms about 3 %; the behaviour dispatch about 4 %.
+- **TLBs are small and huge pages are out**: neither handheld's kernel (G350 4.4.189, muOS 4.9.170) has transparent
+  huge pages or hugetlbfs (no `/sys/kernel/mm/transparent_hugepage`, no `HugePages` in meminfo).
+- **The other threads share the L2**: the GL thread (libmali) takes 139 K L1I and 65 K L2 refills a frame, the render
+  thread 29 K L2 refills; how many of UnityMain's misses they cause is not measured.
+- **No code layout was on**: the RC's player (2017.4.27f1) has no `UA_RELAYOUT` list (`[relayout] libunity.so: no
+  list for build id a024c200...: not laid out`), and one does not pay here (below).
+
+**A code layout list for 2017.4.27f1 does not pay on Bullet Hell.** `relayprof make --split` from five other floors'
+time profiles (the Keep's, Mines', Catacombs' and Forge's busiest rooms and the Keep's boss, G350): 1,858 functions,
+653 KB, 333 KB of hot pieces (`relayprof check`: 50,776 of 51,248 functions can move; 2017.4.40f1's player 50,923 of
+51,258). Bullet Hell, which no recording covers, A B A B in one hold on each handheld (`UA_RELAYOUT=<dir>` against
+none; `hwcount` on UnityMain 25 s from 35 s after the warp; fps over 110 s from the warp + 20 s):
+
+| | fps | frames over 50 ms a minute | i-cache stalls a frame | L1I refills | iTLB stalls | load-miss stalls |
+|---|---|---|---|---|---|---|
+| G350, none | 33.4, 33.2 | 15.7, 23.5 | 8.83, 8.79 M | 148, 145 K | 1.15, 1.17 M | 14.6, 14.7 M |
+| G350, the list | 32.4, 32.6 | 18.0, 17.5 | 9.08, 9.06 M | 152, 151 K | 1.04, 1.03 M | 15.3, 15.2 M |
+| muOS, none | 48.9, 46.2 | 0.0, 0.9 | 7.57 M (one run) | 152 K | 0.77 M | 19.6 M |
+| muOS, the list | 46.3, 46.6 | 1.7, 0.9 | 7.66 M | 152 K | 0.72 M | 19.8 M |
+
+The iTLB stalls fall 6 - 10 %, but the i-cache stalls and L1I refills do not (+1 - 3 %), and fps falls 0.7 fps on the
+G350 and about 1 on muOS. A frame's hot engine code here (the list's 653 KB, a third of it hot) is larger than the
+G350's whole L2 (256 KB) and the H700's L1I many times over, so putting it together saves pages, not lines; the hot
+and cold pieces add far branches. Hollow Knight's list gained on the H700 (route 2 in arm64-routes.md) with a frame
+whose engine code is the larger share. Not shipped. (The RC's ua_host predates `UA_PIC`, so these runs carry no
+picture check; the frame-rate loss decides it anyway.)
+
+**The game's JIT code is spread thin** (UnityMain's samples in JIT methods, a 200 Hz time profile and the i-cache
+stall profile above, the methods' sizes and addresses as the profiler names them): the 90 % hottest JIT code is
+349 KB on 281 pages (time samples) or 615 KB on 458 pages (i-cache stall samples), packed it would fill 88 or 154;
+all sampled JIT code lies across about 1 GB of address space (Mono's 64 KB code chunks wherever `mmap` puts them).
+Open item: laying the hot methods out together. The learning run sees only the title, so a learnt order would miss
+the fights; a static order made at setup (the per-frame callbacks and their IL call graph first) is the candidate.
+Expected gain small (the TLB side: about 0.2 - 0.5 ms a frame on the G350), so not built.
