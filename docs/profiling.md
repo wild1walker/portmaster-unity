@@ -4528,3 +4528,42 @@ assembly working on any runtime without the patch (Mono inlines it away).
 **Not exact or no gain here (2026-12-01).** `b2-stack` (b2DynamicTree's `Stack<int>` as an int array): exact (check
 build: 6,000,000 pops, 0 differ) but no frame-rate change on muOS together with the sort key (48.3, 48.5 against
 48.1, 48.2 fps). Not shipped.
+
+## The G350's heat limit and the other threads' CPU (Enter the Gungeon, Bullet Hell, 2026-12-01)
+
+The question: how much does the thermal cap slow UnityMain, and would cutting the other threads' wasted CPU (spinning,
+polling, yielding: not their work) let the clock stay higher? Worked out from the runs of the section above (five
+plain holds with `hwcount`, SoC 74 - 80 C, 35 - 38 fps, and one `UA_PROF=200` profile of the port's settings: 20 s,
+591 frames of 33.8 ms); nothing built, no device run.
+
+**The clock.** The A35's cycle counter stops while a core sleeps, so a thread's cycles over its time on a CPU is the
+cluster's clock while it ran: UnityMain 1.21 - 1.22 GHz in user cycles in all five holds, 1.25 GHz with its 2.6 %
+kernel time added (the GL thread gives the same 1.25 once its 7 % kernel time is added): 83 % of the 1512 MHz top.
+What that costs UnityMain: 65 % of its cycles are memory stalls (load misses 40 %, i-cache 25 %, nearly all DRAM
+refills at ~145 cycles, about 118 ns), whose time does not shrink with the clock. At 1512 MHz the other 35 % would
+take 0.83x: the frame about 6 % shorter (35 -> ~37 fps; 17 % is the bound if every cycle scaled). Heat is worth ~6 %
+here, not the ~20 % of Hollow Knight's cold and warm runs (a different mix of threads and GPU work).
+
+**The other threads, a frame** (the profile; CPU = the thread's user + kernel time over the 591 frames):
+
+| thread | CPU a frame | of a core | spin, poll, yield | the rest |
+|---|---|---|---|---|
+| render thread (`UnityGfxDeviceW`) | 7.5 ms | 22 % | 1.0 ms: the user-space watch in bionic's `sem_wait` (`UA_FUTEX_SPIN=50`, hybris_compat.c); 0.5 ms in Unity's `ThreadedStreamBuffer::HandleOutOfBufferToReadFrom` | futex system calls 1.0 ms; GLES commands |
+| job worker (one: `UA_JOB_WORKERS=1`; the other sleeps) | 9.7 ms | 29 % | 0.9 ms: the same watch | futex calls 1.6 ms; jobs 7.9 ms (particles: `VelocityModule` curves, `SimulateParticles`) |
+| `ua_glthread` | 12.8 ms | 38 % | none: it sleeps in `pthread_cond_wait` (glrec.c), as does the present thread (glpresent.c) | Mali's driver 76 %, libc 14 % |
+| UnityMain | 33.8 ms | 100 % | at most 0.5 ms (all of ua_host's share) | |
+| sound output + the Wwise mixer | | ~6 % | none (paced by the output) | the mix: 5.5 % of a core in Bullet Hell (wwplay's count; the silent runs mix too) |
+
+No thread calls `sched_yield`, and Unity 2017.4's render-thread job spin (#2 of the shared table) does not show with
+one worker. All the spinning is about 2.4 ms a frame, 6 - 7 % of one core out of the 2.2 - 2.3 cores the game keeps
+busy (the plain holds' `game 219 - 230 %`), and leaving the watch off (`UA_FUTEX_SPIN` unset) turns part of it back
+into futex system calls. (The holds' logs say the watch times itself with the timer's counter, so on the G350 as
+tested here user space can read it.)
+
+**What a cut could buy.** The CPU's dynamic power goes with the busy cores at the cluster's clock. 7 % of a core is 3 %
+of the busy time, so at the same temperature the clock could rise at most 3 % if power went with the clock alone,
+about 1 % once the voltage rises with it; at UnityMain's 35 % clock share that is under 1 % fps (0.3 fps). Below the
+bar (10 % of a core with an exact cut), so nothing was built. One clock step (4 - 8 %) needs about a third of a core of
+real work gone at the same clock, and the frame's real lever stays UnityMain's clock-independent memory stalls
+(above). A cheap check left: Gungeon with `UA_FUTEX_SPIN` unset on the G350 (a setting, no build; Blasphemous there:
+58.64 -> 58.29 fps with 50).
