@@ -4393,3 +4393,50 @@ all sampled JIT code lies across about 1 GB of address space (Mono's 64 KB code 
 Open item: laying the hot methods out together. The learning run sees only the title, so a learnt order would miss
 the fights; a static order made at setup (the per-frame callbacks and their IL call graph first) is the candidate.
 Expected gain small (the TLB side: about 0.2 - 0.5 ms a frame on the G350), so not built.
+
+**A dense instance-ID table (in place of `Object::IDToPointer`'s hash map) does not pay here; parked.** The only part
+of the "instance-ID and wrapper lookups" that a side table can replace is `core::hash_map<int, Object*>::lookup`
+itself: 0.8 % of UnityMain's time (about 0.27 ms of a 34 ms frame, the 200 Hz profile) and 1.3 % of its load-miss
+stalls (muOS 1.1 %). The rest of that group (`GetCachedPtrFromScriptingWrapper`, `ScriptingWrapperFor`,
+`Object.op_Equality`, `GameObject::IsActive`, `QueryComponentByType`) reads fields of the managed or native object
+directly, and a side table would not remove those misses. Where the lookups come from (load-miss samples): the scripts'
+`Renderer.sharedMaterial` (`PPtr<Material>`, about 45 %), `AddComponent`'s `MonoScriptManager::FindRuntimeScript`
+(about 10 %), `DelayedCallManager::Update` (8 %), the forward loop's `PPtr<Texture2D>` (6 %). In 2017.4.27f1 one
+lookup is a Jenkins hash and a probe into 24-byte nodes. A table indexed by ID would keep the hot materials and
+shaders together and might save 0.1 - 0.2 ms a frame. That is below an A/A pair's spread in fps, so only `hwcount`
+could show it. The cost is high:
+- the table must follow every insert, erase, grow and clear of the map, found by pattern on every version; an
+  erase inlined anywhere would leave it stale;
+- IDs keep growing with each `Instantiate`, so the table must be paged and must free its pages.
+
+Not built; to be looked at again only if a game shows the lookup above about 3 % of UnityMain.
+
+**Drawing on another core (2017.4, measured, nothing built).** In the same profile, the script-driven
+`Camera.Render` calls (Pixelator's `RenderGame_Combined`, two call sites in this mode: about 1.4 and 4.4 ms) cost
+5.8 ms a frame:
+
+| Part | ms a frame |
+|---|---|
+| `ForwardRenderLoopJob` | 2.5 |
+| the rest of `DoRender` | 1.0 |
+| `CustomCull` | 0.9 |
+| render-node extraction (`EndRenderQueueExtraction`) | 0.6 |
+| waiting for job groups | 0.8 |
+| `SetupRender` | 0.3 |
+| clean-up | 0.4 |
+
+Every camera's `ForwardRenderLoopJob` together comes to 2.8 ms; `PlayerRender` in all is 9.8 ms.
+
+Below the engine:
+- In 2017.4's player only Vulkan records a job on another thread: `GfxDeviceVK::ExecuteAsync`.
+- The base `GfxDevice::ExecuteAsync`, which the threaded GLES client uses, waits on the fence and runs the job inline
+  on the calling thread with the main device.
+- So moving the job needs a second command stream, spliced in order into the client's one. The engine has none for
+  GLES, and building one means a copy of `GfxDeviceClient`, whose layout differs per version.
+- The engine already copies material data on write (`Material::UnshareMaterialData` from 40 setters; render nodes
+  acquire `SharedMaterialData`).
+- Pixelator changes global shader properties right after a `Render` (the reflection flip), so global properties
+  would need a snapshot too.
+
+What the game reads back from rendering (`isVisible`, `OnBecameVisible`, `OnWillRenderObject`) is all set by culling
+or before drawing, so none of it reads what was drawn; no `ReadPixels`.
