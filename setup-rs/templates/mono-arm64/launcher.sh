@@ -102,9 +102,11 @@ export UA_FPS=${UA_FPS:-10}                     # a line of frame statistics eve
 unset UA_PIC ${!UA_PIC_*} ${!UA_LOCKSTEP*} ${!UA_FRAME_HASH*} ${!UA_INPUT_MONKEY*}
 # ua_host's layers that leave the picture and the play as they are (docs/runtime.md; port.env or the
 # environment wins, an empty value turns one off): the methods a run compiled, compiled at the next launch
-# over the title and the first load; dynamic geometry in ranges of one buffer; Unity's GLES buffer pool in
+# over the title and the first load; the GPU programs Unity's own cache links again, from the host's cache
+# (data/cache/ua_progcache); dynamic geometry in ranges of one buffer; Unity's GLES buffer pool in
 # O(1) lists (its own player versions); the main thread waiting for the last present at its frame's end
 [ -n "${UA_JIT_WARM+x}" ] || export UA_JIT_WARM=1
+[ -n "${UA_GL_PROGCACHE+x}" ] || export UA_GL_PROGCACHE=1
 [ -n "${UA_GL_ARENA+x}" ] || export UA_GL_ARENA=1
 [ -n "${UA_GLES_POOL+x}" ] || export UA_GLES_POOL=1
 [ -n "${UA_PRESENT_SYNC+x}" ] || export UA_PRESENT_SYNC=end

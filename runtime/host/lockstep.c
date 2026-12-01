@@ -53,6 +53,9 @@
 //                     UA_INPUT_MONKEY's) held and given after a frame, written with the game's frame (Time.frameCount)
 //                     it reached the game in, or given at the same frames (the pad's own dropped), before and after
 //                     the let-go: a person or an agent records a way into a game's levels once, every test run replays it
+//                     With UA_LOCKSTEP (record, replay, hash): only the shots, at lockstep's frames (lockstep_frame calls),
+//                     each after the render thread has shown every frame before it; the clock stays lockstep's, nothing
+//                     is let go (a replay's fixed-frame pictures: tools/device scripts compare pic-<f>.ppm between runs)
 // Always (unless UA_HITCH_CAUSES=0): the internal call behind SceneManager.LoadScene(Async) is counted (and timed
 // from its last call) for the frame statistics' hitch causes (frames.c): lockstep_scene_loads().
 //
@@ -155,6 +158,15 @@ static void cfg(void)
     else if (g_mode == M_PICTURE) {}
     else { fprintf(stderr, "[lockstep] UA_LOCKSTEP=%s: not record:<file>, replay:<file> or hash: off\n", e); return; }
     if ((g_mode == M_RECORD || g_mode == M_REPLAY) && !g_in_path[0]) { fprintf(stderr, "[lockstep] no input file: off\n"); g_mode = OFF; return; }
+    if (g_mode != M_PICTURE && pic && *pic && strcmp(pic, "0")) {
+        // UA_PIC with UA_LOCKSTEP: only the shots, at lockstep's own frames (its clock is already fixed; nothing let go)
+        for (const char *p = pic; *p && g_npic < MAX_PIC; ) {
+            unsigned long f = strtoul(p, NULL, 10);
+            if (f > 0) g_pic[g_npic++] = f;
+            p = strchr(p, ','); if (!p) break; p++;
+        }
+        if (g_npic) fprintf(stderr, "[lockstep] UA_PIC: lockstep's frames %s saved as pic-<frame>.ppm (the clock stays lockstep's)\n", pic);
+    }
 #define NUM(var, name, lo) if ((e = getenv(name)) && *e) { long v = atol(e); if (v >= lo) var = v; }
     NUM(g_frames_max, "UA_LOCKSTEP_FRAMES", 1); NUM(g_freeze, "UA_LOCKSTEP_FREEZE", 1);
     { const char *fz = getenv("UA_LOCKSTEP_FREEZE"); if (fz && (fz[0] < '0' || fz[0] > '9')) snprintf(g_freeze_file, sizeof g_freeze_file, "%s", fz); } NUM(g_fps, "UA_LOCKSTEP_FPS", 1); NUM(g_depth, "UA_LOCKSTEP_DEPTH", 0);
@@ -1465,6 +1477,12 @@ void lockstep_frame(void)
         if (frame == g_freeze) fprintf(stderr, "[lockstep] frame %ld: frozen (Time.timeScale 0, the clocks held)%s\n", frame, set_ts ? "" : ": no Time.timeScale");
     }
     if (g_hash && g_started) hash_frame(frame);
+    if (g_npic && pic_is_shot(frame + 1)) {  // (once every frame given is shown, the next swap is the next frame's)
+        pic_drain();
+        char nm[48];
+        snprintf(nm, sizeof nm, "pic-%ld.ppm", frame + 1);
+        frames_pic_next(nm);
+    }
     int n = give_inputs(frame);
     if (n && g_hash) fprintf(g_hash, "I %ld %d\n", frame, n);
     hold_loads(frame);

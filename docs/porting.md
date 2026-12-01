@@ -298,11 +298,13 @@ turning on or looking for (profiling.md has the numbers):
   ([below](#the-games-own-options-lowest-and-the-games-rules-kept); Gungeon's realtime reflections
   alone were a whole extra camera pass a frame).
 
-Four of ua_host's layers are on in every launcher the templates make (port.env or the environment wins;
-an empty value turns one off): `UA_JIT_WARM=1`, `UA_GL_ARENA=1`, `UA_GLES_POOL=1` and
+Five of ua_host's layers are on in every launcher the templates make (port.env or the environment wins;
+an empty value turns one off): `UA_JIT_WARM=1`, `UA_GL_PROGCACHE=1`, `UA_GL_ARENA=1`, `UA_GLES_POOL=1` and
 `UA_PRESENT_SYNC=end` (runtime.md): each leaves the picture and the play as they are, paid in Hollow
 Knight on the RG34XX-SP and the G350, and the emulated rig's corpus (Unity 2017.4 - 2022.3) runs with
-all four. Exact runtime switches (`UA_FUTEX_SPIN`, `UA_FAST_CLOCK`, `UA_GL_SAMECLEAR`, `UA_FAST_VERTS`,
+the other four; `UA_GL_PROGCACHE` joined them on 2026-11-30 after cold and warm launches of three Unity versions
+(it links what Unity's own cache leaves, and costs nothing where that cache works:
+[profiling.md](profiling.md#program-binaries-across-unity-versions-2026-11-30)). Exact runtime switches (`UA_FUTEX_SPIN`, `UA_FAST_CLOCK`, `UA_GL_SAMECLEAR`, `UA_FAST_VERTS`,
 `UA_GL_MERGE`) come after the route and gain only where a profile shows their cost (Gungeon: none of
 the first three; Hollow Knight: none of the last two). Write the measurements
 into the port's testing notes, with the route chosen and why.

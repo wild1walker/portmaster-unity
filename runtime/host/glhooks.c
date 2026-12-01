@@ -47,6 +47,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <dirent.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -211,7 +212,7 @@ static u_fn r_DeleteShader, r_DeleteProgram;
 static get_shaderiv_fn r_GetShaderiv;
 static char g_pc_dir[512];
 static pthread_mutex_t g_pc_lock = PTHREAD_MUTEX_INITIALIZER;
-static int g_pc_hits, g_pc_links, g_pc_refused, g_pc_stored;
+static int g_pc_hits, g_pc_links, g_pc_refused, g_pc_stored, g_pc_damaged;
 static double g_pc_hit_ms, g_pc_link_ms;
 static uint64_t g_pc_driver;               // the driver's renderer and version strings, hashed
 static const unsigned char *(*r_pc_GetString)(unsigned);
@@ -366,8 +367,20 @@ static uint64_t pc_key(unsigned p)
     pthread_mutex_unlock(&g_pc_lock);
     return key;
 }
-#define PC_MAGIC 0x43504155u                // "UAPC"
+// A cached binary's file: a 32-byte header (magic, the binary's format, its length, 0, the program's key, FNV-1a 64 of
+// the binary), then the binary. Written to a temporary file and renamed into place (atomic); read back only when the
+// file is exactly header + length long and the key and checksum match, so a file cut short or damaged (a crash, a
+// power-off before the card wrote it, a bad sector) never reaches the driver: it is deleted and the program linked from
+// source (and stored again). Files of the first format (no checksum, "UAPC") are treated the same way.
+#define PC_MAGIC 0x32504155u                // "UAP2"
+struct pc_hdr { uint32_t magic, fmt, len, zero; uint64_t key, sum; };
 static void pc_path(char *b, size_t n, uint64_t key) { snprintf(b, n, "%s/%016llx", g_pc_dir, (unsigned long long)key); }
+static uint64_t pc_sum(const void *b, size_t n) { return mix64(1469598103934665603ull, b, n); }
+static void pc_damaged(const char *path, uint64_t key, const char *why)
+{
+    if (g_pc_damaged++ < 8) fprintf(stderr, "[progcache] %016llx: %s: not loaded, linked from source\n", (unsigned long long)key, why);
+    unlink(path);
+}
 // a cached binary: its format and bytes (malloc'd), or NULL
 static void *pc_load(uint64_t key, unsigned *fmt, int *len)
 {
@@ -375,14 +388,43 @@ static void *pc_load(uint64_t key, unsigned *fmt, int *len)
     pc_path(path, sizeof path, key);
     FILE *f = fopen(path, "rb");
     if (!f) return NULL;
-    uint32_t h[3];
+    struct pc_hdr h;
+    struct stat st;
     void *b = NULL;
-    if (fread(h, 4, 3, f) == 3 && h[0] == PC_MAGIC && h[2] > 0 && h[2] < (64u << 20) && (b = malloc(h[2]))) {
-        if (fread(b, 1, h[2], f) == h[2]) { *fmt = h[1]; *len = (int)h[2]; }
-        else { free(b); b = NULL; }
-    }
+    const char *why = NULL;
+    if (fstat(fileno(f), &st) != 0 || fread(&h, sizeof h, 1, f) != 1) why = "short header";
+    else if (h.magic != PC_MAGIC) why = "not this format";
+    else if (h.key != key) why = "another program's key";
+    else if (h.len == 0 || h.len >= (64u << 20) || (uint64_t)st.st_size != sizeof h + (uint64_t)h.len) why = "length does not match the file";
+    else if (!(b = malloc(h.len))) why = "no memory";
+    else if (fread(b, 1, h.len, f) != h.len) why = "short read";
+    else if (pc_sum(b, h.len) != h.sum) why = "checksum does not match";
     fclose(f);
+    if (why) { free(b); pc_damaged(path, key, why); return NULL; }
+    *fmt = h.fmt; *len = (int)h.len;
     return b;
+}
+// The folder's size is capped (UA_GL_PROGCACHE_MB, 128 by default; 0: no cap): past it nothing more is stored (the
+// programs are linked from source as without the cache; nothing is deleted). Counted once from the folder, then kept up.
+static long long g_pc_bytes = -1, g_pc_cap = -1;
+static int pc_room(long long add)
+{
+    if (g_pc_cap < 0) { const char *e = getenv("UA_GL_PROGCACHE_MB"); g_pc_cap = (e && *e ? atoll(e) : 128) << 20; }
+    if (g_pc_cap == 0) return 1;
+    if (g_pc_bytes < 0) {
+        g_pc_bytes = 0;
+        DIR *d = opendir(g_pc_dir);
+        struct dirent *de;
+        char path[600];
+        struct stat st;
+        while (d && (de = readdir(d)))
+            if (de->d_name[0] != '.') { snprintf(path, sizeof path, "%s/%s", g_pc_dir, de->d_name); if (stat(path, &st) == 0) g_pc_bytes += st.st_size; }
+        if (d) closedir(d);
+    }
+    if (g_pc_bytes + add <= g_pc_cap) return 1;
+    static int said;
+    if (!said++) fprintf(stderr, "[progcache] the folder holds %lld MB (UA_GL_PROGCACHE_MB %lld): no more programs stored\n", g_pc_bytes >> 20, g_pc_cap >> 20);
+    return 0;
 }
 static void pc_store(unsigned p, uint64_t key)
 {
@@ -390,7 +432,7 @@ static void pc_store(unsigned p, uint64_t key)
     r_GetProgramiv(p, GL_LINK_STATUS, &ok);
     if (ok != 1) return;
     r_GetProgramiv(p, GL_PROGRAM_BINARY_LENGTH, &n);
-    if (n <= 0 || n > (64 << 20)) return;
+    if (n <= 0 || n > (64 << 20) || !pc_room((long long)n + (long long)sizeof(struct pc_hdr))) return;
     void *b = malloc((size_t)n);
     if (!b) return;
     int len = 0;
@@ -401,11 +443,11 @@ static void pc_store(unsigned p, uint64_t key)
         pc_path(path, sizeof path, key);
         snprintf(tmp, sizeof tmp, "%s.%d.tmp", path, (int)getpid());
         FILE *f = fopen(tmp, "wb");
-        uint32_t h[3] = { PC_MAGIC, fmt, (uint32_t)len };
+        struct pc_hdr h = { PC_MAGIC, fmt, (uint32_t)len, 0, key, pc_sum(b, (size_t)len) };
         if (f) {
-            int good = fwrite(h, 4, 3, f) == 3 && fwrite(b, 1, (size_t)len, f) == (size_t)len;
+            int good = fwrite(&h, sizeof h, 1, f) == 1 && fwrite(b, 1, (size_t)len, f) == (size_t)len;
             good = (fclose(f) == 0) && good;
-            if (good && rename(tmp, path) == 0) g_pc_stored++;
+            if (good && rename(tmp, path) == 0) { g_pc_stored++; g_pc_bytes += (long long)sizeof h + len; }
             else unlink(tmp);
         }
     }
@@ -593,7 +635,7 @@ void glhooks_progcache_report(const char *when)
 {
     if (!g_progcache) return;
     fprintf(stderr, "[progcache] %s: %d programs loaded from the host's cache (%.0f ms), %d linked from source (%.0f ms), "
-            "%d stored, %d refused\n", when, g_pc_hits, g_pc_hit_ms, g_pc_links, g_pc_link_ms, g_pc_stored, g_pc_refused);
+            "%d stored, %d refused, %d damaged\n", when, g_pc_hits, g_pc_hit_ms, g_pc_links, g_pc_link_ms, g_pc_stored, g_pc_refused, g_pc_damaged);
 }
 
 // Unity may never call eglSwapInterval: the host calls this once a context is current (swap hook).

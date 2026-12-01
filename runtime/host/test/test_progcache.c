@@ -5,12 +5,18 @@
 //   attribs  other attribute bindings, another source: a link each (never a wrong binary)
 //   refused  another driver build: the cached binary is refused, the program linked from source, the file renewed
 //   tf       transform-feedback varyings or a program parameter: never cached
+//   damaged, short, old  the cached file with one byte of its binary flipped, cut one byte short, or in the first format
+//            (no checksum): never given to the driver; linked from source, the file renewed, a hit after that
+//   cap      the folder already at UA_GL_PROGCACHE_MB (1 MB of another file): nothing stored, every program linked
 //   off      UA_GL_PROGCACHE unset, or UA_SHADER_DUMP set: glLinkProgram not wrapped (UA_HITCH_CAUSES=0); with the
 //            hitch causes (the default) wrapped only to be counted: one link, counted once
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <dirent.h>
+#include <unistd.h>
+#include <sys/stat.h>
 #include "../glhooks.h"
 #define GL_VERTEX_SHADER 0x8B31
 #define GL_FRAGMENT_SHADER 0x8B30
@@ -100,6 +106,40 @@ int main(int argc, char **argv)
                 link(p);
             }
         CHECK(fake_links == 4 && fake_binary_loads == 0);
+    } else if (!strcmp(sc, "damaged") || !strcmp(sc, "short") || !strcmp(sc, "old")) {
+        const char *dir = argc > 2 ? argv[2] : "/tmp/pc";
+        char path[600] = "";
+        make(VS, FS, NULL, 1);
+        char d2[560]; snprintf(d2, sizeof d2, "%s/ua_progcache", dir);
+        DIR *dp = opendir(d2); struct dirent *de;
+        while (dp && (de = readdir(dp))) if (de->d_name[0] != '.') snprintf(path, sizeof path, "%s/%s", d2, de->d_name);
+        if (dp) closedir(dp);
+        CHECK(path[0] && fake_links == 1);
+        FILE *f = fopen(path, "r+b");
+        CHECK(f != NULL);
+        if (f) {
+            fseek(f, 0, SEEK_END); long size = ftell(f);
+            if (!strcmp(sc, "damaged")) { fseek(f, size - 1, SEEK_SET); int c = fgetc(f); fseek(f, size - 1, SEEK_SET); fputc(c ^ 0x40, f); fclose(f); }
+            else if (!strcmp(sc, "short")) { fclose(f); CHECK(truncate(path, size - 1) == 0); }
+            else { uint32_t old[3] = { 0x43504155u, 0x8f61, 8 }; uint64_t exe = 0; fseek(f, 0, SEEK_SET); fwrite(old, 4, 3, f); fwrite(&exe, 8, 1, f); fclose(f); CHECK(truncate(path, 20) == 0); }
+        }
+        unsigned b = make(VS, FS, NULL, 1);
+        CHECK(fake_links == 2 && fake_binary_loads == 0 && fake_exe(b) == fake_exe_of(b));   // never given to the driver
+        unsigned c = make(VS, FS, NULL, 1);
+        CHECK(fake_links == 2 && fake_binary_loads == 1 && fake_exe(c) == fake_exe(b));     // the renewed file
+    } else if (!strcmp(sc, "cap")) {
+        const char *dir = argc > 2 ? argv[2] : "/tmp/pc";
+        char d2[560], big[600]; snprintf(d2, sizeof d2, "%s/ua_progcache", dir); snprintf(big, sizeof big, "%s/filler", d2);
+        mkdir(d2, 0755);
+        FILE *f = fopen(big, "wb"); CHECK(f != NULL);
+        if (f) { static char z[1 << 20]; fwrite(z, 1, sizeof z, f); fclose(f); }
+        setenv("UA_GL_PROGCACHE_MB", "1", 1);
+        make(VS, FS, NULL, 1); make(VS, FS, NULL, 1);
+        CHECK(fake_links == 2 && fake_binary_loads == 0);
+        int n = 0; DIR *dp = opendir(d2); struct dirent *de;
+        while (dp && (de = readdir(dp))) if (de->d_name[0] != '.') n++;
+        if (dp) closedir(dp);
+        CHECK(n == 1);                                              // the filler alone
     } else { printf("unknown scenario %s\n", sc); return 2; }
     printf("%s %s (links %d, binary loads %d)\n", failures ? "FAIL" : "PASS", sc, fake_links, fake_binary_loads);
     return failures != 0;
