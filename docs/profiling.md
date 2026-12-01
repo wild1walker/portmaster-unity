@@ -4529,6 +4529,61 @@ assembly working on any runtime without the patch (Mono inlines it away).
 build: 6,000,000 pops, 0 differ) but no frame-rate change on muOS together with the sort key (48.3, 48.5 against
 48.1, 48.2 fps). Not shipped.
 
+**The loop prefetch in two more walks (2026-12-01, the RC with physics-prefetch).** A fresh census of UnityMain
+(time 200 Hz and `raw:0xe7` load-miss samples, Bullet Hell's busiest room, the bench APK; traced runs, not compared
+with clean ones) put the next list walks with first-touch misses at: `PhysicsEngine.SortRigidbodies`' sort-key walk
+(it runs whenever a body registered since the last frame, nearly every frame in a bullet fight: 3.3 % of the G350's
+time, 5.8 % of its load-miss samples; muOS 2.9 / 4.6 %) and `dfControl.UaRunUpdates`' walk over the active dfGUI
+controls (the port's own df-update-late loop: 1.8 / 2.5 %; muOS 3.0 / 3.9 %). Enter the Gungeon's `sort-prefetch` and
+`df-prefetch` give each walk the same `UaPrefetch.Line` hints for element i + 6 (the sort key's line; the control's
+header, `uaActive`, `isControlInitialized` and `m_transform` lines), offsets from a live element at run time (muOS:
++257/+288, +647/+636/+448). Exact by construction (hints, plus a read of the walk's own array below its bound). One
+hold each, A = the RC's bench, B = with the two:
+
+| | A fps | B fps | p50 ms A / B |
+|---|---|---|---|
+| muOS, A B A B | 49.9, 49.7 | 50.1, 51.2 | 19.7, 20.0 / 19.6, 19.3 |
+| G350, A B A B A B | 33.2, 33.6, 33.5 | 34.2, 32.2, 34.7 | 28.9, 29.1, 28.7 / 28.6, 30.0, 28.4 |
+
+About +0.8 fps on muOS and +0.3 on the G350 (inside its spread; no loss), pictures normal: shipped in the port. What
+is left above 0.5 ms a frame on the G350 is not a plain list walk: `PhysicsEngine.LateUpdate` itself (15.6 % of the
+time, 22 % of the load-miss samples), Pixelator's cameras (20 %), `dfGUIManager.LateUpdate`'s other work (6.4 %),
+tk2d's `UpdateZDepth` (4 %: `Transform.position` calls), PathologicalGames' spawn pool (4.3 %: `Despawn`'s
+`BroadcastMessage("OnDespawned")` is 40 % of it, `PrefabPool.Contains`' linear search about 0.25 ms) and
+`b2DynamicTree.Query` (2 %, its nodes are separate objects; a child prefetch would reach about 0.2 ms).
+
+**Two memory-layout levers, not built.** Hot JIT code packed together: measured before at 0.2 - 0.5 ms a frame (the
+TLB side, above) and the learning run sees only the title, so nothing new beats it. Hot fields moved into an object's
+first line (Mono's automatic layout): the rigidbody's hot lines (+16, +305, +385) are the ones the loop prefetch now
+asks for, so the gain left is DRAM traffic, not stalls; and any change of an instance's size moves Boehm's addresses,
+which Mono's identity hashes follow (Dictionary / HashSet buckets), while a lockstep A/A already parts at frame 4 on
+load timing (lever 5 above), so exactness could not be shown by a lockstep run. Dropped for the loop prefetch.
+
+## Where the 64-bit RC's memory goes on the G350 (Enter the Gungeon, Bullet Hell, 2026-12-01)
+
+The census (`UA_DUMP_MEMORY`, `UA_MEM_LEDGER=1`, `GC_PRINT_STATS`), the process's smaps and status, Mali's
+`gpu_memory`, the bench in Bullet Hell's busiest room (G350; muOS alike):
+
+| what | MB |
+|---|---|
+| VmRSS | 607 - 690 (smaps' own Rss 461 - 513: Mali's mappings are counted in VmRSS only) |
+| glibc malloc (every library) | 224 in use + 64 in mmapped chunks; free in the arenas 0.1 (muOS 267 + 26, free 1.6) |
+| of it Unity's malloc (muOS, `UA_MEM_LEDGER=2`) | 169: 230,000 blocks <= 256 bytes 27 MB, 96,000 <= 1 KB 35 MB (116,700 objects: 20,200 GameObjects, 9,400 MeshRenderers, 7,500 tk2dSprites, 4,750 TextAssets) |
+| Boehm heap | 187, in use 131 (70 %), free 56 after a collection (play's allowance, divisor 3) |
+| Mali (GPU pages) | 138 - 164: Texture2D 80, RenderTextures 12, the rest (buffers, programs) 46 - 72 |
+| file pages (code, assemblies, banks) | 26 - 68: they are what the kernel drops when MemAvailable falls (libunity 18.5 -> 5.1 MB, Assembly-CSharp.dll 7.3 -> 0.5 MB in one run at 118 MB available) |
+
+What the usual universal cuts would find here:
+- readable textures' CPU copies: none (0 of 489); readable meshes: 1.6 MB (5,845 small meshes);
+- decoded audio: no Unity AudioClips (Wwise; its banks are file maps);
+- `malloc_trim` / `M_ARENA_MAX`: 0.1 - 1.6 MB free in the arenas;
+- the assemblies: on the 64-bit route Mono opens them from the Managed folder as file maps already
+  (`UA_MONO_IMAGE_MAP` engages only where Unity hands Mono a copy: 0 `[monoimage]` lines here, muOS A/B no change);
+- Boehm's free space: it is play's allowance; a smaller one means more 400 - 500 ms collections.
+
+None has room on this game; nothing built. The leads are Mali's 46 - 72 MB beyond textures and Unity's 169 MB of
+small blocks (4,750 TextAssets kept loaded).
+
 ## The G350's heat limit and the other threads' CPU (Enter the Gungeon, Bullet Hell, 2026-12-01)
 
 The question: how much does the thermal cap slow UnityMain, and would cutting the other threads' wasted CPU (spinning,
