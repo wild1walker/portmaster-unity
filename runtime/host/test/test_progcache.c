@@ -9,6 +9,7 @@
 //            (no checksum): never given to the driver; linked from source, the file renewed, a hit after that
 //   cap      the folder already at UA_GL_PROGCACHE_MB (1 MB of another file): nothing stored, every program linked
 //   queuefull UA_GL_PROGCACHE_QUEUE smaller than a store: the store dropped (never waited for), the next link from source
+//   tmpleft  a half-written store of an earlier run (<key>.<pid>.tmp) is deleted when the cache starts
 //   off      UA_GL_PROGCACHE unset, or UA_SHADER_DUMP set: glLinkProgram not wrapped (UA_HITCH_CAUSES=0); with the
 //            hitch causes (the default) wrapped only to be counted: one link, counted once
 #include <stdint.h>
@@ -142,6 +143,14 @@ int main(int argc, char **argv)
         while (dp && (de = readdir(dp))) if (de->d_name[0] != '.') n++;
         if (dp) closedir(dp);
         CHECK(n == 1);                                              // the filler alone
+    } else if (!strcmp(sc, "tmpleft")) {
+        const char *dir = argc > 2 ? argv[2] : "/tmp/pc";
+        char d2[560], t[600]; snprintf(d2, sizeof d2, "%s/ua_progcache", dir); snprintf(t, sizeof t, "%s/0123456789abcdef.1.tmp", d2);
+        mkdir(d2, 0755);
+        FILE *f = fopen(t, "wb"); if (f) { fputs("half", f); fclose(f); }
+        g_t = glhooks_table();                                      // (the cache started again: its lister runs)
+        for (int i = 0; i < 200 && access(t, F_OK) == 0; i++) usleep(10000);
+        CHECK(access(t, F_OK) != 0);
     } else if (!strcmp(sc, "queuefull")) {
         setenv("UA_GL_PROGCACHE_QUEUE", "1", 1);
         make(VS, FS, NULL, 1); make(VS, FS, NULL, 1);

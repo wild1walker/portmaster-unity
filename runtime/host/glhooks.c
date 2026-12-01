@@ -415,9 +415,19 @@ static void *pc_lister(void *arg)
     DIR *d = opendir(g_pc_dir);
     int n = 0, ok = 1;
     struct dirent *de;
+    char mine[32];
+    snprintf(mine, sizeof mine, ".%d.tmp", (int)getpid());
     while (d && (de = readdir(d))) {
         char *e;
-        if (strlen(de->d_name) != 16) continue;         // (a key's name: 16 hex digits; .tmp files are longer)
+        size_t nl = strlen(de->d_name);
+        if (nl > 4 && !strcmp(de->d_name + nl - 4, ".tmp") && !strstr(de->d_name, mine)) {
+            // (a store an earlier run left half written: its quit came before the writer reached it)
+            char path[600];
+            snprintf(path, sizeof path, "%s/%s", g_pc_dir, de->d_name);
+            unlink(path);
+            continue;
+        }
+        if (nl != 16) continue;                          // (a key's name: 16 hex digits)
         uint64_t k = strtoull(de->d_name, &e, 16);
         if (*e || !k) continue;
         if (++n > PC_SET / 2) { ok = 0; break; }
@@ -495,7 +505,8 @@ static int pc_room(long long add)
 // back (glGetProgramBinary, about 0.01 ms) and queues it, so a slow card never stalls a frame (muOS's exFAT card: one
 // 8 KB write took 4.5 s in a learning run). The queue is bounded (UA_GL_PROGCACHE_QUEUE bytes, 8 MB): a store that does
 // not fit is dropped (the program is linked from source next launch and stored then). ua_host waits for the queue at
-// its end (glhooks_progcache_flush, at most 10 s), so a learning run's stores are on the card when it quits.
+// its end (glhooks_progcache_flush, at most 2 s: a quit must not hang on a slow card; what is left is dropped, its
+// programs linked and stored at a later launch), so a learning run's stores are on the card when it quits.
 static void pc_write(struct pc_job *j)
 {
     char path[600], tmp[620];
@@ -553,7 +564,7 @@ void glhooks_progcache_flush(int ms)
     int left = 0;
     for (struct pc_job *j = g_pcq_head; j; j = j->next) left++;
     pthread_mutex_unlock(&g_pcq_lock);
-    if (left) fprintf(stderr, "[progcache] %d stores not written in %d ms (the card is slow): left for the next launch\n", left, ms);
+    if (left) fprintf(stderr, "[progcache] %d stores not written in %d ms (the card is slow): dropped, linked and stored at a later launch\n", left, ms);
 }
 static void pc_store(unsigned p, uint64_t key)
 {
