@@ -4440,3 +4440,27 @@ Below the engine:
 
 What the game reads back from rendering (`isVisible`, `OnBecameVisible`, `OnWillRenderObject`) is all set by culling
 or before drawing, so none of it reads what was drawn; no `ReadPixels`.
+
+**What the JIT code's load-miss stalls are (2017.4's Mono, measured, nothing built).** Method: the hot methods were
+compiled again by the same runtime from the port's patched assemblies in the arm64 container
+(`MONO_VERBOSE_METHOD=<m> mono --compile <m>`, the `.word` dump through `objdump -b binary -m aarch64`), and sizes
+were checked against the profile's `jit` lines (35 of 37 equal). `PhysicsEngine.LateUpdate` differs by 412 bytes,
+so only its parts whose sampled offsets line up at one shift were used. Each sampled pc was put against its own
+instruction. That covers 4,043 of the 9,636 load-miss samples in JIT code (UnityMain's 21,095), and those 9,636
+are about 5.2 ms a frame:
+- 72 % stall on a heap load that the very next instruction uses, nearly always a `cbz`/`cbnz` on the loaded field.
+- 96 % of those are DRAM misses: at the same pcs, the L2-refill samples give about 150 stall cycles a refill.
+  Only about 3 % are L1/L2-hit interlocks.
+- Spill reloads cause 2 %. `LateUpdate`'s 4.4 KB frame keeps every value on the stack, but those loads hit.
+- Half are first touches of a list element's object inside a loop: `PhysicsEngine`'s rigidbody loops (`if (rb)`
+  reads `m_CachedPtr` at +16 and then a flag at +305, about 2,000 misses a frame each), and `SortRigidbodies`.
+- 5 % sit on a call right after Mono's explicit null check (`OP_CHECK_THIS` is `ldr x30, [reg]`, and the `bl`
+  then writes x30).
+
+Estimates for the G350's Bullet Hell:
+- Scheduling inside basic blocks: 0.1 - 0.2 ms. It can only hide the hit interlocks, since the misses are
+  consumed after a branch. `-O=sched` and LLVM's code did not move fps earlier.
+- Prefetching the next elements' objects in index loops: 0.5 - 0.8 ms, almost all in `PhysicsEngine`.
+- `ldr xzr` for the null check (the same fault, no x30 dependency): 0.1 - 0.2 ms.
+- `List<T>.get_Item`, which is not inlined because of its `throw`: 2.2 % of UnityMain's time as a call,
+  0.2 - 0.4 ms if inlined with the throw kept out of line.
