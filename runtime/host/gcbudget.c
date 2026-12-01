@@ -30,6 +30,18 @@
 //                       once per collection: the load's last left play with the load's small one). Collectors that export the setting: the Mono route's libmonobdwgc
 //                       (and Unity's Mono 2017+ players); Mono 2.6's has none ("[host] gc tight: off").
 //
+// A collection where the game hides one (Mono's Boehm collector; with UA_GC_TIGHT and UA_GC_LOAD_FLAG):
+//   UA_GC_QUIET=<assembly>:<class>:<static bool field>[:<static bool field>]   the first field, set by the game on a
+//                       frame where a pause does not show (Enter the Gungeon: gungeonpatch's boss-gc, GameManager.
+//                       UaBossCard, where the game's console builds collect: the boss card about to flash, the intro
+//                       told to skip the long frame), cleared by the host, which then runs one full collection at the
+//                       end of that frame on UnityMain; the second (UaBossEnd: the boss's death) ends what follows.
+//   UA_GC_QUIET_DIV=<n> (default 0: the collection only) Boehm's free-space divisor at <n> for that collection, so the
+//                       allowance it computes (once per collection, from the live heap) is 3/<n> times play's: a fight
+//                       allocating more than play's allowance finishes without a collection. Play's divisor again at
+//                       the second field, a load, or after UA_GC_QUIET_SECS (default 300) s; the next collection then
+//                       computes play's allowance again. Only when the collector runs changes, never what it keeps.
+//
 // A census of the live managed heap (a measurement; Unity's Boehm collector, Mono players and the Mono route):
 //   UA_GC_CENSUS=<n>    after each of the first <n> collections of UA_GC_BUDGET, and whenever a file gccensus.req
 //                       appears in the game's folder (looked for every 30 frames, removed; then a full collection
@@ -92,6 +104,11 @@ static volatile int g_flag_known, g_flag;   // UA_GC_LOAD_FLAG: the game's own "
 static volatile double g_arrival_t;         // when the game's last load ended (UA_GC_ARRIVAL_RESET), 0: none pending
 static double g_arrival_s;                  // UA_GC_ARRIVAL_RESET=<s>
 static int g_census_on, g_census_left, g_census_frames;   // UA_GC_CENSUS
+// UA_GC_QUIET: the game's own "a collection hides here" mark (see load_flag_frame)
+static volatile unsigned char *g_q_start, *g_q_end;
+static unsigned long g_q_div;               // UA_GC_QUIET_DIV (0: the collection only)
+static double g_q_secs = 300, g_q_t;        // UA_GC_QUIET_SECS: the fight's divisor at most this long
+static volatile int g_q_on;
 
 void gcbudget_init(void)
 {
@@ -158,7 +175,7 @@ static void tight_enter(const char *why)
 {
     pthread_mutex_lock(&t_mx);
     if (t_ready && !t_on) {
-        t_set_div((unsigned long)g_tight); t_on = 1; t_n = t_count(0);
+        t_set_div((unsigned long)g_tight); t_on = 1; t_n = t_count(0); g_q_on = 0;
         if (t_logged++ < 200) fprintf(stderr, "[host] gc tight: a load (%s): free-space divisor %lu -> %d (heap %lld MB)\n", why, t_div0, g_tight, (long long)(t_heap() >> 20));
     }
     pthread_mutex_unlock(&t_mx);
@@ -505,6 +522,37 @@ static void census_frame(void)
 // from the frame it turns true; the frame it turns false (Gungeon: the load's fade is black, the level not yet shown)
 // play's divisor again and, if a collection ran meanwhile, play's collection there and then, on UnityMain
 static struct { void *static_data; uint32_t s_off, i_off; volatile unsigned char *end_flag; } g_lf;
+
+// UA_GC_QUIET's frame end (UnityMain, a Mono thread): the game's mark -> one full collection now (with the fight's
+// divisor if UA_GC_QUIET_DIV); play's divisor again at the end mark, a load (tight_enter) or the time limit
+static void quiet_end(const char *why)
+{
+    pthread_mutex_lock(&t_mx);
+    if (g_q_on) {
+        g_q_on = 0;
+        if (!t_on) t_set_div(t_div0);
+        fprintf(stderr, "[host] gc quiet: %s after %.0f s: free-space divisor back to %lu (heap %lld MB)\n", why, now() - g_q_t, t_div0, (long long)(t_heap() >> 20));
+    }
+    pthread_mutex_unlock(&t_mx);
+}
+static void quiet_frame(void)
+{
+    static int logged;
+    if (*g_q_start) {
+        *g_q_start = 0;
+        pthread_mutex_lock(&t_mx);
+        if (t_ready && !t_on && !g_flag) {
+            double tc = now();
+            if (g_q_div > 0) { t_set_div(g_q_div); g_q_on = 1; g_q_t = tc; }
+            t_collect(t_max_gen());
+            if (logged++ < 200) fprintf(stderr, "[host] gc quiet: the game's mark: a collection in %.0f ms (heap %lld MB), divisor %lu\n",
+                                        (now() - tc) * 1000, (long long)(t_heap() >> 20), g_q_div > 0 ? g_q_div : t_div0);
+        } else if (logged++ < 200) fprintf(stderr, "[host] gc quiet: the game's mark during a load: skipped\n");
+        pthread_mutex_unlock(&t_mx);
+    }
+    if (g_q_end && *g_q_end) { *g_q_end = 0; quiet_end("the end mark"); }
+    if (g_q_on && now() - g_q_t > g_q_secs) quiet_end("the time limit");
+}
 static int g_lf_state;        // 0: not resolved yet, 1: resolved, -1: off
 static void load_flag_frame(void)
 {
@@ -556,8 +604,26 @@ static void load_flag_frame(void)
             if (edata) { g_lf.end_flag = (volatile unsigned char *)edata + offset(ff); fprintf(stderr, "[host] gc tight: the load's black frame %s\n", ee); }
             else fprintf(stderr, "[host] gc tight: UA_GC_LOAD_END=%s: not found (an unpatched game): the load flag's end only\n", ee);
         }
+        const char *qe = getenv("UA_GC_QUIET");
+        char qa[128], qc[128], qf[128], qg[128] = "";
+        if (qe && *qe && sscanf(qe, "%127[^:]:%127[^:]:%127[^:]:%127s", qa, qc, qf, qg) >= 3) {
+            const char *d = getenv("UA_GC_QUIET_DIV"), *ss = getenv("UA_GC_QUIET_SECS");
+            if (d && *d) g_q_div = strtoul(d, NULL, 10);
+            if (ss && *ss) g_q_secs = atof(ss);
+            void *qimg = img_loaded(qa);
+            char qns[128] = "", *qdot = strrchr(qc, '.'), *qcn = qc;
+            if (qdot) { *qdot = 0; snprintf(qns, sizeof qns, "%s", qc); qcn = qdot + 1; }
+            void *qk = qimg ? from_name(qimg, qns, qcn) : NULL, *f1 = qk ? field(qk, qf) : NULL, *f2 = qk && *qg ? field(qk, qg) : NULL;
+            void *qvt = f1 ? vtable(root(), qk) : NULL, *qdata = qvt ? sdata(qvt) : NULL;
+            if (qdata) {
+                g_q_start = (volatile unsigned char *)qdata + offset(f1);
+                if (f2) g_q_end = (volatile unsigned char *)qdata + offset(f2);
+                fprintf(stderr, "[host] gc quiet: a collection where %s marks one (divisor %lu for it, %s)\n", qe, g_q_div, f2 ? "until the end mark" : "no end mark");
+            } else fprintf(stderr, "[host] gc quiet: UA_GC_QUIET=%s: not found (an unpatched game): off\n", qe);
+        }
     }
     if (g_lf.end_flag && *g_lf.end_flag) { *g_lf.end_flag = 0; tight_exit("the load's fade is black", NULL, NULL, NULL); g_arrival_t = now(); }
+    if (g_q_start) quiet_frame();
     void *obj = *(void **)((char *)g_lf.static_data + g_lf.s_off);
     int f = obj ? *((volatile unsigned char *)obj + g_lf.i_off) != 0 : 0;
     if (f && !g_flag) tight_enter("the game's load flag");
