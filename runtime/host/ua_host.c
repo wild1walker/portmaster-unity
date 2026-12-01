@@ -817,6 +817,7 @@ int main(int argc, char **argv)
     sigaction(SIGSEGV, &sa, NULL); sigaction(SIGBUS, &sa, NULL);
     up_quit();      // also when the game asked to quit (Application.Quit: nativeRender returned false)
     up_wait();
+    glhooks_progcache_flush(10000);  // (the program cache's queued stores on the card: at most 10 s)
     glhooks_progcache_report("at the end");
     jitwarm_flush();                // every queued line of the JIT warm-up list in its file (jitwarm.c)
     lockstep_flush();               // UA_LOCKSTEP's record and hashes written out (lockstep.c)

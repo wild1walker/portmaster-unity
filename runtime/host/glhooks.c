@@ -382,9 +382,55 @@ static void pc_damaged(const char *path, uint64_t key, const char *why)
     if (g_pc_damaged++ < 8) fprintf(stderr, "[progcache] %016llx: %s: not loaded, linked from source\n", (unsigned long long)key, why);
     unlink(path);
 }
+// The folder's keys, listed once by a thread of its own (ua_pclist) when the cache is turned on: a link whose key is
+// not there then skips the file's open (a lookup that a busy card can stall); until the list is done, and for a folder
+// of more than PC_SET / 2 files, every link opens its file as before. Stores add their keys.
+#define PC_SET 16384
+static uint64_t g_pc_set[PC_SET];
+static int g_pc_set_ready;              // 1 listed, -1 not usable (always open)
+static unsigned pc_slot(uint64_t k) { return (unsigned)(k ^ (k >> 29) ^ (k >> 47)) & (PC_SET - 1); }
+static void pc_set_add(uint64_t k)
+{
+    unsigned i = pc_slot(k);
+    for (int n = 0; n < PC_SET; n++, i = (i + 1) & (PC_SET - 1)) {
+        uint64_t v = __atomic_load_n(&g_pc_set[i], __ATOMIC_ACQUIRE);
+        if (v == k) return;
+        if (!v && __atomic_compare_exchange_n(&g_pc_set[i], &v, k, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return;
+        if (v == k) return;
+    }
+}
+static int pc_set_has(uint64_t k)
+{
+    unsigned i = pc_slot(k);
+    for (int n = 0; n < PC_SET; n++, i = (i + 1) & (PC_SET - 1)) {
+        uint64_t v = __atomic_load_n(&g_pc_set[i], __ATOMIC_ACQUIRE);
+        if (v == k) return 1;
+        if (!v) return 0;
+    }
+    return 1;
+}
+static void *pc_lister(void *arg)
+{
+    (void)arg;
+    DIR *d = opendir(g_pc_dir);
+    int n = 0, ok = 1;
+    struct dirent *de;
+    while (d && (de = readdir(d))) {
+        char *e;
+        if (strlen(de->d_name) != 16) continue;         // (a key's name: 16 hex digits; .tmp files are longer)
+        uint64_t k = strtoull(de->d_name, &e, 16);
+        if (*e || !k) continue;
+        if (++n > PC_SET / 2) { ok = 0; break; }
+        pc_set_add(k);
+    }
+    if (d) closedir(d);
+    __atomic_store_n(&g_pc_set_ready, ok ? 1 : -1, __ATOMIC_RELEASE);
+    return NULL;
+}
 // a cached binary: its format and bytes (malloc'd), or NULL
 static void *pc_load(uint64_t key, unsigned *fmt, int *len)
 {
+    if (__atomic_load_n(&g_pc_set_ready, __ATOMIC_ACQUIRE) == 1 && !pc_set_has(key)) return NULL;   // (not in the folder: no open)
     char path[600];
     pc_path(path, sizeof path, key);
     FILE *f = fopen(path, "rb");
@@ -409,24 +455,105 @@ static void *pc_load(uint64_t key, unsigned *fmt, int *len)
 // programs are linked from source as without the cache; nothing is deleted). Counted as the card counts it (allocated
 // blocks: muOS's exFAT card gives every file at least a 128 KB cluster), once from the folder, then kept up.
 static long long g_pc_bytes = -1, g_pc_cap = -1;
+struct pc_job { struct pc_job *next; uint64_t key; unsigned fmt; int len; unsigned char data[]; };
+static struct pc_job *g_pcq_head, *g_pcq_tail;
+static long long g_pcq_bytes, g_pcq_max = -1;
+static int g_pcq_busy, g_pc_dropped, g_pcw_started;
+static pthread_mutex_t g_pcq_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_pcq_cond = PTHREAD_COND_INITIALIZER, g_pcq_idle = PTHREAD_COND_INITIALIZER;
 static int pc_room(long long add)
 {
     if (g_pc_cap < 0) { const char *e = getenv("UA_GL_PROGCACHE_MB"); g_pc_cap = (e && *e ? atoll(e) : 128) << 20; }
     if (g_pc_cap == 0) return 1;
-    if (g_pc_bytes < 0) {
-        g_pc_bytes = 0;
+    long long have;
+    pthread_mutex_lock(&g_pcq_lock);
+    have = g_pc_bytes;
+    pthread_mutex_unlock(&g_pcq_lock);
+    if (have < 0) {
+        long long b = 0;
         DIR *d = opendir(g_pc_dir);
         struct dirent *de;
         char path[600];
         struct stat st;
         while (d && (de = readdir(d)))
-            if (de->d_name[0] != '.') { snprintf(path, sizeof path, "%s/%s", g_pc_dir, de->d_name); if (stat(path, &st) == 0) g_pc_bytes += (long long)st.st_blocks * 512; }
+            if (de->d_name[0] != '.') { snprintf(path, sizeof path, "%s/%s", g_pc_dir, de->d_name); if (stat(path, &st) == 0) b += (long long)st.st_blocks * 512; }
         if (d) closedir(d);
+        pthread_mutex_lock(&g_pcq_lock);
+        if (g_pc_bytes < 0) g_pc_bytes = b;
+        have = g_pc_bytes;
+        pthread_mutex_unlock(&g_pcq_lock);
     }
-    if (g_pc_bytes + add <= g_pc_cap) return 1;
+    pthread_mutex_lock(&g_pcq_lock);
+    int ok = have + g_pcq_bytes + add <= g_pc_cap;
+    pthread_mutex_unlock(&g_pcq_lock);
+    if (ok) return 1;
     static int said;
-    if (!said++) fprintf(stderr, "[progcache] the folder holds %lld MB (UA_GL_PROGCACHE_MB %lld): no more programs stored\n", g_pc_bytes >> 20, g_pc_cap >> 20);
+    if (!said++) fprintf(stderr, "[progcache] the folder holds %lld MB (UA_GL_PROGCACHE_MB %lld): no more programs stored\n", have >> 20, g_pc_cap >> 20);
     return 0;
+}
+// The stores are written by a thread of their own (ua_pcwrite): on the linking thread a store only reads the binary
+// back (glGetProgramBinary, about 0.01 ms) and queues it, so a slow card never stalls a frame (muOS's exFAT card: one
+// 8 KB write took 4.5 s in a learning run). The queue is bounded (UA_GL_PROGCACHE_QUEUE bytes, 8 MB): a store that does
+// not fit is dropped (the program is linked from source next launch and stored then). ua_host waits for the queue at
+// its end (glhooks_progcache_flush, at most 10 s), so a learning run's stores are on the card when it quits.
+static void pc_write(struct pc_job *j)
+{
+    char path[600], tmp[620];
+    double t0 = ms_now();
+    pc_path(path, sizeof path, j->key);
+    snprintf(tmp, sizeof tmp, "%s.%d.tmp", path, (int)getpid());
+    FILE *f = fopen(tmp, "wb");
+    struct pc_hdr h = { PC_MAGIC, j->fmt, (uint32_t)j->len, 0, j->key, pc_sum(j->data, (size_t)j->len) };
+    if (f) {
+        int good = fwrite(&h, sizeof h, 1, f) == 1 && fwrite(j->data, 1, (size_t)j->len, f) == (size_t)j->len;
+        good = (fclose(f) == 0) && good;
+        if (good && rename(tmp, path) == 0) {
+            // (what the file takes on the card: an exFAT card's 128 KB clusters make an 8 KB binary take 128 KB)
+            struct stat st;
+            long long add = stat(path, &st) == 0 ? (long long)st.st_blocks * 512 : (long long)sizeof h + j->len;
+            pthread_mutex_lock(&g_pcq_lock); g_pc_stored++; g_pc_bytes += add; pthread_mutex_unlock(&g_pcq_lock);
+            pc_set_add(j->key);
+        } else unlink(tmp);
+    }
+    double w = ms_now() - t0;
+    pthread_mutex_lock(&g_pcq_lock);
+    g_pc_write_ms += w;
+    if (w > g_pc_write_max) g_pc_write_max = w;
+    pthread_mutex_unlock(&g_pcq_lock);
+}
+static void *pc_writer(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        pthread_mutex_lock(&g_pcq_lock);
+        while (!g_pcq_head) { g_pcq_busy = 0; pthread_cond_broadcast(&g_pcq_idle); pthread_cond_wait(&g_pcq_cond, &g_pcq_lock); }
+        struct pc_job *j = g_pcq_head;
+        g_pcq_head = j->next;
+        if (!g_pcq_head) g_pcq_tail = NULL;
+        g_pcq_busy = 1;
+        pthread_mutex_unlock(&g_pcq_lock);
+        pc_write(j);
+        pthread_mutex_lock(&g_pcq_lock);
+        g_pcq_bytes -= (long long)sizeof *j + j->len;
+        pthread_mutex_unlock(&g_pcq_lock);
+        free(j);
+    }
+    return NULL;
+}
+// the queue written out (ua_host's end; at most `ms`)
+void glhooks_progcache_flush(int ms)
+{
+    if (!g_pcw_started) return;
+    struct timespec until;
+    clock_gettime(CLOCK_REALTIME, &until);
+    until.tv_sec += ms / 1000; until.tv_nsec += (long)(ms % 1000) * 1000000L;
+    if (until.tv_nsec >= 1000000000L) { until.tv_sec++; until.tv_nsec -= 1000000000L; }
+    pthread_mutex_lock(&g_pcq_lock);
+    while ((g_pcq_head || g_pcq_busy) && pthread_cond_timedwait(&g_pcq_idle, &g_pcq_lock, &until) == 0) {}
+    int left = 0;
+    for (struct pc_job *j = g_pcq_head; j; j = j->next) left++;
+    pthread_mutex_unlock(&g_pcq_lock);
+    if (left) fprintf(stderr, "[progcache] %d stores not written in %d ms (the card is slow): left for the next launch\n", left, ms);
 }
 static void pc_store(unsigned p, uint64_t key)
 {
@@ -435,36 +562,33 @@ static void pc_store(unsigned p, uint64_t key)
     if (ok != 1) return;
     r_GetProgramiv(p, GL_PROGRAM_BINARY_LENGTH, &n);
     if (n <= 0 || n > (64 << 20) || !pc_room((long long)n + (long long)sizeof(struct pc_hdr))) return;
-    void *b = malloc((size_t)n);
-    if (!b) return;
+    if (g_pcq_max < 0) { const char *e = getenv("UA_GL_PROGCACHE_QUEUE"); g_pcq_max = e && atoll(e) > 0 ? atoll(e) : 8 << 20; }
+    struct pc_job *j = malloc(sizeof *j + (size_t)n);
+    if (!j) return;
     int len = 0;
     unsigned fmt = 0;
     double t0 = ms_now();
-    r_GetProgramBinary(p, n, &len, &fmt, b);
-    double t1 = ms_now();
-    g_pc_get_ms += t1 - t0;
-    if (len > 0) {
-        char path[600], tmp[620];
-        pc_path(path, sizeof path, key);
-        snprintf(tmp, sizeof tmp, "%s.%d.tmp", path, (int)getpid());
-        FILE *f = fopen(tmp, "wb");
-        struct pc_hdr h = { PC_MAGIC, fmt, (uint32_t)len, 0, key, pc_sum(b, (size_t)len) };
-        if (f) {
-            int good = fwrite(&h, sizeof h, 1, f) == 1 && fwrite(b, 1, (size_t)len, f) == (size_t)len;
-            good = (fclose(f) == 0) && good;
-            if (good && rename(tmp, path) == 0) {
-                // (what the file takes on the card: an exFAT card's 128 KB clusters make an 8 KB binary take 128 KB)
-                struct stat st;
-                g_pc_stored++;
-                g_pc_bytes += stat(path, &st) == 0 ? (long long)st.st_blocks * 512 : (long long)sizeof h + len;
-            }
-            else unlink(tmp);
-        }
-        double w = ms_now() - t1;
-        g_pc_write_ms += w;
-        if (w > g_pc_write_max) g_pc_write_max = w;
+    r_GetProgramBinary(p, n, &len, &fmt, j->data);
+    g_pc_get_ms += ms_now() - t0;
+    if (len <= 0) { free(j); return; }
+    j->next = NULL; j->key = key; j->fmt = fmt; j->len = len;
+    pthread_mutex_lock(&g_pcq_lock);
+    if (!g_pcw_started) {
+        pthread_t t;
+        g_pcw_started = pthread_create(&t, NULL, pc_writer, NULL) == 0 ? 1 : -1;
+        if (g_pcw_started == 1) { pthread_setname_np(t, "ua_pcwrite"); pthread_detach(t); }
     }
-    free(b);
+    if (g_pcw_started != 1 || g_pcq_bytes + (long long)sizeof *j + len > g_pcq_max) {
+        g_pc_dropped++;
+        pthread_mutex_unlock(&g_pcq_lock);
+        free(j);
+        return;
+    }
+    g_pcq_bytes += (long long)sizeof *j + len;
+    if (g_pcq_tail) g_pcq_tail->next = j; else g_pcq_head = j;
+    g_pcq_tail = j;
+    pthread_cond_signal(&g_pcq_cond);
+    pthread_mutex_unlock(&g_pcq_lock);
 }
 static void w_LinkProgram(unsigned p)
 {
@@ -648,8 +772,9 @@ void glhooks_progcache_report(const char *when)
 {
     if (!g_progcache) return;
     fprintf(stderr, "[progcache] %s: %d programs loaded from the host's cache (%.0f ms), %d linked from source (%.0f ms), "
-            "%d stored (read back %.0f ms, written %.0f ms, the longest write %.1f ms), %d refused, %d damaged\n", when, g_pc_hits, g_pc_hit_ms,
-            g_pc_links, g_pc_link_ms, g_pc_stored, g_pc_get_ms, g_pc_write_ms, g_pc_write_max, g_pc_refused, g_pc_damaged);
+            "%d stored (read back on the linking thread %.0f ms; written by ua_pcwrite %.0f ms, the longest write %.1f ms; %d dropped, the queue full), "
+            "%d refused, %d damaged\n", when, g_pc_hits, g_pc_hit_ms,
+            g_pc_links, g_pc_link_ms, g_pc_stored, g_pc_get_ms, g_pc_write_ms, g_pc_write_max, g_pc_dropped, g_pc_refused, g_pc_damaged);
 }
 
 // Unity may never call eglSwapInterval: the host calls this once a context is current (swap hook).
@@ -743,6 +868,9 @@ const so_shim *glhooks_table(void)
             g_shims[k++] = (so_shim){ "glDeleteProgram", (void *)w_DeleteProgram };
             g_shims[k++] = (so_shim){ "glLinkProgram", (void *)w_LinkProgram };
             fprintf(stderr, "[progcache] on: %s\n", g_pc_dir);
+            pthread_t lt;
+            if (pthread_create(&lt, NULL, pc_lister, NULL) == 0) { pthread_setname_np(lt, "ua_pclist"); pthread_detach(lt); }
+            else g_pc_set_ready = -1;
         }
     }
     if (g_proglog) {

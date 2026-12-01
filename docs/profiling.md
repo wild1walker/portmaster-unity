@@ -2734,7 +2734,9 @@ the file`, both linked from source and stored again, the other 20 loaded; the ne
 picture the same in all three. The same on the BattleXP G350 (its Mali-G31 driver r13p0, the H700's r20p0): the two
 damaged files caught the same way, 20 then 22 loaded, the pictures identical. Size on the card: a program binary is 8 - 9 KB here, but muOS's exFAT card gives every
 file a 128 KB cluster (22 programs: 2.9 MB for each of the two caches; the G350's card 368 KB for the same 22), so a game of a few hundred programs takes tens
-of MB a cache; the host's cache stops storing at `UA_GL_PROGCACHE_MB` (128) counted in the card's blocks.
+of MB a cache; the host's cache stops storing at `UA_GL_PROGCACHE_MB` (128) counted in the card's blocks. A store's write is not the GL thread's any more: in a learning run on muOS (111 programs stored, Cuphead's title)
+the files took 4,586 ms to write, one of them 4,523 ms, while reading the binaries back took 1 ms in all; the writes
+now go to the host's writer thread (runtime.md).
 
 ## GPU, pass by pass
 

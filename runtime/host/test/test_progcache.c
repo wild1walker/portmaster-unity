@@ -8,6 +8,7 @@
 //   damaged, short, old  the cached file with one byte of its binary flipped, cut one byte short, or in the first format
 //            (no checksum): never given to the driver; linked from source, the file renewed, a hit after that
 //   cap      the folder already at UA_GL_PROGCACHE_MB (1 MB of another file): nothing stored, every program linked
+//   queuefull UA_GL_PROGCACHE_QUEUE smaller than a store: the store dropped (never waited for), the next link from source
 //   off      UA_GL_PROGCACHE unset, or UA_SHADER_DUMP set: glLinkProgram not wrapped (UA_HITCH_CAUSES=0); with the
 //            hitch causes (the default) wrapped only to be counted: one link, counted once
 #include <stdint.h>
@@ -46,6 +47,7 @@ static unsigned make(const char *vs, const char *fs, const char *bind, int vs_fi
     if (vs_first) { att(p, v); att(p, f); } else { att(p, f); att(p, v); }
     if (bind) bnd(p, 0, bind);
     link(p);
+    glhooks_progcache_flush(5000);              // (the store is written by the writer thread: on the card before the next link)
     return p;
 }
 
@@ -140,6 +142,10 @@ int main(int argc, char **argv)
         while (dp && (de = readdir(dp))) if (de->d_name[0] != '.') n++;
         if (dp) closedir(dp);
         CHECK(n == 1);                                              // the filler alone
+    } else if (!strcmp(sc, "queuefull")) {
+        setenv("UA_GL_PROGCACHE_QUEUE", "1", 1);
+        make(VS, FS, NULL, 1); make(VS, FS, NULL, 1);
+        CHECK(fake_links == 2 && fake_binary_loads == 0);
     } else { printf("unknown scenario %s\n", sc); return 2; }
     printf("%s %s (links %d, binary loads %d)\n", failures ? "FAIL" : "PASS", sc, fake_links, fake_binary_loads);
     return failures != 0;

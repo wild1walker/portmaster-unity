@@ -59,7 +59,7 @@ run='set -e
   $CC -O2 -g -Wall -Wextra -Wno-unused-parameter -shared -fPIC -Wl,-soname,libGLESv2.so.2 -o $O/pc/libGLESv2.so.2 test/fake_progcache_gl.c
   $CC -O2 -g -Wall -Wextra -Wno-unused-parameter -o $O/test_progcache test/test_progcache.c glhooks.c $O/pc/libGLESv2.so.2 -ldl -lpthread
   $CC -O2 -g -Wall -Wextra -o $O/test_gldriver test/test_gldriver.c gldriver.c -ldl'
-PCS='hit order attribs refused tf off damaged short old cap'
+PCS='hit order attribs refused tf off damaged short old cap queuefull'
 RECS='census hold copy clientidx clientarray map texsub dead live cascade dsend window fetch attach upload sink side opt blackbox file'
 # glreplay.c: the trace test_glrec's file scenario wrote, replayed against fake_replay_gl.c (names, locations,
 # shader source, map bytes, texture upload size, client indices reaching the driver as the game made them)
