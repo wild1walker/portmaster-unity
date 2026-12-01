@@ -249,14 +249,21 @@ pull request to portmaster-unity in the same session, not afterwards:
    (home paths, user names, e-mail addresses, device addresses), no logs with paths or names. Sample
    lines are cut down to the part the signature needs, with paths made up (`/x/...`).
 5. **Show your user the PR (title, body, the diff's file list) and ask once before posting**: it goes
-   out under their GitHub account. Only on their yes: `gh pr create` from a fork branch. On a no,
-   keep the branch and say where it is.
+   out under their GitHub account. Only on their yes: `gh pr create` from a fork branch (a branch of
+   the repository itself when the user owns it). On a no, keep the branch and say where it is.
 
 `pmu contribute` does steps 2-5 for you: run it in the portmaster-unity checkout that holds the
 change. It refuses a diff with game/Unity files or personal data (exit 1, each file and line named)
 and a row the table already has, runs the tests, makes the branch `contrib/<row id>` (your checkout
 and its branch untouched) and prints the PR; after the user's yes, `pmu contribute --yes-from-user`
-pushes the branch and runs `gh pr create`.
+pushes the branch and runs `gh pr create`. It works from a git worktree too (the tested tree and its
+results are kept in the repository's git config, `pmu.contributeTested`; the body goes to `gh` as
+text). Its tests build pmu in Docker in a target folder per checkout: in a new worktree the first run
+compiles everything, which took over 25 minutes on a Mac whose Docker disk is a spinning drive, with
+no output meanwhile. Give that run time (or run `setup-rs/tools/rs.sh <worktree> cargo test -p pmu`
+first); a run stopped by a timeout leaves its test container running, and the next run is warm.
+Proven end to end on 2026-11-30: test PR #33 on portmaster-unity (one row, one commit, the user's
+noreply identity), closed unmerged.
 
 ## Read this only if you see that
 

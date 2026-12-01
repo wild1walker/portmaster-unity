@@ -26,6 +26,10 @@ const BAD_EXT: &[&str] = &[
 ];
 /// The largest file a PR may add.
 const MAX_FILE: usize = 1 << 20;
+/// The git config key that holds the tree whose tests passed (a yes after a prepared run skips them).
+const TESTED_KEY: &str = "pmu.contributeTested";
+/// The git config key that holds that run's test results, for the posted body.
+const TESTED_NOTE_KEY: &str = "pmu.contributeTestNote";
 /// Names too common to refuse when they are the computer's user or host name.
 const COMMON_NAMES: &[&str] = &["root", "user", "admin", "runner", "ubuntu", "localhost", "build", "docker"];
 
@@ -379,7 +383,6 @@ fn contribute(o: &Opts) -> Result<(), String> {
     // the tree the PR carries: the working files in a scratch index (the checkout's own index untouched)
     let idx = PathBuf::from(run_out(git(&repo).args(["rev-parse", "--git-path", "pmu-contribute.index"]))?.trim());
     let idx = if idx.is_absolute() { idx } else { repo.join(idx) };
-    let state = idx.with_extension("state");
     let with_idx = |c: &mut Command| {
         c.env("GIT_INDEX_FILE", &idx);
     };
@@ -395,11 +398,14 @@ fn contribute(o: &Opts) -> Result<(), String> {
     c.arg("write-tree");
     with_idx(&mut c);
     let tree = run_out(&mut c)?.trim().to_string();
-    let _ = fs::remove_file(&idx);
+    // (removed where git made it: under pmu.sh a worktree's git folder is outside the checkout, out of
+    // the container's sight)
+    let _ = run_out(Command::new("rm").arg("-f").arg(&idx));
 
-    // tests (once per tree: a run with the user's yes after a prepared one does not repeat them)
+    // tests (once per tree: a run with the user's yes after a prepared one does not repeat them; the
+    // tree that passed is kept in the repository's git config, which git reads and writes wherever it runs)
     let paths: Vec<String> = files.iter().map(|(c, _)| c.path.clone()).collect();
-    let tested = fs::read_to_string(&state).is_ok_and(|s| s.trim() == tree);
+    let tested = run_out(git(&repo).args(["config", "--get", TESTED_KEY])).is_ok_and(|s| s.trim() == tree);
     let pkgs = test_packages(&paths);
     let mut test_note = "no setup-rs or docs change: no tests".to_string();
     if o.no_test {
@@ -423,9 +429,16 @@ fn contribute(o: &Opts) -> Result<(), String> {
             return Err(format!("tests failed: nothing prepared\n{}", tail.join("\n")));
         }
         test_note = format!("cargo test -p {}: {}", pkgs.join(" -p "), results.join("; "));
-        let _ = fs::write(&state, &tree);
+        let _ = run_out(git(&repo).args(["config", TESTED_KEY, &tree]));
+        let _ = run_out(git(&repo).args(["config", TESTED_NOTE_KEY, &test_note]));
     } else if tested {
-        test_note = "tests passed for this tree when it was prepared".into();
+        // (the posted body keeps the prepared run's results)
+        test_note = run_out(git(&repo).args(["config", "--get", TESTED_NOTE_KEY]))
+            .map(|s| s.trim().to_string())
+            .ok()
+            .filter(|s| !s.is_empty())
+            .map(|s| format!("{s} (when it was prepared)"))
+            .unwrap_or_else(|| "tests passed for this tree when it was prepared".into());
     }
 
     // the branch and the PR text
@@ -457,8 +470,6 @@ fn contribute(o: &Opts) -> Result<(), String> {
     let commit = run_out(git(&repo).args(["commit-tree", &tree, "-p", &base, "-m", &msg]))?.trim().to_string();
     // (a local branch of this tool's own name only: contrib/..., never main)
     run_out(git(&repo).args(["branch", "-f", &branch, &commit]))?;
-    let body_file = idx.with_extension("body.md");
-    fs::write(&body_file, &body).map_err(|e| format!("{}: {e}", body_file.display()))?;
 
     println!("branch: {branch} ({}), on {}", &commit[..12], o.base);
     println!("title: {title}");
@@ -484,10 +495,11 @@ fn contribute(o: &Opts) -> Result<(), String> {
     };
     run_out(git(&repo).args(["push", &remote, &format!("{branch}:refs/heads/{branch}")]))?;
     let mut pr = Command::new("gh");
-    pr.current_dir(&repo).args(["pr", "create", "--repo", &upstream, "--base", "main", "--head", &head, "--title", &title, "--body-file"]).arg(&body_file);
+    // (the body as an argument, not a file: gh runs on the computer, which does not see the container's
+    // files, and a worktree's git folder is not seen in the container)
+    pr.current_dir(&repo).args(["pr", "create", "--repo", &upstream, "--base", "main", "--head", &head, "--title", &title, "--body", &body]);
     let url = run_out(&mut pr)?;
     println!("posted: {}", url.trim());
-    let _ = fs::remove_file(&body_file);
     Ok(())
 }
 
