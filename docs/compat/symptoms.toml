@@ -570,3 +570,12 @@ fix = "update pmu (no device contact while a run is timed, one ssh connection a 
 doc = "fast-porting.md#device-contact-during-a-run-2026-11-30"
 seen_in = ["pmu test on the G350: Unsung Warriors' monkey soak (2026-11-30)"]
 example = ["         stutter 54 ms at 122.5 s (frame 6309): CPU taken by other threads or processes (87 preemptions)"]
+
+[[symptom]]
+id = "contribute-post-test"
+signature = '''pmu contribute posting test row'''
+cause = "Not a real failure: a test row that proves pmu contribute's posting step (push, gh pr create). Its PR is closed unmerged."
+fix = "none: test only"
+doc = "llm-port.md#9-send-every-new-fix-upstream-required-as-you-go"
+seen_in = ["test"]
+example = ["pmu contribute posting test row: this line exists only in the test PR"]
