@@ -131,10 +131,12 @@ What can still part two runs of one record (and would fail A against A):
   `QualitySettings.asyncUploadTimeSlice`: real milliseconds); the compare names it ("a load finished in
   another frame") when the active scene changes at another frame;
 - the sound with a real output (the card's clock), a video's clock, or network replies;
-- particle systems: their simulation is Unity's own (worker jobs, an automatic random seed the checker
-  does not reach), so an object that waits for its particles to die (Hollow Knight's
-  `ParticleSystemAutoDestroy`) can go a frame or three earlier or later: `UA_LOCKSTEP_IGNORE=<class>` leaves a
-  whole class's scripts and their transforms out;
+- particle systems: their simulation is Unity's own (worker jobs), so an object that waits for its particles to
+  die (Hollow Knight's `ParticleSystemAutoDestroy`) can go a frame or three earlier or later:
+  `UA_LOCKSTEP_IGNORE=<class>` leaves a whole class's scripts and their transforms out. Their automatic random
+  seeds come from the player's C library `rand`, which Unity seeds from the clock: under `UA_LOCKSTEP` (as under
+  `UA_PIC`) the player's libraries get a `rand` of their own seeded from `UA_LOCKSTEP_SEED` (2026-11-30; before, a
+  replay's pictures differed from run to run in 8 - 10 % of the pixels: Hollow Knight's rain and sparks);
 - other threads of the game's own (results joined in by real time), finalizers, `Object.GetHashCode` of
   managed objects (address-based, so a `Dictionary` keyed by objects iterates in another order);
 - `Guid.NewGuid` and `System.Security.Cryptography` random numbers.

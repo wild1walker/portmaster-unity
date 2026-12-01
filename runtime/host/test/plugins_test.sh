@@ -48,4 +48,4 @@ docker run --rm --platform linux/arm64 -v "$PWD/..":/w -w /w/host ua-build-arm64
   for s in grow playing collected plenty off; do $O/test_gcgrow $s; done
   $O/test_monoinvoke
   for s in on oldmodule nomethod throws nomono off zero; do $O/test_guiwarm $s; done
-  L=$(mktemp -d); for s in off loads picture picrec picplay hash dump nudge settle record replay; do $O/test_lockstep $s $L; done; rm -rf $L'
+  L=$(mktemp -d); for s in off loads picture picrec picplay hash dump nudge settle record replay rand; do $O/test_lockstep $s $L; done; rm -rf $L'

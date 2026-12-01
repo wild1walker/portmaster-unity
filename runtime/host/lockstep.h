@@ -13,5 +13,5 @@ int lockstep_on(void);
 void lockstep_scene_loads(unsigned long *n, double *last_s);
 long lockstep_main_frame(void);                           // UnityMain frames so far under UA_LOCKSTEP / UA_PIC
 int lockstep_pic_released(void);                         // UA_PIC let go (or not in UA_PIC at all)
-const so_shim *lockstep_shims(void);                     // UA_PIC: rand/srand of a state of the players' own
+const so_shim *lockstep_shims(void);                     // UA_PIC, UA_LOCKSTEP: rand/srand of a state of the players' own
 void lockstep_rand_stats(long *rands, long *srands);

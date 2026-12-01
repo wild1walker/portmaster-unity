@@ -191,12 +191,14 @@ static void cfg(void)
 }
 int lockstep_on(void) { cfg(); return g_mode != OFF; }
 
-/* ---- UA_PIC: the C library's rand for Unity's own libraries ------------------------------- */
+/* ---- UA_PIC and UA_LOCKSTEP: the C library's rand for Unity's own libraries ------------------------------- */
 // libunity imports srand and rand (2017.4.40f1, and later players); the C library's one state is shared with every
 // other library in the process (the GL driver, SDL), whose calls come at any time, and Unity seeds it from the clock:
 // particle systems' automatic seeds and the like then differed between runs of one build (Unsung Warriors' title:
-// its snow, 7 % of the picture in the rig). Under UA_PIC the players' libraries get a state of their own, seeded from
-// UA_LOCKSTEP_SEED whatever they pass srand, so their draws come in the same order with the same values every run.
+// its snow, 7 % of the picture in the rig). Under UA_PIC and UA_LOCKSTEP the players' libraries get a state of their
+// own, seeded from UA_LOCKSTEP_SEED whatever they pass srand, so their draws come in the same order with the same values
+// every run (a lockstep replay of Hollow Knight differed from run to run in 8 - 10 % of its pixels, its particles,
+// until 2026-11-30, when this was UA_PIC's only).
 static uint32_t g_rand_state = 1;
 static pthread_mutex_t g_rand_mx = PTHREAD_MUTEX_INITIALIZER;
 static long g_rand_calls, g_srand_calls;
@@ -216,7 +218,7 @@ const so_shim *lockstep_shims(void)
 {
     static so_shim none[] = { { NULL, NULL } };
     cfg();
-    if (g_mode != M_PICTURE || !g_clock) return none;
+    if (g_mode == OFF || !g_clock) return none;   // (UA_PIC and every UA_LOCKSTEP mode: a replay's pictures repeat too)
     g_rand_state = 0x9e3779b9u ^ (uint32_t)g_seed;
     return g_pic_shims;
 }

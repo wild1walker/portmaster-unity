@@ -580,6 +580,18 @@ int main(int argc, char **argv)
             char *t = slurp(e + 7);
             CHECK(strstr(t, "frames=game") && strstr(t, "\n2 ") && strstr(t, "\n7 ") && strstr(t, "E 7\n"), "the record:\n%s", t);
         }
+    } else if (!strcmp(mode, "rand")) {
+        // every lockstep mode gives the player's libraries a rand of their own (particle seeds), whatever srand is given
+        setenv("UA_LOCKSTEP", "hash", 1);
+        const so_shim *sh = lockstep_shims();
+        int (*r)(void) = NULL; void (*sr)(unsigned) = NULL;
+        for (; sh && sh->name; sh++) { if (!strcmp(sh->name, "rand")) r = (int (*)(void))sh->fn; if (!strcmp(sh->name, "srand")) sr = (void (*)(unsigned))sh->fn; }
+        CHECK(r && sr, "rand: no rand/srand shim under UA_LOCKSTEP=hash");
+        if (r && sr) {
+            sr(12345); int a1 = r(), a2 = r();
+            sr(67890); int b1 = r(), b2 = r();
+            CHECK(a1 == b1 && a2 == b2 && a1 != a2, "rand: the same draws whatever the seed (%d %d / %d %d)", a1, a2, b1, b2);
+        }
     } else if (!strcmp(mode, "settle")) {
         setenv("UA_LOCKSTEP", "hash", 1);
         lockstep_init();
