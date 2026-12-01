@@ -1,0 +1,99 @@
+--- a/mono/mini/method-to-ir.c
++++ b/mono/mini/method-to-ir.c
+@@ -395,6 +395,14 @@
+ 	g_free (field_fname);
+ }
+ 
++/* corlib's ThrowHelper.Throw* (Mono 6's method_does_not_return): they throw and never return */
++static gboolean
++ua_throw_helper (MonoMethod *method)
++{
++	return method->klass->image == mono_defaults.corlib && !strcmp (method->klass->name, "ThrowHelper") &&
++		strstr (method->name, "Throw") == method->name && !method->is_inflated;
++}
++
+ static MONO_NEVER_INLINE void
+ inline_failure (MonoCompile *cfg, const char *msg)
+ {
+@@ -9342,7 +9350,14 @@
+ 			}
+ 
+ 			/* Common call */
+-			if (!(cmethod->iflags & METHOD_IMPL_ATTRIBUTE_AGGRESSIVE_INLINING))
++			/*
++			 * (UA_MONO_JIT=throwinline, portmaster-unity) a call of corlib's ThrowHelper.Throw* does not stop the
++			 * inlining of the method making it: the call stays, in a block laid out of line (Mono 6's
++			 * method_does_not_return).
++			 */
++			if (ua_throw_helper (cmethod) && mono_ua_jit_on (MONO_UA_JIT_THROWINLINE))
++				cfg->cbb->out_of_line = TRUE;
++			else if (!(cmethod->iflags & METHOD_IMPL_ATTRIBUTE_AGGRESSIVE_INLINING))
+ 				INLINE_FAILURE ("call");
+ 			ins = mono_emit_method_call_full (cfg, cmethod, fsig, tail_call, sp, virtual_ ? sp [0] : NULL,
+ 											  imt_arg, vtable_arg);
+--- a/mono/mini/mini-arm64.c
++++ b/mono/mini/mini-arm64.c
+@@ -4245,7 +4245,8 @@
+ 		}
+ 
+ 		case OP_CHECK_THIS:
+-			arm_ldrx (code, ARMREG_LR, sreg1, 0);
++			/* (UA_MONO_JIT=nullzr: the zero register, the same load; portmaster-unity) */
++			arm_ldrx (code, mono_ua_jit_on (MONO_UA_JIT_NULLZR) ? ARMREG_RZR : ARMREG_LR, sreg1, 0);
+ 			break;
+ 		case OP_NOT_NULL:
+ 		case OP_NOT_REACHED:
+--- a/mono/mini/mini.c
++++ b/mono/mini/mini.c
+@@ -3987,6 +3987,38 @@
+ 	cfg->try_block_holes = g_slist_append_mempool (cfg->mempool, cfg->try_block_holes, hole);
+ }
+ 
++/*
++ * mono_ua_jit_on: (portmaster-unity, tools/mono64) whether UA_MONO_JIT asks for a code-generation choice, read
++ * once: a comma list of "nullzr" (MONO_UA_JIT_NULLZR) and "throwinline" (MONO_UA_JIT_THROWINLINE), or "1" for
++ * both; unset, empty or "0": none (the code Unity's runtime generates).
++ *   nullzr: a null check of `this' (OP_CHECK_THIS) loads into the zero register instead of the link register, the
++ *     same load at the same place (the same fault and exception on null) without a register a call then waits for.
++ *   throwinline: a method may be inlined although it calls one of corlib's ThrowHelper.Throw* methods (the call
++ *     stays a call, in a block laid out of line, as Mono 6 does): List<T>'s indexer, for one.
++ */
++gboolean
++mono_ua_jit_on (int what)
++{
++	static int flags = -1;
++	if (flags < 0) {
++		int f = 0;
++		char *e = g_getenv ("UA_MONO_JIT");
++		if (e && !strcmp (e, "1"))
++			f = MONO_UA_JIT_NULLZR | MONO_UA_JIT_THROWINLINE;
++		else if (e) {
++			char **parts = g_strsplit (e, ",", 0), **p;
++			for (p = parts; *p; p++) {
++				if (!strcmp (*p, "nullzr")) f |= MONO_UA_JIT_NULLZR;
++				else if (!strcmp (*p, "throwinline")) f |= MONO_UA_JIT_THROWINLINE;
++			}
++			g_strfreev (parts);
++		}
++		g_free (e);
++		flags = f;
++	}
++	return (flags & what) != 0;
++}
++
+ void
+ mono_cfg_set_exception (MonoCompile *cfg, int type)
+ {
+--- a/mono/mini/mini.h
++++ b/mono/mini/mini.h
+@@ -3077,6 +3077,10 @@
+ void mono_cfg_add_try_hole (MonoCompile *cfg, MonoExceptionClause *clause, guint8 *start, MonoBasicBlock *bb);
+ 
+ void mono_cfg_set_exception (MonoCompile *cfg, int type);
++/* portmaster-unity (tools/mono64, jit-code patch): UA_MONO_JIT's code-generation choices, all off by default */
++#define MONO_UA_JIT_NULLZR 1
++#define MONO_UA_JIT_THROWINLINE 2
++gboolean mono_ua_jit_on (int what);
+ void mono_cfg_set_exception_invalid_program (MonoCompile *cfg, char *msg);
+ 
+ #define MONO_TIME_TRACK(a, phase) \

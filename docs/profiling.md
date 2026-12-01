@@ -4464,3 +4464,42 @@ Estimates for the G350's Bullet Hell:
 - `ldr xzr` for the null check (the same fault, no x30 dependency): 0.1 - 0.2 ms.
 - `List<T>.get_Item`, which is not inlined because of its `throw`: 2.2 % of UnityMain's time as a call,
   0.2 - 0.4 ms if inlined with the throw kept out of line.
+
+**The null check and `List<T>`'s indexer, measured: no gain** (`UA_MONO_JIT=1`, both choices, runtime.md; the
+patched runtime in all runs, the current ua_host, the bench APK in Bullet Hell's busiest room, A B A B in one hold
+each). With the switch off, the code is the same as the RC runtime's: the RC's methods were compiled again offline and
+compared instruction by instruction, with only the embedded addresses differing. With it on, all 37,784 of
+Assembly-CSharp's methods and 20,251 of mscorlib's compile, with the same single failure as without it. The indexer is
+inlined at 32 places in `PhysicsEngine.LateUpdate`, and Assembly-CSharp's code is 3 % larger (10.94 -> 11.27 MB).
+
+| | fps | UnityMain instructions a frame | load-miss stalls a frame | pictures (frames 300, 600, 900) |
+|---|---|---|---|---|
+| G350, off | 31.6, 32.2 | 8.9, 9.0 M | 15.1, 14.9 M | the A runs differ in 53 - 68 % of the pixels (the bench under `UA_PIC` is not repeatable on the G350): no check |
+| G350, on | 31.9, 32.7 | 8.6, 8.4 M | 14.3, 14.4 M | |
+| muOS, off | 46.1, 48.2 | 8.0, 7.5 M | 19.1, 18.7 M | A1 and A2 the same but 7 pixels in frame 900 |
+| muOS, on | 45.6, 46.8 | 8.0, 7.7 M | 20.0, 19.4 M | the same as A1 (B2) and as A2 (B1) |
+
+On the G350 the instructions fall by about 5 % and the load stalls by 3 - 4 %. On muOS neither moves. The frame
+rate stays inside the A runs' own spread: +0.4 fps on the G350, -1 fps on muOS. Not turned on.
+
+**Grouping managed objects by type (lever 5), checked, nothing built.**
+- Both handhelds randomize the address space (`randomize_va_space` 2: muOS 4.9.170, G350 4.4.189). So the
+  collector's heap lies elsewhere in every run, and Mono's address-based identity hashes differ from run to run
+  in the unchanged game.
+- Two unchanged lockstep runs (`UA_LOCKSTEP=hash`, the bench route, muOS) part at frame 4 (`dfSpriteAnimation`).
+  By frame 30, `Time.time` itself differs during the load (3.16 against 3.21 s), and every field that differs is a
+  time-derived number (tk2d's `clipTime`, timers, PlayMaker's `StateTime`). The tutorial scene's load also
+  finished at frame 267 in one run and 265 in the other. So the game's run-to-run differences come from load
+  timing, and an A/A cannot show whether hash order adds any.
+- `Dictionary` and `HashSet` iterate in insertion order, so an identity hash changes their buckets only.
+  Assembly-CSharp's `Hashtable` uses are keyed by strings (iTween), whose hashes are content-based.
+- Gain:
+  - The objects of the hot loops are larger than a line: `SpeculativeRigidbody`'s two touched fields (+16, +305)
+    lie on two lines wherever it is placed.
+  - Grouping by type would help only through the hardware's stride prefetcher, on the same misses the loop
+    prefetch targets (about 0.8 ms of stalls). At most about 0.4 ms, and about none once those loops prefetch.
+- Memory:
+  - Boehm already keeps one size per block. Types of their own need their own object kinds (a handful in
+    bdwgc), so only hot types: about 1 - 3 MB for ten (a part-filled 4 KB block each, plus freed slots only that
+    type reuses, about 0.8 MB for 2,000 rigidbodies).
+  - Every type or call site: about 8 - 15 MB of fragmentation.
