@@ -1,0 +1,80 @@
+diff -ru a/mono/mini/cpu-arm64.md b/mono/mini/cpu-arm64.md
+--- a/mono/mini/cpu-arm64.md
++++ b/mono/mini/cpu-arm64.md
+@@ -300,6 +300,8 @@
+ 
+ # Linear IR opcodes
+ dummy_use: src1:i len:0
++ua_prefetch_membase: src1:i len:4
++ua_prefetch_memindex: src1:i src2:i len:4
+ dummy_store: len:0
+ not_reached: len:0
+ not_null: src1:i len:0
+diff -ru a/mono/mini/method-to-ir.c b/mono/mini/method-to-ir.c
+--- a/mono/mini/method-to-ir.c	2026-12-01 03:24:42
++++ b/mono/mini/method-to-ir.c	2026-12-01 03:26:54
+@@ -5257,6 +5257,33 @@
+ 
+ 	 MonoClass *runtime_helpers_class = mono_class_get_runtime_helpers_class ();
+ 
++	/*
++	 * portmaster-unity ua-prefetch: a call to a static void UaPrefetch.Line (object o, int offset) declared in a game
++	 * assembly (a port's assembly patch adds the class, with an empty body) becomes a prefetch hint for the cache line
++	 * at o + offset: PRFM PLDL1KEEP (an immediate offset when it is a constant 0 - 32760, else a register), which never
++	 * faults and changes no register or memory. On other targets the call stays (an empty method, inlined away).
++	 */
++	if (cmethod->klass->image != mono_defaults.corlib && !strcmp (cmethod->klass->name, "UaPrefetch") && !strcmp (cmethod->name, "Line") &&
++		!fsig->hasthis && fsig->param_count == 2 && MONO_TYPE_IS_VOID (fsig->ret)) {
++#ifdef TARGET_ARM64
++		if (args [1]->opcode == OP_ICONST && args [1]->inst_c0 >= 0 && args [1]->inst_c0 <= 32760) {
++			MONO_INST_NEW (cfg, ins, OP_UA_PREFETCH_MEMBASE);
++			ins->sreg1 = args [0]->dreg;
++			ins->inst_offset = args [1]->inst_c0 & ~7;
++		} else {
++			int index_reg = alloc_preg (cfg);
++			MONO_EMIT_NEW_UNALU (cfg, OP_SEXT_I4, index_reg, args [1]->dreg);
++			MONO_INST_NEW (cfg, ins, OP_UA_PREFETCH_MEMINDEX);
++			ins->sreg1 = args [0]->dreg;
++			ins->sreg2 = index_reg;
++		}
++		MONO_ADD_INS (cfg->cbb, ins);
++		return ins;
++#else
++		return NULL;
++#endif
++	}
++
+ 	if (cmethod->klass == mono_defaults.string_class) {
+ 		if (strcmp (cmethod->name, "get_Chars") == 0 && fsig->param_count + fsig->hasthis == 2) {
+ 			int dreg = alloc_ireg (cfg);
+diff -ru a/mono/mini/mini-arm64.c b/mono/mini/mini-arm64.c
+--- a/mono/mini/mini-arm64.c
++++ b/mono/mini/mini-arm64.c
+@@ -4247,6 +4247,14 @@
+ 		case OP_CHECK_THIS:
+ 			arm_ldrx (code, ARMREG_LR, sreg1, 0);
+ 			break;
++		case OP_UA_PREFETCH_MEMBASE:
++			/* PRFM PLDL1KEEP, [sreg1, #inst_offset]: a hint, it never faults (null or unmapped addresses included) */
++			arm_format_mem_imm (code, ARMSIZE_X, 0x2, 0, ins->sreg1, ins->inst_offset, 8);
++			break;
++		case OP_UA_PREFETCH_MEMINDEX:
++			/* PRFM PLDL1KEEP, [sreg1, sreg2] (64-bit index, LSL #0) */
++			arm_emit (code, 0xf8a06800 | ((guint32)ins->sreg2 << 16) | ((guint32)ins->sreg1 << 5));
++			break;
+ 		case OP_NOT_NULL:
+ 		case OP_NOT_REACHED:
+ 		case OP_DUMMY_USE:
+diff -ru a/mono/mini/mini-ops.h b/mono/mini/mini-ops.h
+--- a/mono/mini/mini-ops.h
++++ b/mono/mini/mini-ops.h
+@@ -730,6 +730,9 @@
+ 
+ MINI_OP(OP_LOAD_GOTADDR, "load_gotaddr", IREG, NONE, NONE)
+ MINI_OP(OP_DUMMY_USE, "dummy_use", NONE, IREG, NONE)
++/* portmaster-unity ua-prefetch: a prefetch hint for the line at sreg1 + inst_offset / sreg1 + sreg2 (arm64 only) */
++MINI_OP(OP_UA_PREFETCH_MEMBASE, "ua_prefetch_membase", NONE, IREG, NONE)
++MINI_OP(OP_UA_PREFETCH_MEMINDEX, "ua_prefetch_memindex", NONE, IREG, IREG)
+ MINI_OP(OP_DUMMY_STORE, "dummy_store", NONE, NONE, NONE)
+ MINI_OP(OP_NOT_REACHED, "not_reached", NONE, NONE, NONE)
+ MINI_OP(OP_NOT_NULL, "not_null", NONE, IREG, NONE)

@@ -1437,3 +1437,21 @@ With `GC_MARKERS=4` the game stops 4 frames after the start on muOS: SIGSEGV (a 
 Not usable as it is: Unity's bdwgc fork and Mono 2017.4's collector glue (thread registration, thread-local
 allocation) would need work first. The other route is a smaller live heap (the census, below).
 
+
+## Prefetch hints (2017.4, `ua-prefetch`, 2026-12-01)
+Mono's JIT emits no prefetch, and a managed "touch" of the next element is a real load: Mono keeps most locals on
+the stack, so the store right after the load waits for the miss, and an `ldflda`/call null check is a load too.
+`tools/mono64/patches/ua-prefetch-2017.4.patch` gives a port's assembly patch a hint it can call:
+- a static `void UaPrefetch.Line(object o, int offset)` in a game assembly (not mscorlib), added by the port's
+  patch with an empty body, compiles to `PRFM PLDL1KEEP, [o, #offset]` when `offset` is a constant 0 - 32760
+  (rounded down to 8), else to `PRFM PLDL1KEEP, [o, x]` with the sign-extended offset;
+- `PRFM` never faults (null or unmapped addresses) and changes no register or memory, so the game's behaviour is
+  untouched; on a runtime without the patch, or another target, the empty call is inlined away;
+- check the emitted code offline: `MONO_VERBOSE_METHOD=<Class:Method> mono --compile <Class:Method> Assembly-CSharp.dll`
+  in the arm64 container (the build volume's `mono/mini/mono-bdwgc`), the `.word` dump through
+  `objdump -D -b binary -m aarch64`.
+Field offsets are best taken at run time (`ldflda` of the field and of `UnityEngine.Object.m_CachedPtr`, which
+Mono places at +16 on 64 bits, through `conv.u`), so a patch that adds fields cannot leave the hint on the wrong line.
+First user: Enter the Gungeon's `physics-prefetch` (profiling.md, "The loop prefetch, built and measured": +2 fps
+muOS, +0.8 fps G350 in Bullet Hell). Other Unity lines: not ported yet (the patch is the 2017.4 MBE tree's; 6000.0's
+Mono 6 has the same `mini_emit_inst_for_method` hook and `mini-arm64.c` emitter).

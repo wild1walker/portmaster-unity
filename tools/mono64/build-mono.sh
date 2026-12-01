@@ -147,6 +147,9 @@ fi
 #     (a method calling corlib's ThrowHelper.Throw* may be inlined, the call kept out of line: List<T>'s indexer)
 #   cctor-ran (2017.4): mono_unity_class_cctor_ran, whether a class's static constructor has run in the domain (its
 #     vtable's initialized flag; creates and runs nothing): ua_host's JIT warm-up probe (UA_JIT_WARM, jitwarm.c)
+#   ua-prefetch (2017.4): a call to a game assembly's static UaPrefetch.Line(object, int offset) compiles to
+#     PRFM PLDL1KEEP [o + offset] (a hint: never faults, changes nothing); a port's assembly patch adds the class
+#     with an empty body, so a runtime without the patch inlines it away (docs/mono-arm64.md, "Prefetch hints")
 rm -rf "$D/.ua-patches"; mkdir -p "$D/.ua-patches"
 MA=${MONO64_MANAGED_ALLOC:-auto}
 if [ "$MA" = auto ]; then [ "$LINE" = 6000.0 ] && MA=1 || MA=0; fi
@@ -162,6 +165,7 @@ fi
 [ -f "$HERE/patches/reset-allocd-$LINE.patch" ] && cp "$HERE/patches/reset-allocd-$LINE.patch" "$D/.ua-patches/"
 [ -f "$HERE/patches/cctor-ran-$LINE.patch" ] && cp "$HERE/patches/cctor-ran-$LINE.patch" "$D/.ua-patches/"
 [ -f "$HERE/patches/jit-code-$LINE.patch" ] && cp "$HERE/patches/jit-code-$LINE.patch" "$D/.ua-patches/"
+[ -f "$HERE/patches/ua-prefetch-$LINE.patch" ] && cp "$HERE/patches/ua-prefetch-$LINE.patch" "$D/.ua-patches/"
 # --- (end of the source patches)
 docker image inspect ua-build-arm64 >/dev/null 2>&1 || docker build --platform linux/arm64 -t ua-build-arm64 "$PU/runtime/docker/arm64"
 docker image inspect ua-mono64-build >/dev/null 2>&1 || docker build --platform linux/arm64 -t ua-mono64-build "$HERE"
