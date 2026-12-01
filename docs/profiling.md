@@ -250,6 +250,26 @@ keeps its contents (no clear), followed by binding the screen, made the driver d
 ~90 faults into libmali, which on Knulli lives on a squashfs): 335-554 ms on the first in-world frame after a cold
 boot. Doing one such pass on a 16x16 target during the loading screen moved it there (38-84 ms first frames).
 
+### A JIT runtime's warm-up, moved out of play (Terraria on .NET 10, 2026-11-30)
+
+On a slow handheld a JIT runtime's first seconds in a heavy scene run on its first-tier code while one background
+thread recompiles the hot methods: Terraria's medium world read 43-56 fps for ~10 s on the G350 before 60, with the
+setup's ReadyToRun code alone at 34-37 fps. What fixed it, in order, each exact (no game code run early):
+
+1. **Learn the profile at setup, never in play.** A silent scripted run right after setup (a throwaway home, world and
+   player; the game's own world creation; fights, invasions, a boss, the map) writes the runtime's counts. Play
+   sessions only read them. Learning sessions in play had cost 30-40 s of 50-57 fps in every first fight.
+2. **Precompile the scene's hot set on the loading screen.** The learning run lists the methods that reached tier 1 in
+   its world; setup marks them AggressiveOptimization in the IL (one ImplFlags bit: IL hash, tokens and MVID
+   unchanged, so the counts still apply) and compiles those files again ahead of time (the AOT compiler skips such
+   methods, so the runtime JITs them). At each world entry 3 threads call RuntimeHelpers.PrepareMethod on the set;
+   the load waits for them (it never had to). Checked on .NET 10: a fully optimized compile still reads the static
+   profile ("optimized using PGO" with the learnt call count in JitDisasm). Result: 60-61 fps from the first frame,
+   ~6 s more loading. Two traps: a marked method is never instrumented (learn on unmarked files), and the runtime
+   keeps a file's ahead-of-time code for a marked method (mark the IL before the AOT compile, never the output).
+3. **Ruled out:** a higher call-count threshold (the same windows), and drawing hidden frames behind the loading
+   screen (it needs every side effect of a frame undone; not exact enough to ship).
+
 ## Worked example: Hollow Knight, King's Pass (Unity 6000.0, Mono)
 
 On the RG34XX-SP the game ran King's Pass at 32 - 34 fps (2026-10-22; 33 - 37 with the host's flips:
