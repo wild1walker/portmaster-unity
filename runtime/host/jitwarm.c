@@ -90,15 +90,25 @@
 #include <sys/resource.h>
 #include <sys/syscall.h>
 
-#define LIST "data/jitwarm.txt"
+static char g_list_path[600] = "data/jitwarm.txt", g_seed_path[600] = "data/jitwarm-seed.txt", g_tmp_path[620] = "data/jitwarm.txt.tmp";
+#define LIST g_list_path
 // the setup's list (the port's setup writes it from the player's own assemblies; never shipped): read after LIST
-#define SEED "data/jitwarm-seed.txt"
+#define SEED g_seed_path
+// the data folder's lists (ua_host: <root>/data, or UA_DATA_DIR)
+void jitwarm_set_dir(const char *data)
+{
+    snprintf(g_list_path, sizeof g_list_path, "%s/jitwarm.txt", data);
+    snprintf(g_seed_path, sizeof g_seed_path, "%s/jitwarm-seed.txt", data);
+    snprintf(g_tmp_path, sizeof g_tmp_path, "%s/jitwarm.txt.tmp", data);
+}
 
 typedef void *(*create_fn)(void *);
 typedef void (*done_cb)(void *prof, void *method, void *jinfo);
 typedef void (*set_done_fn)(void *handle, done_cb cb);
 
 static int g_on, g_installed;
+static int g_mode;                  // UA_JIT_WARM: 0 =1/=2 (list and compile ahead), 1 learn (list only), 2 read (compile ahead only)
+static int g_thread_set;            // UA_JIT_WARM_THREAD given
 static double g_budget = 0.004;
 static long g_frame;
 static char *(*m_full_name)(void *method, int signature);
@@ -479,13 +489,17 @@ static void on_done(void *prof, void *method, void *jinfo)
 void jitwarm_init(void)
 {
     const char *e = getenv("UA_JIT_WARM");
-    g_on = e && *e && *e != '0' ? (atoi(e) >= 2 ? 2 : 1) : 0;
+    // learn: the setup's learning run lists what the game compiles and compiles nothing ahead; read: a play session
+    // compiles the list ahead and never writes it (no list: nothing ahead). Both on either Mono (2.6 too)
+    if (e && !strcmp(e, "learn")) { g_mode = 1; g_on = 2; }
+    else if (e && !strcmp(e, "read")) { g_mode = 2; g_on = 2; }
+    else g_on = e && *e && *e != '0' ? (atoi(e) >= 2 ? 2 : 1) : 0;
     if ((e = getenv("UA_JIT_WARM_MS")) && atof(e) >= 0) g_budget = atof(e) / 1000;
     if ((e = getenv("UA_JIT_WARM_DEFER")) && !strcmp(e, "0")) g_defer = 0;
     if ((e = getenv("UA_JIT_WARM_CHECK")) && *e && *e != '0') g_check = atoi(e) >= 2 ? 2 : 1;
     // (the thread is the default where it was measured: Unity 2017.4's Mono 2.6, UA_JIT_WARM=2; Unity 6's Mono keeps
     // UnityMain unless UA_JIT_WARM_THREAD=1)
-    if ((e = getenv("UA_JIT_WARM_THREAD")) && *e) g_thread = strcmp(e, "0") != 0;
+    if ((e = getenv("UA_JIT_WARM_THREAD")) && *e) { g_thread = strcmp(e, "0") != 0; g_thread_set = 1; }
     else g_thread = g_on == 2;
 }
 
@@ -593,7 +607,8 @@ static void read_list(const char *path)
     // them again
     if (g_torn) fprintf(stderr, "[jitwarm] %ld lines of %s were not entries (cut short or damaged): dropped\n", g_torn, LIST);
     if (g_stale) fprintf(stderr, "[jitwarm] %ld listed methods were another build's (an assembly changed since): dropped\n", g_stale);
-    FILE *o = fopen(LIST ".tmp", "w");
+    if (g_mode == 2) return;           // (read: skipped, the file left as it is)
+    FILE *o = fopen(g_tmp_path, "w");
     if (!o) return;
     for (size_t i = 0; i < g_list_n; i++) {
         struct entry *x = &g_list[i];
@@ -610,7 +625,7 @@ static void read_list(const char *path)
     // (synced before the rename: the list is either the old file or the whole new one, after a power cut too)
     int ok = fflush(o) == 0 && !ferror(o) && fsync(fileno(o)) == 0;
     if (fclose(o) != 0) ok = 0;
-    if (!ok || rename(LIST ".tmp", LIST) != 0) remove(LIST ".tmp");
+    if (!ok || rename(g_tmp_path, LIST) != 0) remove(g_tmp_path);
 }
 
 // the list opened for its new lines: appended (O_APPEND), after a newline when its last line has none
@@ -668,6 +683,7 @@ static void install(void)
         g_on = 0;
         return;
     }
+    if (g_mode && !g_thread_set) g_thread = legacy;   // (learn/read: the thread on Mono 2.6, UnityMain's slices on later Monos)
     if (legacy && !m_free && h) m_free = (void (*)(void *))so_dlsym(h, "g_free");
     if ((!legacy && (!create || !sd)) || !m_full_name || !m_get_class || !m_class_image || !m_image_name || !m_image_loaded ||
         !m_token || !m_get_method || !m_compile || !m_image_guid || !m_table_rows) {
@@ -688,12 +704,15 @@ static void install(void)
         int (*ran)(void *) = (int (*)(void *))so_dlsym(h, "mono_unity_class_cctor_ran");
         if (ran) jitwarm_set_probe(ran, JITWARM_INLINE_CCTORS);
     }
-    read_list(LIST);
-    size_t own_n = g_list_n; long own_stale = g_stale;
-    read_list(SEED);
-    g_seed_n = g_list_n - own_n; g_seed_stale = g_stale - own_stale; g_stale = own_stale;
+    if (g_mode != 1) {
+        read_list(LIST);
+        size_t own_n = g_list_n; long own_stale = g_stale;
+        read_list(SEED);
+        g_seed_n = g_list_n - own_n; g_seed_stale = g_stale - own_stale; g_stale = own_stale;
+    }
     const char *jl = getenv("UA_JIT_LOG");
-    if (legacy && jl && *jl && *jl != '0')
+    if (g_mode == 2) {}                // (read: nothing listed, the list never written)
+    else if (legacy && jl && *jl && *jl != '0')
         fprintf(stderr, "[jitwarm] UA_JIT_LOG holds Mono 2.6's one profiler: compiled ahead, nothing new listed\n");
     else {
         open_out();
@@ -713,7 +732,8 @@ static void install(void)
     char how[96];
     if (g_thread) snprintf(how, sizeof how, "on a thread of its own (ua_jitwarm)");
     else snprintf(how, sizeof how, "on UnityMain at most %.1f ms a frame", g_budget * 1000);
-    fprintf(stderr, "[jitwarm] %zu listed (%s; %zu from %s, %ld of another build left out), compiled ahead from frame 60 %s; static constructors: %s%s\n",
+    fprintf(stderr, "[jitwarm]%s %zu listed (%s; %zu from %s, %ld of another build left out), compiled ahead from frame 60 %s; static constructors: %s%s\n",
+            g_mode == 1 ? " learn: what the game compiles is listed, nothing compiled ahead;" : g_mode == 2 ? " read: nothing new listed;" : "",
             g_list_n, LIST, g_seed_n, SEED, g_seed_stale, how, !g_defer ? "not waited for (UA_JIT_WARM_DEFER=0)" :
             g_probe ? "waited for" : "no probe for this runtime: methods touching a class with one are not compiled ahead",
             g_check ? " (UA_JIT_WARM_CHECK: counted)" : "");

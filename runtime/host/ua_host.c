@@ -64,6 +64,8 @@ void up_media_init(void);                  /* ../jni/up_media.c */
 #include "monoimage.h"
 
 #include <dirent.h>
+#include <pthread.h>
+#include <stdint.h>
 #include <errno.h>
 #include <limits.h>
 #include <signal.h>
@@ -523,6 +525,15 @@ static void on_frame(void *user) { input_main_frame(); framerate_frame(user); gc
 static volatile int quitting;
 static void on_quit(void *user) { (void)user; quitting = 1; }
 static void on_signal(int s) { (void)s; quitting = 1; }
+// UA_LEARN_SECS=<s> (the setup's learning run): the host quits as on SIGTERM <s> seconds after it started (Unity
+// paused, PlayerPrefs saved, the JIT list's queue written), so the run ends itself without a game's own end
+static void *learn_timer(void *arg)
+{
+    sleep((unsigned)(uintptr_t)arg);
+    fprintf(stderr, "[host] UA_LEARN_SECS: %u s: quitting\n", (unsigned)(uintptr_t)arg);
+    quitting = 1;
+    return NULL;
+}
 
 
 #if defined(__LP64__) && defined(__GLIBC__)
@@ -582,7 +593,10 @@ int main(int argc, char **argv)
     // Application.dataPath is the OBB, and games look for files at dataPath + "/.." (e.g. a GOG
     // build's DLC .info files), i.e. next to it
     snprintf(obb, sizeof obb, "%s", getenv("UA_OBB_DIR") ? getenv("UA_OBB_DIR") : root);
-    snprintf(data, sizeof data, "%s/data", root);
+    // UA_DATA_DIR: another data folder (the setup's learning run: a throwaway one, so nothing of the player's is touched)
+    if (getenv("UA_DATA_DIR") && *getenv("UA_DATA_DIR")) snprintf(data, sizeof data, "%s", getenv("UA_DATA_DIR"));
+    else snprintf(data, sizeof data, "%s/data", root);
+    jitwarm_set_dir(data);
     snprintf(files, sizeof files, "%s/files", data);
     snprintf(cache, sizeof cache, "%s/cache", data);
     snprintf(ext, sizeof ext, "%s/external", data);
@@ -590,6 +604,10 @@ int main(int argc, char **argv)
     glspec_cache(cache);                        // UA_GL_SPEC turned on or off: Unity's program binaries made again
     glhooks_set_cache_dir(cache);               // UA_GL_PROGCACHE: data/cache/ua_progcache
     signal(SIGINT, on_signal); signal(SIGTERM, on_signal);
+    if (getenv("UA_LEARN_SECS") && atol(getenv("UA_LEARN_SECS")) > 0) {
+        pthread_t lt;
+        if (pthread_create(&lt, NULL, learn_timer, (void *)(uintptr_t)atol(getenv("UA_LEARN_SECS"))) == 0) pthread_detach(lt);
+    }
     struct sigaction sa;
     memset(&sa, 0, sizeof sa);
     sa.sa_sigaction = on_crash;

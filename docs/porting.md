@@ -299,7 +299,7 @@ turning on or looking for (profiling.md has the numbers):
   alone were a whole extra camera pass a frame).
 
 Five of ua_host's layers are on in every launcher the templates make (port.env or the environment wins;
-an empty value turns one off): `UA_JIT_WARM=1`, `UA_GL_PROGCACHE=1`, `UA_GL_ARENA=1`, `UA_GLES_POOL=1` and
+an empty value turns one off): `UA_JIT_WARM=read` (the list the learning run made, [below](#learnt-at-setup-the-speed-profile)), `UA_GL_PROGCACHE=1`, `UA_GL_ARENA=1`, `UA_GLES_POOL=1` and
 `UA_PRESENT_SYNC=end` (runtime.md): each leaves the picture and the play as they are, paid in Hollow
 Knight on the RG34XX-SP and the G350, and the emulated rig's corpus (Unity 2017.4 - 2022.3) runs with
 the other four; `UA_GL_PROGCACHE` joined them on 2026-11-30 after cold and warm launches of three Unity versions
@@ -308,6 +308,34 @@ the other four; `UA_GL_PROGCACHE` joined them on 2026-11-30 after cold and warm 
 `UA_GL_MERGE`) come after the route and gain only where a profile shows their cost (Gungeon: none of
 the first three; Hollow Knight: none of the last two). Write the measurements
 into the port's testing notes, with the route chosen and why.
+
+### Learnt at setup: the speed profile
+
+A speed profile is learnt by a silent run of the game on its own, never in a play session, and play only reads it
+(the rule since 2026-11-30). What ua_host learns: the methods Mono compiles (`data/jitwarm.txt`, compiled ahead at
+play from frame 60 on: `UA_JIT_WARM`), and the GPU programs (Unity's `data/cache/UnityShaderCache` and ua_host's
+`data/cache/ua_progcache`, so the first launch a player makes links nothing). Every launcher the templates make
+(apk, mono-arm64, il2cpp-arm64) runs it before play, once per build: when `data/learn.stamp` is missing or names another
+build (ua_host's and the launcher's checksums and the setup's mark: the first launch after the setup, and the first
+after a port update or a setup run again):
+
+- the stamp is written first, so a build is tried once whatever happens (no retry loop at every launch);
+- the game runs with a throwaway data folder (`UA_DATA_DIR`), HOME and `XDG_*` folders under `<port>/.learn`,
+  `UA_JIT_WARM=learn`, `UA_GL_PROGCACHE=1`, no sound, for `UA_LEARN_SECS` (90) seconds, then quits by itself; nothing
+  of the player's is read or written (their saves, PlayerPrefs, files and config folders: `launcher_learns_once` in
+  setup-rs hashes them before and after);
+- a run that has not ended after `UA_LEARN_SECS` + 60 s (`UA_LEARN_KILL_SECS`) is stopped with its whole process
+  group; a run that crashes, hangs or stops at a wall the game puts up (an EULA, a login) keeps nothing, and play goes
+  on without a list (nothing compiled ahead);
+- a run that ended by itself has its list and the two caches' files moved into the player's `data/`; the rest of
+  `.learn` is deleted; its output is `learn.log`;
+- play runs with `UA_JIT_WARM=read`: the list compiled ahead, never written.
+
+The run presses nothing by default (the game shows what it shows by itself: its start, its title), so it never
+answers a question for the player. A port whose title leads nowhere without input can give the run presses,
+`UA_LEARN_SCRIPT` in port.env (`UA_INPUT_SCRIPT`'s syntax; never through a screen that asks the player to agree
+to something); `UA_LEARN=0` turns the run off (a game that must not run unattended). Nothing learnt is shipped:
+the list names the game's methods, and it is made on the handheld from the player's own game.
 
 Windows builds (Direct3D 11 shaders) take the `android` route as they come: players put the game's
 folder (`<Game>.exe` beside `<Game>_Data`) or the zip it came in into `gamedata/`, and `port new`

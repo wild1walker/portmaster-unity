@@ -182,10 +182,10 @@ pub fn next_step(cause: &str) -> &'static str {
     match cause {
         "shader compile" => "UA_GL_PROGCACHE=1 (programs linked before load from the host's cache) or the game's own shader warm-up",
         "GC" => "UA_GC_BUDGET / UA_GC_TIGHT (runtime.md), or the game's own collections at loads (performance.md#3-hitches)",
-        "scene load" => "allowed behind a loading screen; in play: UA_JIT_WARM=1 and UA_HITCH_TRACE=50 + pmu-dev hitchsum on it",
+        "scene load" => "allowed behind a loading screen; in play: the learning run's JIT list (UA_JIT_WARM=read, porting.md) and UA_HITCH_TRACE=50 + pmu-dev hitchsum on it",
         "file I/O" => "the data read in play: smaller files (the textures step), or the read moved behind a load",
         "log writes" => "[convert.settings] stack_trace_types (symptoms.toml stack-trace-every-log), or the game's own logging",
-        "main thread work" => "UA_JIT_WARM=1 (first-time compiles), then UA_HITCH_TRACE=50 + pmu-dev hitchsum",
+        "main thread work" => "the learning run's JIT list (first-time compiles: UA_JIT_WARM=read), then UA_HITCH_TRACE=50 + pmu-dev hitchsum",
         "render thread work" => "UA_HITCH_TRACE=50 UA_HITCH_THREADS=UnityGfxDeviceW + pmu-dev hitchsum",
         "CPU taken by other threads or processes" => "the handheld's other processes (the frontend, a sync) during the run",
         _ => "UA_HITCH_TRACE=50 UA_HITCH_THREADS=UnityMain,UnityGfxDeviceW + pmu-dev hitchsum",

@@ -379,6 +379,11 @@ impl Fx {
     /// functions, what pm_message shows going to $STUB_LOG, no patcher; a `uname` that says
     /// aarch64); the ports folder is <t>/ports. None where a real PortMaster is installed.
     fn run_launcher(&self, out: &Path) -> Option<(Run, String)> {
+        self.run_launcher_with(out, &[])
+    }
+
+    /// run_launcher with these variables set for the launcher too.
+    fn run_launcher_with(&self, out: &Path, env: &[(&str, &str)]) -> Option<(Run, String)> {
         if ["/opt/system/Tools/PortMaster", "/opt/tools/PortMaster"].iter().any(|d| Path::new(d).is_dir()) {
             eprintln!("a real PortMaster here: the launcher takes it (not run)");
             return None;
@@ -401,6 +406,9 @@ impl Fx {
         let _ = fs::remove_file(&log);
         let mut c = Command::new("bash");
         c.arg(out.join("My Game.sh")).current_dir(&self.t).env("XDG_DATA_HOME", &x).env("STUB_LOG", &log).env("PATH", path_with(&x.join("bin"), None));
+        for (k, v) in env {
+            c.env(k, v);
+        }
         let r = run(c);
         Some((r, fs::read_to_string(&log).unwrap_or_default()))
     }
@@ -753,7 +761,7 @@ fn setup_end_order() {
         }
         assert!(g.join("gamedata/.setup").is_dir());
         exe(&g.join("ua_host"), "#!/bin/sh\necho \"ua_host $1\" >> \"$STUB_LOG\"\n");
-        let Some((r, log)) = f.run_launcher(&out) else { continue };
+        let Some((r, log)) = f.run_launcher_with(&out, &[("UA_LEARN", "0")]) else { continue };   // (the learning run: launcher_learns_once)
         assert_eq!(r.code, 0, "{route}: {}", r.all());
         assert!(log.contains(&format!("ua_host {}", g.display())), "{route}: {log}");
         assert!(log.contains("mod helper: ua_host"), "{route}: {log}"); // (the firmware's mod file, sourced)
@@ -971,7 +979,8 @@ fn launcher_not_set_up() {
         }
         put(&g.join("setup/patchscript"), "exit 1\n");
         exe(&g.join("ua_host"), "#!/bin/sh\necho \"ua_host $1\" >> \"$STUB_LOG\"\n");
-        let (r, log) = f.run_launcher(&out).unwrap();
+        // (no learning run here: launcher_learns_once)
+        let (r, log) = f.run_launcher_with(&out, &[("UA_LEARN", "0")]).unwrap();
         assert_eq!(r.code, 0, "{route}: {}", r.all());
         assert!(log.contains(&format!("ua_host {}", g.display())), "{route}: {log}");
         assert!(log.contains("mod helper: ua_host")); // (the firmware's mod file, sourced)
@@ -991,6 +1000,116 @@ fn launcher_not_set_up() {
         assert!(text.contains(&format!("{leftovers}\n")), "{route}");
         assert!(text.contains(&remove), "{route}");
         assert!(text.find("pm_message \"@@TITLE@@ is not set up yet").unwrap() < text.find(leftovers).unwrap(), "{route}");
+    }
+}
+
+/// What a folder holds: every file's path under it and its bytes (to tell whether anything in it changed).
+fn snapshot(d: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut v = vec![];
+    if d.is_dir() {
+        let mut fs_ = vec![];
+        files_under(d, &mut fs_);
+        for p in fs_ {
+            v.push((p.strip_prefix(d).unwrap().to_string_lossy().into_owned(), fs::read(&p).unwrap()));
+        }
+    }
+    v.sort();
+    v
+}
+
+/// Whether a process whose command line is exactly `cmd` is running (this machine's /proc).
+fn running(cmd: &str) -> bool {
+    fs::read_dir("/proc").map(|rd| rd.flatten().any(|e| fs::read(e.path().join("cmdline")).map(|c| c == format!("{}\0", cmd.replace(' ', "\0")).into_bytes()).unwrap_or(false))).unwrap_or(false)
+}
+
+/// The learning run (launcher.sh, "the speed profile"): once per build, in a throwaway data folder, HOME and XDG
+/// folders; only the JIT list and the two program caches are moved over; play reads the list (UA_JIT_WARM=read); a run
+/// that hangs is stopped with its process group, one that crashes keeps nothing; neither is tried again for that build.
+#[test]
+fn launcher_learns_once() {
+    // (the stand-in ua_host: the learning run writes what a game run would, and junk where the player's files are)
+    const HOST: &str = r#"#!/bin/sh
+echo "ua_host jit=${UA_JIT_WARM:-} data=${UA_DATA_DIR:-} secs=${UA_LEARN_SECS:-} audio=${SDL_AUDIODRIVER:-}" >> "$STUB_LOG"
+if [ "${UA_JIT_WARM:-}" = learn ]; then
+  case "${STUB_LEARN:-ok}" in hang) exec sleep 31 ;; crash) echo "a 00000001 M" > "$UA_DATA_DIR/jitwarm.txt"; exit 139 ;; esac
+  d=$UA_DATA_DIR
+  mkdir -p "$d/cache/UnityShaderCache" "$d/cache/ua_progcache" "$d/external" "$d/shared_prefs" "$d/files" "$HOME/.config" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME"
+  echo "a 00000001 M" > "$d/jitwarm.txt"; echo u > "$d/cache/UnityShaderCache/u1"; echo p > "$d/cache/ua_progcache/p1"
+  for f in "$d/external/save.dat" "$d/shared_prefs/p.prefs" "$d/files/f" "$HOME/.config/x" "$XDG_CONFIG_HOME/y" "$XDG_DATA_HOME/z"; do echo junk > "$f"; done
+fi
+exit 0
+"#;
+    for route in ["mono-arm64", "il2cpp-arm64"] {
+        let f = Fx::new(&format!("learn-{route}"));
+        let (_, out, g) = f.installed(&format!(r#"{{"port": {{"route": "{route}"}}}}"#), true);
+        put(&g.join(".setup_done"), "");
+        fs::remove_dir_all(g.join("setup")).unwrap();
+        exe(&g.join("ua_host"), HOST);
+        // the player's own: saves, PlayerPrefs, files, an older list's caches, and a HOME with config folders
+        let home = f.p("home");
+        for (p, t) in [("data/external/save.dat", "my save"), ("data/shared_prefs/p.prefs", "my prefs"), ("data/files/f", "mine"),
+                       ("data/cache/UnityShaderCache/old", "old")] {
+            put(&g.join(p), t);
+        }
+        put(&home.join(".config/x"), "my config");
+        put(&home.join(".local/share/z"), "my data");
+        let mine = |g: &Path| [snapshot(&g.join("data/external")), snapshot(&g.join("data/shared_prefs")), snapshot(&g.join("data/files")), snapshot(&home)];
+        let before = mine(&g);
+        let hs = home.to_string_lossy().into_owned();
+        let Some((r, log)) = f.run_launcher_with(&out, &[("HOME", &hs)]) else { break };
+        assert_eq!(r.code, 0, "{route}: {}", r.all());
+        assert_eq!(count(&log, "jit=learn"), 1, "{route}: {log}");
+        assert!(log.contains(&format!("jit=learn data={}/.learn/data secs=90 audio=dummy", g.display())), "{route}: {log}");
+        assert_eq!(count(&log, "jit=read data= "), 1, "{route}: {log}"); // (play: the player's data folder, the list read)
+        assert!(log.find("jit=learn").unwrap() < log.find("jit=read").unwrap());
+        assert_eq!(mine(&g), before, "{route}: the player's files changed");
+        assert_eq!(read(&g.join("data/jitwarm.txt")), "a 00000001 M\n");
+        assert!(g.join("data/cache/UnityShaderCache/u1").is_file() && g.join("data/cache/ua_progcache/p1").is_file());
+        assert!(g.join("data/cache/UnityShaderCache/old").is_file());
+        assert!(!g.join(".learn").exists() && g.join("data/learn.stamp").is_file());
+        assert!(r.all().contains("learning run: done after"), "{route}: {}", r.all());
+        // the same build again: no learning run
+        let (r, log) = f.run_launcher_with(&out, &[("HOME", &hs)]).unwrap();
+        assert_eq!(r.code, 0);
+        assert_eq!(count(&log, "jit=learn"), 0, "{route}: {log}");
+        assert_eq!(count(&log, "jit=read"), 1);
+        // another build (ua_host changed) whose learning run hangs: stopped with its process group, nothing moved, play
+        // goes on without the list; the next launch does not try again
+        fs::remove_file(g.join("data/jitwarm.txt")).unwrap();
+        exe(&g.join("ua_host"), &format!("{HOST}\n# another build\n"));
+        let env = [("HOME", hs.as_str()), ("STUB_LEARN", "hang"), ("UA_LEARN_KILL_SECS", "1")];
+        let (r, log) = f.run_launcher_with(&out, &env).unwrap();
+        assert_eq!(r.code, 0, "{route}: {}", r.all());
+        assert!(r.all().contains("learning run: still running after 1 s: stopped"), "{route}: {}", r.all());
+        assert!(!running("sleep 31"), "{route}: the hung run's process is still there");
+        assert!(!g.join("data/jitwarm.txt").exists() && !g.join(".learn").exists());
+        assert_eq!(count(&log, "jit=read"), 1, "{route}: {log}");
+        let (_, log) = f.run_launcher_with(&out, &env).unwrap();
+        assert_eq!(count(&log, "jit=learn"), 0, "{route}: tried again: {log}");
+        // a third build whose learning run crashes: nothing kept (its list stays in the throwaway folder)
+        exe(&g.join("ua_host"), &format!("{HOST}\n# a third build\n"));
+        let (r, log) = f.run_launcher_with(&out, &[("HOME", hs.as_str()), ("STUB_LEARN", "crash")]).unwrap();
+        assert!(r.all().contains("learning run: ended (139)"), "{route}: {}", r.all());
+        assert!(!g.join("data/jitwarm.txt").exists());
+        assert_eq!(count(&log, "jit=read"), 1);
+        assert_eq!(mine(&g), before, "{route}: the player's files changed");
+        // UA_LEARN=0 (port.env or the environment): never
+        exe(&g.join("ua_host"), &format!("{HOST}\n# a fourth build\n"));
+        let (_, log) = f.run_launcher_with(&out, &[("HOME", hs.as_str()), ("UA_LEARN", "0")]).unwrap();
+        assert_eq!(count(&log, "jit=learn"), 0, "{route}: {log}");
+    }
+    // every ua_host route's launcher has the same learning run, before the exit hotkey and the game
+    let block = |t: &str| {
+        let a = t.find("# ---- the speed profile, learnt once per build").unwrap();
+        let b = t[a..].find("\nfi\n").unwrap() + a;
+        t[a..b].replace("$UA_HOST", "ua_host").to_string()
+    };
+    let mono = template("mono-arm64", "launcher.sh");
+    for route in ["apk", "il2cpp-arm64", "mono-arm64"] {
+        let text = template(route, "launcher.sh");
+        assert_eq!(block(&text), block(&mono), "{route}");
+        assert!(text.contains("[ -n \"${UA_JIT_WARM+x}\" ] || export UA_JIT_WARM=read\n"), "{route}");
+        assert!(text.find("the speed profile, learnt").unwrap() < text.find("$GPTOKEYB2").unwrap(), "{route}");
     }
 }
 

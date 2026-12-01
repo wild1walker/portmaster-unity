@@ -44,7 +44,7 @@ docker run --rm --platform linux/arm64 -v "$PWD/..":/w -w /w/host ua-build-arm64
   $O/test_jitlog none
   $O/test_jitlog legacy
   $O/test_jitlog alloc
-  for s in record warm stale patched late latestale legacy badtoken cctor noprobe nodefer inline writer writer0 seed torn garbage garbageseed missing; do d=$(mktemp -d); $O/test_jitwarm $s $d; rm -rf $d; done
+  for s in record warm stale patched late latestale legacy badtoken cctor noprobe nodefer inline writer writer0 seed torn garbage garbageseed missing learn read datadir; do d=$(mktemp -d); $O/test_jitwarm $s $d; rm -rf $d; done
   for s in grow playing collected plenty off; do $O/test_gcgrow $s; done
   $O/test_monoinvoke
   for s in on oldmodule nomethod throws nomono off zero; do $O/test_guiwarm $s; done

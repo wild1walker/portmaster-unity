@@ -2709,6 +2709,33 @@ it writes does not fit a nearly full card. Not adopted; the shipped answer stays
 (`UA_GL_PROGCACHE`), which makes a room's links once per handheld. A warm-up limited to the variants a floor draws
 would need a per-game list, which a port may not ship (it is derived from the game's data).
 
+### Program binaries across Unity versions (2026-11-30)
+
+Cold launch (the data folder's caches emptied) against warm launches, the RG34XX-SP with muOS, `UA_GL_PROGLOG=1`;
+the warm launches once with `UA_GL_PROGCACHE=1` and once with Unity's own cache alone:
+
+| game, Unity | cold: compiles, links | warm, Unity's cache alone: links | warm with `UA_GL_PROGCACHE`: links (from the host's cache) | picture |
+|---|---|---|---|---|
+| Cuphead, 2017.4 (Mono) | 236 (0.95 s), 118 (5.25 s) | 0 (201 binaries loaded, 0.16 s) | 0 (0) | title frames identical; boss frames depend on where the scripted press lands |
+| Hollow Knight, 6000.0 (Mono) | 62 (0.21 s), 32 (1.11 s) | 0 (32 loaded) | 0 (0) | not checked: its lockstep replay is not pixel-repeatable from run to run (warm against warm differs in 8 - 10 % of pixels: particles) |
+| Daggerfall Unity, 2022.3 (IL2CPP) | 44 (0.16 s), 22 (0.92 s) | 1 (25 ms) | 0 (1) | identical |
+| Enter the Gungeon, 2017.4, the G350's r13p0 driver (above) | | about 150 a launch, 10 s | 0 after the first launches | |
+
+Unity's own cache does its job on these three: a warm launch links nothing, and the host's cache is never asked
+(Unity loads its binaries without a link). The host's cache takes what Unity's leaves: a program a launch on
+Daggerfall Unity, half of Gungeon's. It costs nothing measurable where it is not used (a cold launch's 118 links in
+5,254 ms with it, 5,236 without), so every launcher turns it on (porting.md). Cuphead's title load went from 12.3 s
+cold to 5.4 s warm, the rest being the port's own code warm-up.
+
+A cached binary reaches the driver only when its file is whole (runtime.md, `UA_GL_PROGCACHE`). Checked on the
+handheld with Daggerfall Unity (Unity's cache removed before each warm launch, so every program came to the host's):
+one file's last byte flipped and one cut 100 bytes short gave `checksum does not match` and `length does not match
+the file`, both linked from source and stored again, the other 20 loaded; the next launch loaded all 22; the
+picture the same in all three. The same on the BattleXP G350 (its Mali-G31 driver r13p0, the H700's r20p0): the two
+damaged files caught the same way, 20 then 22 loaded, the pictures identical. Size on the card: a program binary is 8 - 9 KB here, but muOS's exFAT card gives every
+file a 128 KB cluster (22 programs: 2.9 MB for each of the two caches; the G350's card 368 KB for the same 22), so a game of a few hundred programs takes tens
+of MB a cache; the host's cache stops storing at `UA_GL_PROGCACHE_MB` (128) counted in the card's blocks.
+
 ## GPU, pass by pass
 
 `UA_GL_TRACE=<s>` logs one whole frame every `<s>` seconds ([runtime.md](runtime.md)): its passes

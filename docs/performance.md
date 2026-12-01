@@ -55,8 +55,9 @@ length allows had its thread unable to take a signal (a garbage collection or a 
 slow code.
 - **Mono's compiler is most of the first-time hitches.** `UA_JIT_LOG=1` times it: Hollow Knight's
   first slash, first hit and first death compiled 50-240 ms of methods in 100-320 ms frames, 12-18 s
-  in a session. `UA_JIT_WARM=1` lists what was compiled and compiles it ahead at the next launch over
-  the title and loads (4 ms a frame): King's Pass hitches over 100 ms 8 -> 4. It never runs a static
+  in a session. `UA_JIT_WARM` compiles ahead, over the title and loads, the methods a run compiled (King's
+  Pass hitches over 100 ms 8 -> 4); the list is learnt by the launchers' silent learning run, never in play
+  ([porting.md](porting.md#learnt-at-setup-the-speed-profile)). It never runs a static
   constructor itself: a method waits until the game has run its classes' ([runtime.md](runtime.md)).
 - **Pooled objects made mid-fight** (Hollow Knight's "Object Pool ... has run out", ~100-200 ms
   each) and **a game's own saves** (compiling, reflection, encryption: ~0.5 s at the first death)

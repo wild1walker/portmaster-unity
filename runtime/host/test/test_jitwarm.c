@@ -31,6 +31,11 @@
 //            cut "# mvid" line): none of it is an entry or asked of Mono, the whole entries between are compiled
 //            ahead, the file is written again with those only
 //   garbageseed the same bytes as the setup's seed: left out, nothing crashes, the list's own entries compiled
+//   learn    UA_JIT_WARM=learn (the setup's learning run): a list there is not compiled ahead, the compiles reported are
+//            listed
+//   read     UA_JIT_WARM=read (play): the listed methods compiled ahead, no compile callback installed (nothing listed), and a
+//            list with another build's entries is not written again (they are skipped in memory: the file as it was)
+//   datadir  jitwarm_set_dir: the list read from and written to that folder, not data/
 //   missing  a list naming a method that is not there any more: a token Mono does not find, a token whose method
 //            has another name: neither compiled, the entries after them are
 #include "../jitwarm.h"
@@ -215,6 +220,18 @@ int main(int argc, char **argv)
         if (!strcmp(sc, "inline")) jitwarm_set_probe(probe, JITWARM_INLINE_CCTORS);
         if (!strcmp(sc, "nodefer")) setenv("UA_JIT_WARM_DEFER", "0", 1);
     }
+    const char *two = "# mvid Assembly-CSharp AAAA-1111/10/100\nAssembly-CSharp 06000003 C1:M3 ()\nAssembly-CSharp 06000007 C1:M7 ()\n";
+    if (!strcmp(sc, "learn")) { put(two); setenv("UA_JIT_WARM", "learn", 1); }
+    if (!strcmp(sc, "read")) {
+        put("# mvid Assembly-CSharp AAAA-1111/10/100\nAssembly-CSharp 06000003 C1:M3 ()\nAssembly-CSharp 06000007 C1:M7 ()\n"
+            "# mvid Other BBBB-0000/10/100\nOther 06000005 C2:M5 ()\n");                 // (Other's entries another build's)
+        setenv("UA_JIT_WARM", "read", 1);
+    }
+    if (!strcmp(sc, "datadir")) {
+        mkdir("other", 0755);
+        FILE *f = fopen("other/jitwarm.txt", "w"); fputs(two, f); fclose(f);
+        jitwarm_set_dir("other");
+    }
     if (!strcmp(sc, "writer")) setenv("UA_JIT_WARM_QUEUE", "64", 1);
     if (!strcmp(sc, "writer0")) setenv("UA_JIT_WARM_WRITER", "0", 1);
     jitwarm_init();
@@ -308,6 +325,27 @@ int main(int argc, char **argv)
     } else if (!strcmp(sc, "nodefer")) {
         int *c = g_compiled[1];
         CHECK(c[3] && c[15] && c[25] && c[45] && c[6] && !c[37], "UA_JIT_WARM_DEFER=0: all at once but the static constructor");
+    } else if (!strcmp(sc, "learn")) {
+        CHECK(!g_compiled[1][3] && !g_compiled[1][7] && g_lookups == 0, "learn: nothing compiled ahead (%d lookups)", g_lookups);
+        g_done(NULL, (void *)1008L, 0);
+        CHECK(count("Assembly-CSharp 06000008") == 1, "learn: a compile reported is listed");
+    } else if (!strcmp(sc, "read")) {
+        CHECK(g_compiled[1][3] && g_compiled[1][7] && !g_compiled[2][5], "read: the list's methods of this build compiled ahead");
+        CHECK(g_done == NULL, "read: no compile callback installed (nothing is listed)");
+        jitwarm_flush();
+        size_t n; char *got = slurp(&n);
+        const char *was = "# mvid Assembly-CSharp AAAA-1111/10/100\nAssembly-CSharp 06000003 C1:M3 ()\nAssembly-CSharp 06000007 C1:M7 ()\n"
+                          "# mvid Other BBBB-0000/10/100\nOther 06000005 C2:M5 ()\n";
+        CHECK(n == strlen(was) && !memcmp(got, was, n), "read: the file as it was (nothing listed, nothing dropped): %s", got);
+        CHECK(access("data/jitwarm.txt.tmp", F_OK) != 0, "read: no .tmp");
+        free(got);
+    } else if (!strcmp(sc, "datadir")) {
+        CHECK(g_compiled[1][3] && g_compiled[1][7], "datadir: the other folder's list compiled ahead");
+        g_done(NULL, (void *)1008L, 0);
+        jitwarm_flush();
+        FILE *f = fopen("other/jitwarm.txt", "r"); char l[4096] = ""; size_t n = f ? fread(l, 1, sizeof l - 1, f) : 0; if (f) fclose(f); l[n] = 0;
+        CHECK(strstr(l, "Assembly-CSharp 06000008") != NULL, "datadir: the new entry in that folder's list");
+        CHECK(access("data/jitwarm.txt", F_OK) != 0, "datadir: nothing in data/");
     } else if (!strcmp(sc, "inline")) {
         int *c = g_compiled[1];
         CHECK(!c[6] && c[7], "a call to an AggressiveInlining callee of a class not initialised waits, a plain one does not");

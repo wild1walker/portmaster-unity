@@ -213,6 +213,7 @@ static get_shaderiv_fn r_GetShaderiv;
 static char g_pc_dir[512];
 static pthread_mutex_t g_pc_lock = PTHREAD_MUTEX_INITIALIZER;
 static int g_pc_hits, g_pc_links, g_pc_refused, g_pc_stored, g_pc_damaged;
+static double g_pc_get_ms, g_pc_write_ms, g_pc_write_max;   // a store's cost on the linking thread: the binary read back, the file written
 static double g_pc_hit_ms, g_pc_link_ms;
 static uint64_t g_pc_driver;               // the driver's renderer and version strings, hashed
 static const unsigned char *(*r_pc_GetString)(unsigned);
@@ -405,7 +406,8 @@ static void *pc_load(uint64_t key, unsigned *fmt, int *len)
     return b;
 }
 // The folder's size is capped (UA_GL_PROGCACHE_MB, 128 by default; 0: no cap): past it nothing more is stored (the
-// programs are linked from source as without the cache; nothing is deleted). Counted once from the folder, then kept up.
+// programs are linked from source as without the cache; nothing is deleted). Counted as the card counts it (allocated
+// blocks: muOS's exFAT card gives every file at least a 128 KB cluster), once from the folder, then kept up.
 static long long g_pc_bytes = -1, g_pc_cap = -1;
 static int pc_room(long long add)
 {
@@ -418,7 +420,7 @@ static int pc_room(long long add)
         char path[600];
         struct stat st;
         while (d && (de = readdir(d)))
-            if (de->d_name[0] != '.') { snprintf(path, sizeof path, "%s/%s", g_pc_dir, de->d_name); if (stat(path, &st) == 0) g_pc_bytes += st.st_size; }
+            if (de->d_name[0] != '.') { snprintf(path, sizeof path, "%s/%s", g_pc_dir, de->d_name); if (stat(path, &st) == 0) g_pc_bytes += (long long)st.st_blocks * 512; }
         if (d) closedir(d);
     }
     if (g_pc_bytes + add <= g_pc_cap) return 1;
@@ -437,7 +439,10 @@ static void pc_store(unsigned p, uint64_t key)
     if (!b) return;
     int len = 0;
     unsigned fmt = 0;
+    double t0 = ms_now();
     r_GetProgramBinary(p, n, &len, &fmt, b);
+    double t1 = ms_now();
+    g_pc_get_ms += t1 - t0;
     if (len > 0) {
         char path[600], tmp[620];
         pc_path(path, sizeof path, key);
@@ -447,9 +452,17 @@ static void pc_store(unsigned p, uint64_t key)
         if (f) {
             int good = fwrite(&h, sizeof h, 1, f) == 1 && fwrite(b, 1, (size_t)len, f) == (size_t)len;
             good = (fclose(f) == 0) && good;
-            if (good && rename(tmp, path) == 0) { g_pc_stored++; g_pc_bytes += (long long)sizeof h + len; }
+            if (good && rename(tmp, path) == 0) {
+                // (what the file takes on the card: an exFAT card's 128 KB clusters make an 8 KB binary take 128 KB)
+                struct stat st;
+                g_pc_stored++;
+                g_pc_bytes += stat(path, &st) == 0 ? (long long)st.st_blocks * 512 : (long long)sizeof h + len;
+            }
             else unlink(tmp);
         }
+        double w = ms_now() - t1;
+        g_pc_write_ms += w;
+        if (w > g_pc_write_max) g_pc_write_max = w;
     }
     free(b);
 }
@@ -635,7 +648,8 @@ void glhooks_progcache_report(const char *when)
 {
     if (!g_progcache) return;
     fprintf(stderr, "[progcache] %s: %d programs loaded from the host's cache (%.0f ms), %d linked from source (%.0f ms), "
-            "%d stored, %d refused, %d damaged\n", when, g_pc_hits, g_pc_hit_ms, g_pc_links, g_pc_link_ms, g_pc_stored, g_pc_refused, g_pc_damaged);
+            "%d stored (read back %.0f ms, written %.0f ms, the longest write %.1f ms), %d refused, %d damaged\n", when, g_pc_hits, g_pc_hit_ms,
+            g_pc_links, g_pc_link_ms, g_pc_stored, g_pc_get_ms, g_pc_write_ms, g_pc_write_max, g_pc_refused, g_pc_damaged);
 }
 
 // Unity may never call eglSwapInterval: the host calls this once a context is current (swap hook).

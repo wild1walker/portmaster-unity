@@ -112,11 +112,11 @@ export UA_FPS=${UA_FPS:-10}                     # a line of frame statistics eve
 # pmu test sets them for one run; docs/runtime.md, UA_PIC)
 unset UA_PIC ${!UA_PIC_*} ${!UA_LOCKSTEP*} ${!UA_FRAME_HASH*} ${!UA_INPUT_MONKEY*}
 # ua_host's layers that leave the picture and the play as they are (docs/runtime.md; port.env or the
-# environment wins, an empty value turns one off): the methods a run compiled, compiled at the next launch
-# over the title and the first load; the GPU programs Unity's own cache links again, from the host's cache
+# environment wins, an empty value turns one off): the methods the learning run below listed, compiled ahead
+# over the title and the first load (read only: a play session never adds to the list); the GPU programs Unity's own cache links again, from the host's cache
 # (data/cache/ua_progcache); dynamic geometry in ranges of one buffer; Unity's GLES buffer pool in
 # O(1) lists (its own player versions); the main thread waiting for the last present at its frame's end
-[ -n "${UA_JIT_WARM+x}" ] || export UA_JIT_WARM=1
+[ -n "${UA_JIT_WARM+x}" ] || export UA_JIT_WARM=read
 [ -n "${UA_GL_PROGCACHE+x}" ] || export UA_GL_PROGCACHE=1
 [ -n "${UA_GL_ARENA+x}" ] || export UA_GL_ARENA=1
 [ -n "${UA_GLES_POOL+x}" ] || export UA_GLES_POOL=1
@@ -128,6 +128,51 @@ if [ "${ANALOG_STICKS:-2}" = 0 ]; then
 fi
 chmod +x "$GAMEDIR/$UA_HOST"
 [ -f "$GAMEDIR/pmhwdec/pmhwdec-cedard" ] && chmod +x "$GAMEDIR/pmhwdec/pmhwdec-cedard"   # libpmhwdec's Allwinner decoder, where the port ships it
+
+# ---- the speed profile, learnt once per build by a silent run of the game on its own, never in play (docs/porting.md,
+# "Learnt at setup"): the methods Mono compiles (data/jitwarm.txt, UA_JIT_WARM=learn) and the GPU programs (Unity's
+# data/cache/UnityShaderCache, ua_host's data/cache/ua_progcache), made in a throwaway data folder with a throwaway
+# HOME and XDG folders (nothing of the player's is touched) and moved over; play only reads them (UA_JIT_WARM=read).
+# One try per build (ua_host, this launcher, the setup's mark): a run that crashes, hangs (stopped after
+# UA_LEARN_SECS + 60 s, its process group killed) or stops at a wall the game puts up moves nothing over, and play goes
+# on without a list. UA_LEARN=0 (port.env): no learning run; UA_LEARN_SCRIPT: presses for it (UA_INPUT_SCRIPT's syntax;
+# none by default: the game is left at what it shows by itself)
+learn_stamp="$(cksum < "$GAMEDIR/$UA_HOST" | cut -d' ' -f1) $(cksum < "$0" | cut -d' ' -f1) $(stat -c %Y "$GAMEDIR/@@READY@@" 2>/dev/null)"
+if [ "${UA_LEARN:-1}" != 0 ] && [ "$(cat "$GAMEDIR/data/learn.stamp" 2>/dev/null)" != "$learn_stamp" ]; then
+  mkdir -p "$GAMEDIR/data" && echo "$learn_stamp" > "$GAMEDIR/data/learn.stamp"   # (first: one try per build)
+  learn_secs=${UA_LEARN_SECS:-90}; learn_max=${UA_LEARN_KILL_SECS:-$((learn_secs + 60))}
+  pm_message "@@TITLE@@ runs by itself for about $((learn_secs / 60 + 1)) minutes, silently, to learn how it runs on this handheld (once after each update)."
+  L="$GAMEDIR/.learn"; rm -rf "$L"
+  mkdir -p "$L/data" "$L/home" "$L/xdg/config" "$L/xdg/data" "$L/xdg/cache" "$L/xdg/state"
+  chmod +x "$GAMEDIR/$UA_HOST"
+  ( export UA_DATA_DIR="$L/data" HOME="$L/home" XDG_CONFIG_HOME="$L/xdg/config" XDG_DATA_HOME="$L/xdg/data" \
+      XDG_CACHE_HOME="$L/xdg/cache" XDG_STATE_HOME="$L/xdg/state" UA_JIT_WARM=learn UA_GL_PROGCACHE=1 \
+      UA_LEARN_SECS="$learn_secs" SDL_AUDIODRIVER=dummy ANDROID_SLES_OUTPUT=none
+    unset UA_AUDIO AUDIODEV ANDROID_SLES_PIPE_CMD UA_INPUT_SCRIPT
+    [ -n "${UA_LEARN_SCRIPT:-}" ] && export UA_INPUT_SCRIPT="$UA_LEARN_SCRIPT"
+    exec setsid "./$UA_HOST" "$GAMEDIR" ) > "$GAMEDIR/learn.log" 2>&1 < /dev/null &
+  learn_pid=$!; t=0
+  while kill -0 "$learn_pid" 2>/dev/null && [ "$t" -lt "$learn_max" ]; do command sleep 1; t=$((t + 1)); done
+  if kill -0 "$learn_pid" 2>/dev/null; then
+    echo "learning run: still running after $t s: stopped"
+    kill -TERM -- "-$learn_pid" 2>/dev/null; command sleep 5; kill -KILL -- "-$learn_pid" 2>/dev/null
+    wait "$learn_pid" 2>/dev/null; learn_rc=killed
+  else
+    wait "$learn_pid" 2>/dev/null; learn_rc=$?
+  fi
+  if [ "$learn_rc" = 0 ]; then
+    [ -s "$L/data/jitwarm.txt" ] && mv -f "$L/data/jitwarm.txt" "$GAMEDIR/data/jitwarm.txt"
+    for c in UnityShaderCache ua_progcache; do
+      [ -d "$L/data/cache/$c" ] || continue
+      mkdir -p "$GAMEDIR/data/cache/$c"
+      for f in "$L/data/cache/$c"/*; do [ -f "$f" ] && mv -f "$f" "$GAMEDIR/data/cache/$c/"; done
+    done
+    echo "learning run: done after $t s (log: learn.log)"
+  else
+    echo "learning run: ended ($learn_rc) after $t s: nothing kept, play goes on without a list (log: learn.log)"
+  fi
+  rm -rf "$L"
+fi
 
 $GPTOKEYB2 "$UA_HOST" -c "$GAMEDIR/@@PORTDIR@@.ini" &   # exit hotkey only
 pm_platform_helper "$GAMEDIR/$UA_HOST"

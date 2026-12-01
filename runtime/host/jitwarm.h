@@ -1,5 +1,6 @@
 // Mono's compiles listed and done ahead at the next launch (UA_JIT_WARM), see jitwarm.c
 #pragma once
+void jitwarm_set_dir(const char *data);   // the data folder holding the lists (default data/: ua_host sets <root>/data or UA_DATA_DIR)
 void jitwarm_init(void);   // once, before Unity starts
 void jitwarm_frame(void);  // UnityMain, after each frame
 void jitwarm_flush(void);  // waits until every queued line of the list is in its file (the host's end)
