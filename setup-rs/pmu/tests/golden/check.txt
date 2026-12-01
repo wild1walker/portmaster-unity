@@ -1904,7 +1904,7 @@ command 18: route -> exit 2
   err:                  [--title TITLE] [--template TEMPLATE]
   err:                  path
   err: pmu route: error: the following arguments are required: path
-file launcher.sh 644 7096 3158567e8634715b
+file launcher.sh 644 7350 80406d9ef0291b82
 == new-linux
 command 0: port new mygame --data <BASE>/in/linux --asmpatch none --out port -> exit 0
   out: checking <BASE>/in/linux
@@ -2009,7 +2009,7 @@ command 2: port new fresh --data <BASE>/in/linux --asmpatch <BASE>/in/asmpatch.s
   out:   - no cover (cover.png): optional, but expected; gameinfo.xml then shows the screenshot
 file fresh/.gitignore 644 260 b65b22e3a900afb4
 file fresh/.port_files 644 285 6f69b360b6fe1b89
-file fresh/My Game.sh 644 6800 c877226c23f5c56f
+file fresh/My Game.sh 644 7054 50fc98adfb0563be
 file fresh/README.md 644 2217 c6f3605163c2c302
 file fresh/fresh/README.md 644 2591 b1f2e5a975ef42df
 file fresh/fresh/fresh.ini 644 483 3b8d6ee4c6f53a0b
@@ -2027,7 +2027,7 @@ file fresh/port.toml 644 7450 bd1aeb6a0be1b56b
 file fresh/testing_thread.txt 644 1250 693f770384267819
 file port/.gitignore 644 260 b65b22e3a900afb4
 file port/.port_files 644 286 a8da3b005284abb8
-file port/My Game.sh 644 6808 05db5aeecc7c6035
+file port/My Game.sh 644 7062 7b51a6a3ec3cc29e
 file port/README.md 644 2222 008346ac177add68
 file port/mygame/README.md 644 2596 29de07ccbce36ea7
 file port/mygame/gamedata/PUT_GAME_FILES_HERE.txt 644 484 eac23188bc3f8bb8
@@ -2083,7 +2083,7 @@ command 1: port new old2 --data <BASE>/in/net35 --asmpatch none --route box64 ->
 file old/.gitignore 644 260 b65b22e3a900afb4
 file old/.port_files 644 268 38afa7dc50c48f18
 file old/README.md 644 1923 3b319ca36a684912
-file old/The Old Game.sh 644 6831 fc2f1a5ee6a5f6a5
+file old/The Old Game.sh 644 7085 0656f36c7dda2cd0
 file old/old/README.md 644 2303 7e4f9a5138b34df0
 file old/old/gamedata/PUT_GAME_FILES_HERE.txt 644 500 498a6c07402291c9
 file old/old/gameinfo.xml 644 304 0860042e509d76ca
@@ -2100,7 +2100,7 @@ file old/port.toml 644 6653 83393624ff6be1e3
 file old/testing_thread.txt 644 873 bcf42584cc219986
 file old2/.gitignore 644 260 b65b22e3a900afb4
 file old2/.port_files 644 291 53784478c5399f1a
-file old2/Old.sh 644 7326 b0a6052d37c05b3e
+file old2/Old.sh 644 7580 bfa1dcc32b891ba3
 file old2/README.md 644 1754 4043518a093ee805
 file old2/old2/README.md 644 1944 213a5125a00f5a5b
 file old2/old2/gamedata/PUT_GAME_FILES_HERE.txt 644 406 e1d6c183be63a1dc
@@ -2736,4 +2736,4 @@ file datagame/package.sh 755 1268 f44c616d9aace70c
 file datagame/port.build.json 644 5713 ba86f25a76acf914
 file datagame/port.toml 644 6680 9ddf6a2721ed0f1a
 file datagame/testing_thread.txt 644 874 0cc43eb87fc694f8
-file datagame/the made up game.sh 644 6866 cc190659a8b2299f
+file datagame/the made up game.sh 644 7120 120b2521515887dc

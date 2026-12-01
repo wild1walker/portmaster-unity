@@ -188,6 +188,24 @@ made up in the test (no game or Unity data). A deliberate change of the template
 it: `PMU_PARITY_DIR=1` keeps the outputs and `port.txt.new` to look at, `PMU_PORT_BLESS=1 cargo test -p pmu
 --test port_parity port_golden` writes it again.
 
+A change of a launcher template changes both golden files, `check.txt` (the launcher `port new`
+writes) and `port.txt` (every packaged launcher and the zips holding one): a745e4a's three lines (the
+check's switches unset, 254 bytes) left `check_golden` and `port_golden` failing on main for an
+afternoon (2026-11-30), because only pmu's unit tests had been run. So before pushing a change to
+`setup-rs/templates/`, run the whole `cargo test -p pmu` (its unit tests and the integration tests:
+check_parity, port_parity, convert_golden, setup_templates), look at what changed (every launcher the
+same number of bytes longer, nothing else), and write both again in the same commit:
+
+```bash
+PMU_CHECK_BLESS=1 PMU_TPK=<class database> setup-rs/tools/rs.sh <worktree> cargo test -p pmu --test check_parity check_golden
+PMU_PORT_BLESS=1 setup-rs/tools/rs.sh <worktree> cargo test -p pmu --test port_parity port_golden
+```
+
+rs.sh passes the `*_BLESS` switches into the container (before 2026-11-30 it did not, and a bless run
+only failed again). Write golden files in the container's own `/tmp`, never in a folder mounted from
+the Mac: Docker's mounts of macOS disks report every file as mode 755, which `port.txt` records (its
+setup files showed 644 -> 755, a difference only the mount made).
+
 ## The setups that run pmu
 
 Cuphead's (portmaster-cuphead) and those `pmu port new` writes for the android, mono-arm64,
