@@ -29,6 +29,17 @@ static int discord_create(int version, void *params, void **core)
     if (!once++) fprintf(stderr, "[plugins] Discord Game SDK: DiscordCreate -> NotRunning (no Discord client)\n");
     return DISCORD_RESULT_NOT_RUNNING;
 }
+
+/* ManagedSteam's service bootstrap (an older Steamworks binding than Steamworks.NET). Startup
+ * fails as it does without a Steam client. Keeping these few symbols present is also important
+ * for old Mono ARM runtimes: a missing P/Invoke symbol makes their dynamic exception thunk crash
+ * before managed code can continue without Steam. */
+static int services_startup(uint32_t interface_version)
+{
+    static int once;
+    if (!once++) fprintf(stderr, "[plugins] ManagedSteam: Services_Startup(%u) -> false (no Steam client)\n", interface_version);
+    return 0;
+}
 const so_shim plugstub_discord_game_sdk[] = {
     F("DiscordCreate", discord_create),
     { NULL, NULL },
@@ -60,6 +71,15 @@ const so_shim plugstub_discord_rpc[] = {
 // "Steamworks is not initialized." before any interface function (ISteam*_), as on a PC without
 // Steam; the pipe and user handles are 0, the crash and minidump helpers do nothing
 const so_shim plugstub_csteamworks[] = {
+    F("Services_GetAppID", z_u64),
+    F("Services_GetErrorCode", z_false),
+    F("Services_GetInterfaceVersion", z_false),
+    F("Services_GetSteamLoadStatus", z_false),
+    F("Services_HandleCallbacks", z_void),
+    F("Services_RegisterManagedCallbacks", z_void),
+    F("Services_RemoveManagedCallbacks", z_void),
+    F("Services_Shutdown", z_void),
+    F("Services_Startup", services_startup),
     F("SteamClient_", z_null),
     F("SteamGameServerClient_", z_null),
     F("GetHSteamPipe_", z_false),
