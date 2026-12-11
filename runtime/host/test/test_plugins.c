@@ -181,6 +181,8 @@ static const char *const WWISE_FNS =
     "fn AkSoundEngine CSharp_AkEventCallbackInfo_playingID_get u p\n"
     "fn AkSoundEngine CSharp_AkEventCallbackInfo_eventID_get u p\n"
     "fn AkSoundEngine CSharp_AkEventCallbackInfo_SWIGUpcast p p\n"
+    "fn AkSoundEngine CSharp_AkMarkerCallbackInfo_uIdentifier_get u p\n"
+    "fn AkSoundEngine CSharp_AkMarkerCallbackInfo_uPosition_get u p\n"
     "fn AkSoundEngine CSharp_LoadBank__SWIG_0 i z,i,r\n"
     "fn AkSoundEngine CSharp_LoadBank__SWIG_4 i z,p,p,i,r\n"
     "fn AkSoundEngine CSharp_PostEvent__SWIG_3 u u,l,u,p,p\n"
@@ -286,16 +288,27 @@ static int test_wwise(const char *root, const char *backend)
         char *bank = bh ? dlsym(bh, "wb_bank") : NULL;
         float *rt = bh ? dlsym(bh, "wb_rtpc") : NULL, *pos = bh ? dlsym(bh, "wb_pos") : NULL;
         void (*finish)(void) = bh ? (void (*)(void))dlsym(bh, "wb_finish") : NULL;
+        void (*marker)(uint32_t, uint32_t, const char *) = bh ? (void (*)(uint32_t, uint32_t, const char *))dlsym(bh, "wb_marker") : NULL;
         CHECK(bank && !strcmp(bank, "Init.bnk"), "the backend loaded the bank by name: %s", bank ? bank : "?");
         CHECK(rt && *rt == 0.25f, "the backend got the RTPC");
         CHECK(pos && pos[0] == 1 && pos[1] == 2 && pos[2] == 3, "the backend got the position");
         CHECK(o[28] == 0 && o[33] == 42, "no end of event while it plays; the backend answered GetBufferTick: %llu", (unsigned long long)o[33]);
+        // a marker the backend played (the event was posted with AK_EndOfEvent | AK_Marker), then its end
+        if (marker) marker(7, 4800, "end");
         if (finish) finish();
         void *(*lock)(void) = wsym("CSharp_AkCallbackSerializer_Lock");
         void *(*type_of)(void *) = wsym("CSharp_AkSerializedCallbackHeader_eType_get");
         void *(*pkg)(void *) = wsym("CSharp_AkSerializedCallbackHeader_pPackage_get");
+        void *(*next)(void *) = wsym("CSharp_AkSerializedCallbackHeader_pNext_get");
+        void *(*data)(void *) = wsym("CSharp_AkSerializedCallbackHeader_GetData");
+        uint32_t (*mk_id)(void *) = wsym("CSharp_AkMarkerCallbackInfo_uIdentifier_get");
+        uint32_t (*mk_pos)(void *) = wsym("CSharp_AkMarkerCallbackInfo_uPosition_get");
+        uint32_t (*playing_of)(void *) = wsym("CSharp_AkEventCallbackInfo_playingID_get");
         void *h = lock();
-        CHECK(h && (uintptr_t)type_of(h) == 1 && (uintptr_t)pkg(h) == 0x99, "the end of event once the backend ended it");
+        CHECK(h && (uintptr_t)type_of(h) == 4 && (uintptr_t)pkg(h) == 0x99, "the marker callback first: type %llu", h ? (unsigned long long)(uintptr_t)type_of(h) : 0ULL);
+        CHECK(h && mk_id(data(h)) == 7 && mk_pos(data(h)) == 4800 && playing_of(data(h)) == o[10], "marker info: identifier, position, playing ID");
+        h = h ? next(h) : NULL;
+        CHECK(h && (uintptr_t)type_of(h) == 1 && (uintptr_t)pkg(h) == 0x99 && !next(h), "then the end of event once the backend ended it (the unasked type dropped)");
         ((void (*)(void))wsym("CSharp_AkCallbackSerializer_Unlock"))();
     }
     return 0;

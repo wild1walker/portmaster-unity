@@ -18,11 +18,28 @@ static int fails;
 #define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
 static uint32_t done_ids[256];
-static int ndone;
-static void h_done(uint32_t id) { if (ndone < 256) done_ids[ndone++] = id; }
+static int ndone, order, done_order[256];
+static void h_done(uint32_t id) { if (ndone < 256) { done_order[ndone] = order++; done_ids[ndone++] = id; } }
+// marker callbacks as the host gets them, numbered with the ends of events
+typedef struct { uint32_t playing, type, id, pos; char label[32]; int order; } mark_rec;
+static mark_rec mk[64];
+static int nmk;
+static void h_cb(uint32_t playing, uint32_t type, int n, const char *const *f, const ua_ak_value *v)
+{
+    if (nmk >= 64) return;
+    mark_rec *m = &mk[nmk++];
+    memset(m, 0, sizeof *m);
+    m->playing = playing; m->type = type; m->order = order++;
+    for (int i = 0; i < n; i++) {
+        if (!strcmp(f[i], "uIdentifier")) m->id = (uint32_t)v[i].u;
+        else if (!strcmp(f[i], "uPosition")) m->pos = (uint32_t)v[i].u;
+        else if (!strcmp(f[i], "strLabel")) snprintf(m->label, sizeof m->label, "%s", v[i].z ? v[i].z : "(null)");
+    }
+}
+static int done_at(uint32_t id) { for (int i = 0; i < ndone; i++) if (done_ids[i] == id) return done_order[i]; return -1; }
 static void h_log(const char *fmt, ...) { va_list ap; va_start(ap, fmt); printf("  [wwise] "); vprintf(fmt, ap); printf("\n"); va_end(ap); }
 static uint32_t h_id(const char *s) { uint32_t h = 2166136261u; for (; *s; s++) { h *= 16777619u; h ^= (unsigned char)(*s | (*s >= 'A' && *s <= 'Z' ? 32 : 0)); } return h; }
-static const ua_wwise_host HOST = { UA_WWISE_BACKEND_VERSION, h_done, NULL, NULL, h_id, NULL, h_log };
+static const ua_wwise_host HOST = { UA_WWISE_BACKEND_VERSION, h_done, h_cb, NULL, h_id, NULL, h_log };
 static int was_done(uint32_t id) { for (int i = 0; i < ndone; i++) if (done_ids[i] == id) return 1; return 0; }
 
 // ---- the made-up bank ----
@@ -119,7 +136,9 @@ static const char *NODES =
     "  {\"media\": \"24\", \"at_ms\": 500, \"begin_ms\": 50, \"end_ms\": -20, \"src_ms\": 100}]},"
     "\"50\": {\"type\": \"mixer\", \"vol\": -6, \"bus\": \"503\", \"children\": [\"51\"], \"states\": {\"810\": {\"811\": {\"vol\": -6}}}},"
     "\"51\": {\"type\": \"sound\", \"parent\": \"50\", \"media\": \"6\", \"loop\": 0},"
-    "\"60\": {\"type\": \"sound\", \"media\": \"5\", \"limit\": 1, \"limit_newest\": true, \"loop\": 0, \"bus\": \"500\"}";
+    "\"60\": {\"type\": \"sound\", \"media\": \"5\", \"limit\": 1, \"limit_newest\": true, \"loop\": 0, \"bus\": \"500\"},"
+    "\"61\": {\"type\": \"sound\", \"media\": \"30\", \"bus\": \"500\"},"
+    "\"62\": {\"type\": \"sound\", \"media\": \"31\", \"loop\": 3, \"bus\": \"500\"}";
 
 static const char *EVENTS =
     "\"100\": [{\"action\": \"play\", \"target\": \"10\"}],"
@@ -152,6 +171,8 @@ static const char *EVENTS =
     "\"154\": [{\"action\": \"stop\", \"target\": \"50\", \"object\": true}],"
     "\"155\": [{\"action\": \"stop\", \"target\": \"50\"}],"
     "\"156\": [{\"action\": \"stop_all\", \"except\": [\"50\"]}],"
+    "\"170\": [{\"action\": \"play\", \"target\": \"61\"}],"
+    "\"171\": [{\"action\": \"play\", \"target\": \"62\"}],"
     "\"157\": [{\"action\": \"set_rtpc\", \"group\": \"900\", \"amount\": 50, \"meaning\": \"absolute\"}],"
     "\"158\": [{\"action\": \"set_volume\", \"target\": \"51\", \"amount\": -6, \"meaning\": \"offset\"},"
     "  {\"action\": \"play\", \"target\": \"51\", \"delay_ms\": 50}, {\"action\": \"stop\", \"target\": \"51\", \"delay_ms\": 100}]";
@@ -188,6 +209,9 @@ static void write_bank(const char *dir, const char *data)
     // music tracks: 0.5 s each, levels 0.1 / 0.2 / 0.3 / 0.4
     for (int k = 0; k < 4; k++) { s = dc(24000, 0.1f * (k + 1)); add_media(20 + k, "pcm", 48000, 1, 24000, s, 48000, NULL); free(s); }
     s = dc(4800, 0.25f); add_media(24, "pcm", 48000, 1, 4800, s, 9600, NULL); free(s);     // a 0.1 s clip
+    // markers: 0.2 s with one at the start, one at 0.1 s, one at the very end; a loop with one inside its loop points
+    s = dc(9600, 0.1f); add_media(30, "pcm", 48000, 1, 9600, s, 19200, ", \"markers\": [[7, 0, \"Tempo: 120.0\"], [8, 4800, \"half\"], [9, 9600]]"); free(s);
+    s = dc(4800, 0.1f); add_media(31, "pcm", 48000, 1, 4800, s, 9600, ", \"loop\": [1200, 3600], \"markers\": [[5, 2400]]"); free(s);
     fclose(pak);
     snprintf(p, sizeof p, "%s/Test.uaww.json", dir);
     FILE *j = fopen(p, "w");
@@ -511,6 +535,38 @@ int main(int argc, char **argv)
             CHECK(during < mixing / 4, "RenderAudio waited for the mix: %.1f ms of a %.1f ms mix", during * 1e3, mixing * 1e3);
         else
             printf("  (RenderAudio %.2f ms, the mix %.2f ms: the mix ended first, the wait not tested)\n", (r1 - r0) * 1e3, mixing * 1e3);
+    }
+
+    // markers, with AK_Marker (4) asked for: each as playback passes its position (the one at the media's end with
+    // its last frames), in order, before the end of the event; on every pass of a loop; none for an event posted
+    // without the flag; none past where a stopped sound got to
+    nmk = 0;
+    p = ++pid; on = B->post_event(170, 1, p, 1 | 4);
+    run(0.05f);
+    CHECK(on == 1 && nmk == 1 && mk[0].playing == p && mk[0].type == 4 && mk[0].id == 7 && mk[0].pos == 0 && !strcmp(mk[0].label, "Tempo: 120.0"),
+          "the marker at 0 at once (and no other in the first 50 ms): %d markers, first %u at %u \"%s\"", nmk, mk[0].id, mk[0].pos, mk[0].label);
+    run(0.07f);
+    CHECK(nmk == 2 && mk[1].id == 8 && mk[1].pos == 4800 && !strcmp(mk[1].label, "half") && done_at(p) < 0, "the marker at 0.1 s by 0.12 s: %d markers", nmk);
+    run(0.2f);
+    CHECK(nmk == 3 && mk[2].id == 9 && mk[2].pos == 9600 && !strcmp(mk[2].label, "") && done_at(p) > mk[2].order,
+          "the marker at the end, then the end of the event: %d markers, end %d after %d", nmk, done_at(p), nmk > 2 ? mk[2].order : -1);
+    nmk = 0;
+    p = ++pid; B->post_event(171, 1, p, 1 | 4);
+    run(0.5f);
+    CHECK(nmk == 3 && mk[0].pos == 2400 && mk[1].pos == 2400 && mk[2].pos == 2400 && done_at(p) > mk[2].order, "a marker in the loop, three passes: %d", nmk);
+    nmk = 0;
+    p = ++pid; B->post_event(170, 1, p, 1);
+    run(0.3f);
+    CHECK(nmk == 0 && done_at(p) >= 0, "no markers without AK_Marker: %d", nmk);
+    p = ++pid; B->post_event(170, 1, p, 4);
+    run(0.03f);
+    B->stop(p);
+    run(0.3f);
+    CHECK(nmk == 1 && mk[0].pos == 0 && done_at(p) >= 0, "a stopped sound: only the marker it got to: %d", nmk);
+    {
+        wwplay_stats st;
+        wwplay_get_stats(&st);
+        CHECK(st.markers == 3 + 3 + 1, "markers counted: %lu", st.markers);
     }
 
     // a render as the offline tool does: the sum must not be NaN

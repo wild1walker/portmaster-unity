@@ -19,6 +19,18 @@ pub struct Wem {
     pub loop_: Option<(u32, u32)>,
     /// Vorbis: the sample count in the header
     pub vorbis_samples: Option<u32>,
+    /// the markers (cue points) in position order: the "cue " chunk, labels from LIST/adtl/labl
+    pub markers: Vec<Marker>,
+}
+
+/// A marker in the media (Wwise's AK_Marker callback: uIdentifier, uPosition, strLabel).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Marker {
+    pub id: u32,
+    /// in samples (per channel) from the start
+    pub pos: u32,
+    /// empty when the marker has none
+    pub label: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,6 +62,7 @@ pub fn parse(b: &[u8]) -> Result<Wem> {
     let mut w = Wem::default();
     let mut have_fmt = false;
     let mut have_data = false;
+    let mut labels: Vec<(u32, String)> = Vec::new();
     while r.left() >= 8 {
         let id: [u8; 4] = r.take(4)?.try_into().unwrap();
         let size = r.u32()? as usize;
@@ -91,6 +104,38 @@ pub fn parse(b: &[u8]) -> Result<Wem> {
                     }
                 }
             }
+            b"cue " => {
+                // per point: id, position, chunk "data", chunk start, block start, sample offset;
+                // Wwise's position is the sample (the offsets are 0)
+                let c = &mut Rd::new(body);
+                let n = c.u32()? as usize;
+                for _ in 0..n.min(c.left() / 24) {
+                    let id = c.u32()?;
+                    let pos = c.u32()?;
+                    c.skip(16)?;
+                    w.markers.push(Marker {
+                        id,
+                        pos,
+                        label: String::new(),
+                    });
+                }
+            }
+            b"LIST" if body.starts_with(b"adtl") => {
+                // sub-chunks, each padded to an even size; labl: the point's id, a NUL-ended string
+                let l = &mut Rd::new(&body[4..]);
+                while l.left() >= 8 {
+                    let sid = l.take(4)?;
+                    let n = l.u32()? as usize;
+                    let sb = l.take(n.min(l.left()))?;
+                    if sid == b"labl" && sb.len() >= 4 {
+                        let id = Rd::new(sb).u32()?;
+                        let t = &sb[4..];
+                        let t = &t[..t.iter().position(|&x| x == 0).unwrap_or(t.len())];
+                        labels.push((id, String::from_utf8_lossy(t).into_owned()));
+                    }
+                    l.skip((n & 1).min(l.left()))?;
+                }
+            }
             b"data" => {
                 if size > r.left() {
                     return Err(format!(
@@ -114,6 +159,12 @@ pub fn parse(b: &[u8]) -> Result<Wem> {
     if w.channels == 0 {
         return Err("no channels".into());
     }
+    for m in &mut w.markers {
+        if let Some((_, t)) = labels.iter().find(|l| l.0 == m.id) {
+            m.label = t.clone();
+        }
+    }
+    w.markers.sort_by_key(|m| (m.pos, m.id));
     Ok(w)
 }
 

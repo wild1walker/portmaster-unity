@@ -65,7 +65,7 @@ int sf_wwise(sym_t sym, uint64_t *o, uint64_t go, uint32_t rtpc, uint32_t event)
     o[k++] = bank;                                                                              // 8: ID of "Init.bnk"
     o[k++] = W(int (*)(const char *, void *, void *, int, uint32_t *), "CSharp_LoadBank__SWIG_4")("SFX.bnk", 0, (void *)0x1234, -1, &bank);  // 9: 1
     uint32_t (*post3)(uint32_t, uint64_t, uint32_t, void *, void *) = W(uint32_t (*)(uint32_t, uint64_t, uint32_t, void *, void *), "CSharp_PostEvent__SWIG_3");
-    uint32_t p1 = post3(event, go, 1, (void *)1, (void *)0x99);
+    uint32_t p1 = post3(event, go, 1 | 4, (void *)1, (void *)0x99);                           // AK_EndOfEvent | AK_Marker
     o[k++] = p1;                                                                                // 10: a playing ID
     o[k++] = W(uint32_t (*)(const char *, uint64_t), "CSharp_PostEvent__SWIG_11")("Play_Music", go);   // 11: another
     o[k++] = W(int (*)(uint32_t, float, uint64_t, int, int, int), "CSharp_SetRTPCValue__SWIG_0")(rtpc, 0.25f, go, 0, 4, 0);   // 12: 1

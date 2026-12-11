@@ -375,6 +375,17 @@ fn bank(
                 if let Some((a, e)) = w.loop_ {
                     m.insert("loop".into(), json!([a, e]));
                 }
+                if !w.markers.is_empty() {
+                    let l: Vec<Value> = w
+                        .markers
+                        .iter()
+                        .map(|k| match k.label.as_str() {
+                            "" => json!([k.id, k.pos]),
+                            t => json!([k.id, k.pos, t]),
+                        })
+                        .collect();
+                    m.insert("markers".into(), Value::Array(l));
+                }
                 media.insert(mid.to_string(), Value::Object(m));
                 match codec {
                     wem::Codec::Vorbis => n_vorbis += 1,

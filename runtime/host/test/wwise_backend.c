@@ -23,6 +23,14 @@ static void set_rtpc(uint32_t id, float v, uint64_t obj, uint32_t playing, int e
 static void set_state(uint32_t g, uint32_t s) { (void)g; wb_state = s; }
 static void set_position(uint64_t obj, const float p[3], const float f[3], const float t[3]) { (void)obj; (void)f; (void)t; memcpy(wb_pos, p, sizeof wb_pos); }
 void wb_finish(void) { H->event_done(wb_playing); }
+void wb_marker(uint32_t id, uint32_t pos, const char *label)        // a marker of the event it plays (AK_Marker = 4)
+{
+    static const char *const f[3] = { "uIdentifier", "uPosition", "strLabel" };
+    ua_ak_value v[3];
+    v[0].u = id; v[1].u = pos; v[2].z = label;
+    H->event_callback(wb_playing, 4, 3, f, v);
+    H->event_callback(wb_playing, 8, 3, f, v);                      // a type the game did not ask for: dropped
+}
 
 static const ua_wwise_backend B = { UA_WWISE_BACKEND_VERSION, "test", call, init, 0, 0, 0, load_bank, 0, post_event, 0, 0,
                                     set_rtpc, set_state, 0, 0, 0, set_position };

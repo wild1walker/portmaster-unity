@@ -11,7 +11,7 @@ const ua_wwise_backend *wwplay_open(const ua_wwise_host *host, const char *dir);
 void wwplay_close(void);
 
 typedef struct {
-    unsigned long posted, played, voices_started, dropped, limited, decode_errors;
+    unsigned long posted, played, voices_started, dropped, limited, decode_errors, markers;
     int voices, voices_peak, playing, musics;
     double mix_cpu_s, call_cpu_s, mixed_s;      // CPU seconds in mix() and in the game's calls; audio seconds mixed
 } wwplay_stats;
