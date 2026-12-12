@@ -41,6 +41,7 @@ void up_media_init(void);                  /* ../jni/up_media.c */
 #include "glpersist.h"
 #include "glstate.h"
 #include "glarena.h"
+#include "glbars.h"
 #include "glpresent.h"
 #include "glpass.h"
 #include "glspec.h"
@@ -425,13 +426,20 @@ static void *find_shim(const so_shim *t, const char *name)
     for (; t && t->name; t++) if (!strcmp(t->name, name)) return t->fn;
     return NULL;
 }
-// what glpersist.c's GL wrappers call: msaafix.c's wrapper of that function, else gltrace.c's, else
+// what glbars.c's GL wrappers call: msaafix.c's wrapper of that function, else gltrace.c's, else
 // glhooks.c's (NULL: the driver's)
-static void *below_glpresent(const char *name)
+static void *below_glbars(const char *name)
 {
     void *p = find_shim(g_msaa_shims, name);
     if (!p) p = gltrace_wrapper(name);
     return p ? p : find_shim(g_hook_shims, name);
+}
+// what glpresent.c's GL wrappers call: glbars.c's wrapper (UA_ASPECT drawn in place), else below_glbars's
+static const so_shim *g_bars_shims;
+static void *below_glpresent(const char *name)
+{
+    void *p = find_shim(g_bars_shims, name);
+    return p ? p : below_glbars(name);
 }
 // (glpresent.c's wrappers, UA_PRESENT_THREAD, sit right above msaafix.c's)
 static const so_shim *g_present_shims;
@@ -634,13 +642,14 @@ int main(int argc, char **argv)
     // GL wrappers, each calling the next: the player -> glmemo.c (off while UA_GL_REC or UA_GL_RENAME is
     // on) -> glrec.c (UA_GL_REC: it calls glspec.c's layer
     // next, so gpuidle.c, glrename.c and glpass.c are left out while it is on) -> gpuidle.c ->
-    // glrename.c -> glpass.c -> glspec.c -> glopt.c -> glstate.c -> glarena.c -> glpersist.c -> glpresent.c -> msaafix.c -> gltrace.c ->
+    // glrename.c -> glpass.c -> glspec.c -> glopt.c -> glstate.c -> glarena.c -> glpersist.c -> glpresent.c -> glbars.c -> msaafix.c -> gltrace.c ->
     // glhooks.c -> the driver
     const so_shim *trace = gltrace_table();    // UA_GL_TRACE
     glhooks_set_compute_group(pj_compute_group);   // UA_COMPUTE_GROUP
     g_hook_shims = glhooks_table();            // UA_SHADER_DUMP/OVERRIDE, UA_COMPUTE_GROUP, UA_SWAP_INTERVAL
     int msaa = msaa_fix();                     // UA_MSAA_FIX: also a single-sampled window
     g_msaa_shims = msaafix_table(msaa, gltrace_wrapper);
+    g_bars_shims = glbars_table(below_glbars, glbars_wanted());                     // UA_ASPECT (where the driver presents)
     g_present_shims = glpresent_table(below_glpresent, fbdev_rotation_wanted());   // UA_PRESENT_THREAD, UA_ROTATE
     g_persist_shims = glpersist_table(after_glpersist);       // UA_GL_PERSIST
     g_arena_shims = glarena_table(after_glarena);             // UA_GL_ARENA
@@ -664,6 +673,7 @@ int main(int argc, char **argv)
     so_add_shims(g_arena_shims);
     so_add_shims(g_persist_shims);
     so_add_shims(g_present_shims);
+    so_add_shims(g_bars_shims);
     so_add_shims(g_msaa_shims);
     so_add_shims(trace);
     if (msaa) {

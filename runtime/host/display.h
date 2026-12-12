@@ -39,6 +39,10 @@ void display_gpu_scale(int rw, int rh, int dw, int dh);
 void display_frame_rect(int *x, int *y, int *w, int *h);
 // After display_gpu_scale: UA_ASPECT is placed by the surface itself (fbdev_bars_height): no copy, only the bar cleared.
 void display_gpu_spanned(void);
+// After display_gpu_scale: UA_ASPECT's bars around a frame of its own size (no render size): Unity draws it in its
+// place on the window (glbars.c's wrappers, glbars_start), display_present_scaled clears only the bars. 1 when on
+// (not with UA_ASPECT_COPY, a render size, a turned panel or the pans' layout).
+int display_gpu_in_place(void);
 void display_present_scaled(void);
 // After display_gpu_scale: the panel is turned deg degrees (fbdev.c's UA_ROTATE): Unity draws into a
 // frame of the host's (glpresent_start_sync) that display_present_rotated (render thread, at the

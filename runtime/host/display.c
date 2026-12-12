@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 #include "display.h"
 #include "fbdev.h"
+#include "glbars.h"
 #include "glpresent.h"
 #include "gldriver.h"
 #include "../android/android_shims.h"
@@ -67,13 +68,14 @@ static struct {
 static int g_srw, g_srh, g_sdw, g_sdh;          // set: display_gpu_scale
 static int g_sx, g_sy, g_sfw, g_sfh, g_sbars;   // where the frame goes on the surface; bars: black around it
 static int g_spanned;                           // UA_ASPECT placed by the pans: only the bars to clear
+static int g_inplace;                           // UA_ASPECT drawn in its place by Unity (glbars.c): only the bars to clear
 static unsigned g_sfbo;
 static int g_sstate;                            // 0 not set up, 1 on, -1 failed (frames stay unscaled)
 
 void display_gpu_scale(int rw, int rh, int dw, int dh)
 {
     g_srw = rw; g_srh = rh; g_sdw = dw; g_sdh = dh;
-    g_sx = g_sy = g_sbars = g_spanned = 0;
+    g_sx = g_sy = g_sbars = g_spanned = g_inplace = 0;
     g_sfw = dw; g_sfh = dh;
     const char *a = getenv("UA_ASPECT");
     if (!a || !*a) return;
@@ -131,9 +133,9 @@ void display_frame_rect(int *x, int *y, int *w, int *h)
     if (g_sbars && g_sstate > 0 && !g_srot) { *x = g_sx; *y = g_sy; *w = g_sfw; *h = g_sfh; }
 }
 
-// The surface's lines above Unity's frame, black: the bar above the picture. In the frame's own
-// pass (no pass of its own, nothing loaded).
-static void clear_bars(void)
+// The surface's rectangles r[0..n) (GL's x, y, w, h; empty ones skipped) black: the bars around the
+// picture. In the frame's own pass (no pass of its own, nothing loaded).
+static void clear_bars(int n, const int r[][4])
 {
     int dfb = 0, box[4];
     float c[4];
@@ -145,10 +147,13 @@ static void clear_bars(void)
     unsigned char sc = G.IsEnabled(GL_SCISSOR_TEST);
     if (dfb) G.BindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
     if (!sc) G.Enable(GL_SCISSOR_TEST);
-    G.Scissor(0, g_srh, g_sdw, g_sdh - g_srh);
     G.ColorMask(1, 1, 1, 1);
     G.ClearColor(0, 0, 0, 1);
-    G.Clear(GL_COLOR_BUFFER_BIT);
+    for (int i = 0; i < n; i++) {
+        if (r[i][2] <= 0 || r[i][3] <= 0) continue;
+        G.Scissor(r[i][0], r[i][1], r[i][2], r[i][3]);
+        G.Clear(GL_COLOR_BUFFER_BIT);
+    }
     G.ClearColor(c[0], c[1], c[2], c[3]);
     G.ColorMask(mask[0], mask[1], mask[2], mask[3]);
     G.Scissor(box[0], box[1], box[2], box[3]);
@@ -157,6 +162,15 @@ static void clear_bars(void)
 }
 
 void display_gpu_spanned(void) { g_spanned = 1; g_sbars = 0; }
+
+int display_gpu_in_place(void)
+{
+    const char *c = getenv("UA_ASPECT_COPY");
+    if (!g_sbars || g_srot || g_spanned || g_sfw != g_srw || g_sfh != g_srh || (c && *c)) return 0;
+    if (glbars_start(g_sx, g_sy) != 0) return 0;
+    g_inplace = 1;
+    return 1;
+}
 
 void display_present_scaled(void)
 {
@@ -169,7 +183,21 @@ void display_present_scaled(void)
                                          : "[display] render size %dx%d in %dx%d: no GL for its bars\n", g_srw, g_srh, g_sdw, g_sdh);
             if (g_sstate < 0) return;
         }
-        clear_bars();
+        const int above[1][4] = { { 0, g_srh, g_sdw, g_sdh - g_srh } };
+        clear_bars(1, above);
+        return;
+    }
+    if (g_inplace) {
+        if (!g_sstate) {
+            g_sstate = gl_load() ? 1 : -1;
+            fprintf(stderr, g_sstate > 0 ? "[display] UA_ASPECT: Unity draws its %dx%d frame in place at %d,%d of the %dx%d window: no copy\n"
+                                         : "[display] UA_ASPECT: %dx%d frame at %d,%d of %dx%d: no GL for its bars\n",
+                    g_sfw, g_sfh, g_sx, g_sy, g_sdw, g_sdh);
+            if (g_sstate < 0) return;
+        }
+        const int r[4][4] = { { 0, 0, g_sdw, g_sy }, { 0, g_sy + g_sfh, g_sdw, g_sdh - g_sy - g_sfh },
+                              { 0, g_sy, g_sx, g_sfh }, { g_sx + g_sfw, g_sy, g_sdw - g_sx - g_sfw, g_sfh } };
+        clear_bars(4, r);
         return;
     }
     if (!g_sstate) {
@@ -437,7 +465,8 @@ const char *display_auto_choice(char *why, size_t n)
 // framebuffer is cropped to it and the engine scales it up; elsewhere Unity is told it, the EGL
 // surface keeps the panel's size and the GPU scaler draws the frame over it.
 // PowerVR's whole-screen window: its driver presents (fbdev_driver_presents), and a render size
-// goes to the GPU scaler over the whole screen
+// goes to the GPU scaler over the whole screen; UA_ASPECT's bars around a frame of its own size are
+// left around it as Unity draws it in its place (glbars.c)
 static void on_whole_screen(void)
 {
     static int done;
@@ -446,6 +475,7 @@ static void on_whole_screen(void)
     if (fbdev_driver_presents(&w, &h, &pw, &ph)) {
         egl_glue_set_report_size(w, h);
         display_gpu_scale(w, h, pw, ph);
+        display_gpu_in_place();                 // UA_ASPECT's bars around a frame of its own size: no copy
     }
 }
 

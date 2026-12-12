@@ -481,7 +481,10 @@ void fbdev_setup(void)
         int lines = f.line_length ? (int)(f.smem_len / f.line_length) : 0;
         int nb = (lines - bar_below) / h;
         if (nb > 4) nb = 4;
-        if (nb >= (want > 0 ? want : g_buffers) && nb >= 2) {
+        // as many buffers as wanted, or the driver's own up to the 4 these flips use (a driver with more
+        // screens, as muOS's 1024x768 with 21, otherwise always got the copy)
+        int need = want > 0 ? want : g_buffers < 4 ? g_buffers : 4;
+        if (nb >= need && nb >= 2) {
             g_vh = h;
             want = nb;
             fprintf(stderr, "[fbdev] UA_ASPECT: buffers %d lines apart for the driver, %d of them, no copy of the frame\n", h, nb);

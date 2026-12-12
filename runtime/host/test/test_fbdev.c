@@ -149,6 +149,7 @@ static int start_w = 720, start_h = YRES, new_w = 720, new_h = YRES;   // the wi
 // ---- a fake framebuffer for fbdev_setup: its geometry, its memory, the most lines it gives (0: any) ----
 static struct fb_var_screeninfo fb_var;
 static unsigned fb_mem, fb_cap;
+static int fb_screens = 2;                      // the screens the driver's virtual height holds at the start
 
 static long fake_fb(int fd, unsigned long req, void *arg)
 {
@@ -174,7 +175,7 @@ static void setup_fb(int pw, int ph, unsigned mem, unsigned cap, const char *asp
     memset(&fb_var, 0, sizeof fb_var);
     fb_var.xres = fb_var.xres_virtual = pw;
     fb_var.yres = ph;
-    fb_var.yres_virtual = ph * 2;
+    fb_var.yres_virtual = ph * fb_screens;
     fb_mem = mem;
     fb_cap = cap;
     setenv("ANDROID_FBDEV", "/dev/zero", 1);        // (a character device that maps)
@@ -438,6 +439,12 @@ int main(void)
     // three screens of memory: three buffers
     setup_fb(720, 720, 3 * 720 * 720 * 4, 0, "16:9");
     CHECK(fbdev_bars_height() == 562 && fbdev_buffers() == 3 && gpu_size_is(720, 404, 720, 562));
+    // a driver that already has more than 4 screens (muOS's 1024x768: 21): still no copy, 4 buffers
+    fb_screens = 21;
+    setup_fb(1024, 768, 21 * 1024 * 768 * 4, 0, "16:9");
+    CHECK(fbdev_bars_height() == 672 && fbdev_buffers() == 4 && fb_var.yres_virtual == 4 * 672 + 96);
+    CHECK(gpu_size_is(1024, 576, 1024, 672));
+    fb_screens = 2;
     // less memory, a driver that gives fewer lines: the GPU copies the frame into the middle of a panel-sized surface
     setup_fb(720, 720, 2 * 720 * 720 * 4, 0, "16:9");
     CHECK(fbdev_bars_height() == 0 && gpu_size_is(720, 404, 720, 720));
