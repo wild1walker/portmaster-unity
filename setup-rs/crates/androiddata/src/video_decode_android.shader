@@ -89,7 +89,9 @@ vec3 rgb(vec3 s)
 void main()
 {
     SV_Target0.xyz = rgb(yuv(vs_TEXCOORD0.xy));
-    SV_Target0.w = _AlphaParam;
+    // Ordinary video has no separate alpha plane; this pass is opaque. Unity 2021.1 does not
+    // initialise the copied desktop shader's _AlphaParam, which leaves the frame invisible.
+    SV_Target0.w = 1.0;
     return;
 }
 #endif
