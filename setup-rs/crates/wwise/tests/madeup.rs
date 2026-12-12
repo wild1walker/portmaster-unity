@@ -144,6 +144,11 @@ fn wwise_library(n: usize) -> Vec<u8> {
 }
 
 fn wem_pcm(ch: u16, frames: usize) -> Vec<u8> {
+    wem_pcm_cues(ch, frames, &[])
+}
+
+/// PCM with markers: (id, position, label) in the file's order.
+fn wem_pcm_cues(ch: u16, frames: usize, cues: &[(u32, u32, &str)]) -> Vec<u8> {
     let mut f = B::default();
     f.u16(0xFFFE)
         .u16(ch)
@@ -154,10 +159,21 @@ fn wem_pcm(ch: u16, frames: usize) -> Vec<u8> {
         .u16(6)
         .u16(0)
         .u32(3);
-    riff(&f.0, &vec![0x11; frames * 2 * ch as usize], None)
+    riff_cues(&f.0, &vec![0x11; frames * 2 * ch as usize], None, cues)
 }
 
 fn riff(fmt: &[u8], data: &[u8], loop_: Option<(u32, u32)>) -> Vec<u8> {
+    riff_cues(fmt, data, loop_, &[])
+}
+
+/// As Wwise writes markers: a "cue " chunk, then LIST/adtl with a labl per labelled point (each
+/// sub-chunk padded to an even size), before the data.
+fn riff_cues(
+    fmt: &[u8],
+    data: &[u8],
+    loop_: Option<(u32, u32)>,
+    cues: &[(u32, u32, &str)],
+) -> Vec<u8> {
     let mut c = B::default();
     c.bytes(b"WAVEfmt ").u32(fmt.len() as u32).bytes(fmt);
     if let Some((a, e)) = loop_ {
@@ -172,6 +188,28 @@ fn riff(fmt: &[u8], data: &[u8], loop_: Option<(u32, u32)>) -> Vec<u8> {
             .u32(0)
             .u32(0);
         c.bytes(b"smpl").u32(s.0.len() as u32).bytes(&s.0);
+    }
+    if !cues.is_empty() {
+        let mut q = B::default();
+        q.u32(cues.len() as u32);
+        for &(id, pos, _) in cues {
+            q.u32(id).u32(pos).bytes(b"data").u32(0).u32(0).u32(0);
+        }
+        c.bytes(b"cue ").u32(q.0.len() as u32).bytes(&q.0);
+        let mut l = B::default();
+        l.bytes(b"adtl");
+        for &(id, _, t) in cues.iter().filter(|x| !x.2.is_empty()) {
+            let n = 4 + t.len() + 1;
+            l.bytes(b"labl")
+                .u32(n as u32)
+                .u32(id)
+                .bytes(t.as_bytes())
+                .u8(0);
+            if n % 2 == 1 {
+                l.u8(0);
+            }
+        }
+        c.bytes(b"LIST").u32(l.0.len() as u32).bytes(&l.0);
     }
     c.bytes(b"data").u32(data.len() as u32).bytes(data);
     let mut r = B::default();
@@ -521,7 +559,14 @@ fn sfx_bank(dir: &Path, broken: bool) {
     }
     let media = vec![
         (1001, wem_adpcm(1, 3, Some((10, 99)))),
-        (1002, wem_pcm(2, 100)),
+        (
+            1002,
+            wem_pcm_cues(
+                2,
+                100,
+                &[(1, 60, "end"), (2, 0, "Tempo: 120.0"), (3, 30, "")],
+            ),
+        ),
         (1003, wem_adpcm(2, 2, None)),
         (1004, wem_vorbis()),
     ];
@@ -746,6 +791,12 @@ fn madeup_banks() {
         p["len"].as_u64().unwrap() as usize,
     );
     assert!(pak[off..off + len].iter().all(|&x| x == 0x11));
+    // its markers in position order, a label where it has one; none where the WEM has none
+    assert_eq!(
+        p["markers"],
+        serde_json::json!([[2, 0, "Tempo: 120.0"], [3, 30], [1, 60, "end"]])
+    );
+    assert!(md["1001"].get("markers").is_none());
     assert_eq!(md["2000"]["samples"], 64);
     for v in md.as_object().unwrap().values() {
         assert_eq!(v["off"].as_u64().unwrap() % 16, 0);

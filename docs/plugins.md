@@ -317,7 +317,12 @@ output hook directly. Nothing of Audiokinetic's code or data is in it.
   under the target node, on the event's game object or on all), their `_all` forms with exceptions,
   set state / switch / RTPC, set and reset bus and node volumes; others are skipped. `PostEvent`
   returns a playing ID that ends (the end-of-event callback, through the host) when everything the
-  event started has ended; an event that starts nothing ends at once. `StopPlayingID`, `StopAll`,
+  event started has ended; an event that starts nothing ends at once. An event posted with
+  `AK_Marker` gets the markers of the media it plays (`uIdentifier`, `uPosition`, `strLabel`, through
+  the host's `event_callback`) as the decoder passes each one's position (one at or past the media's
+  end with its last frames), every pass of a loop, before the event's end; a voice stopped earlier
+  sends none past where it got to. Games wait on them: a character's sung phrase that ends a cutscene
+  at its marker never ends without. `StopPlayingID`, `StopAll`,
   unregistering a game object (which stops what it plays, as in Wwise) and `ExecuteActionOnEvent`
   (stop, pause, resume) work on what the events play.
 - **Containers**: random (weights, avoid-repeat), sequence (in order), switch (a game object's switch
@@ -400,7 +405,10 @@ made-up bank written by the test (PCM, IMA ADPCM from its own encoder, a synthet
 stop / pause / resume, scopes and exceptions, bus and mixer volumes, states, RTPC curves (dB scaling,
 defaults), delayed actions, every container, the music (playlist order and loop, entry and exit
 cues, a state change at the exit cue and at once by a rule, clips looped and trimmed, a lone segment),
-`ExecuteActionOnEvent`, the voice cap, the master limiter; then `wwrender` renders a script of the same bank to a WAV.
+`ExecuteActionOnEvent`, the voice cap, the master limiter, markers (when, in order, before the end;
+every pass of a loop; none without `AK_Marker` or past a stop); then `wwrender` renders a script of the same bank to a WAV.
+`test_plugins wwise` with the test backend checks the stand-in's side: a marker the backend sends reaches
+the callback queue before the end of the event, with its fields; a type the game did not ask for is dropped.
 
 ## HTTPS
 

@@ -97,12 +97,16 @@ bank format names (bank version 128 = 2017.2).
 
 ```
 {"off": 0, "len": 12345, "codec": "vorbis" | "adpcm" | "pcm", "rate": 44100, "channels": 2,
- "samples": 123456, "block_align": 72, "loop": [start, end]}
+ "samples": 123456, "block_align": 72, "loop": [start, end],
+ "markers": [[id, position, "label"], [id, position], ...]}
 ```
 
 `off` / `len`: the bytes in the pak. `samples`: per channel. `block_align`: adpcm only. `loop`: the
 WEM's loop points in samples, `end` exclusive (a looping sound loops there instead of the whole
-media), absent when the WEM has none.
+media), absent when the WEM has none. `markers`: the WEM's cue points (its `cue ` chunk; labels from
+`LIST`/`adtl`/`labl`) in position order: the marker's id, its position in samples and its label
+(left out when it has none); absent when the WEM has none. The player sends them as `AK_Marker`
+callbacks to events posted with that flag.
 
 ### NODE
 

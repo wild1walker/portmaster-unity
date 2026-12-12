@@ -16,7 +16,8 @@
 // segment's tracks play their clips (trimmed, looped; random / sequence / switch subtracks); the
 // next segment's entry cue meets the current one's exit cue; a change of the switch's choice takes
 // effect at the exit cue, or at once when the transition rule syncs immediately or to a grid, bar
-// or beat (not followed), with the rule's fades; the end-of-event callbacks (host->event_done).
+// or beat (not followed), with the rule's fades; the end-of-event callbacks (host->event_done); the
+// media's markers (AK_Marker through host->event_callback) for events posted with that flag.
 // Not: effects, HDR, 3D positioning and panning, filters, transition segments, beat-synced
 // transitions, crossfades between a continuous container's children.
 //
@@ -226,9 +227,12 @@ enum { C_PCM, C_ADPCM, C_VORBIS };
 typedef struct {
     const uint8_t *p;
     uint32_t len, rate, samples, loop_s, loop_e;
+    uint32_t mark0, nmark;              // its markers: g_marks[mark0 ..], in position order
     uint16_t ch, block;
     uint8_t codec, has_loop;
 } media_t;
+typedef struct { uint32_t id, pos; char *label; } mark_t;              // a marker in the media (label: NULL if none)
+typedef struct { uint32_t playing, id, pos; const char *label; } hit_t; // a marker played, for the host
 
 enum { N_SOUND, N_RANDOM, N_SEQUENCE, N_SWITCH, N_LAYER, N_MIXER, N_MSWITCH, N_PLAYLIST, N_SEGMENT, N_TRACK, N_OTHER };
 enum { T_NORMAL, T_RANDOM, T_SEQUENCE, T_SWITCH };
@@ -270,6 +274,9 @@ typedef struct { char name[128]; uint32_t id; const uint8_t *pak; size_t paklen;
 
 static char g_dir[PATH_MAX];
 static media_t *g_media; static int g_nmedia, g_cmedia; static idmap g_mmap;
+static mark_t *g_marks; static int g_nmarks, g_cmarks;
+static hit_t *g_hits; static int g_nhits, g_chits;    // markers played since the last flush
+static uint32_t g_cb_marker = 4;                         // the game's AkCallbackType.AK_Marker
 static node_t *g_nodes; static int g_nnodes, g_cnodes; static idmap g_nmap;
 static act_t *g_acts; static int g_nacts, g_cacts;
 static event_t *g_evs; static int g_nevs, g_cevs; static idmap g_emap;
@@ -595,6 +602,16 @@ static void load_tables(const jv *root, const uint8_t *pak, size_t paklen, const
             if (m->loop_e > m->samples || m->loop_e <= m->loop_s) m->loop_e = m->samples;
             if (m->loop_s >= m->loop_e) m->has_loop = 0;
         }
+        jv *mk = jget(o, "markers");             // [[id, position(, label)], ...]
+        m->mark0 = (uint32_t)g_nmarks;
+        for (int k = 0; mk && mk->t == 'a' && k < mk->n; k++) {
+            const jv *e = &mk->v[k];
+            if (e->t != 'a' || e->n < 2 || e->v[1].t != 'd' || e->v[1].num < 0) continue;
+            GROW(g_marks, g_nmarks, g_cmarks);
+            const char *lb = e->n > 2 && e->v[2].t == 's' && *e->v[2].s ? e->v[2].s : NULL;
+            g_marks[g_nmarks++] = (mark_t){ jid_v(&e->v[0]), (uint32_t)e->v[1].num, lb ? strdup(lb) : NULL };
+        }
+        m->nmark = (uint32_t)g_nmarks - m->mark0;
         im_put(&g_mmap, id, g_nmedia++);
     }
     if (bad) logf_("bank %s: %d media outside the pak or not readable: left out", name, bad);
@@ -747,6 +764,7 @@ typedef struct {
     float gt, gc;                   // target gain (without fade), gain at the end of the last block
     float fade, fade_rate;          // fade 0..1, change per frame; fading to 0 ends the voice
     int stopping, paused, loops, delay, seq, mus, clip;
+    int marks;                      // its event asked for markers and the media has some
     long budget;                    // a music clip: source frames left to play (looping the media); -1 none
     unsigned gen;
     int glide;                      // frames over which the gain moves to a new target (a state's fade)
@@ -756,7 +774,7 @@ typedef struct {
     int16_t buf[2][DEC_N + 1];
 } voice_t;
 
-typedef struct { int used; uint32_t id, event; uint64_t obj; int refs; } play_t;
+typedef struct { int used; uint32_t id, event; uint64_t obj; int refs, marks; } play_t;   // marks: AK_Marker asked for
 typedef struct { uint32_t playing; uint64_t obj; float fade_ms; int delay, seq, mus; } ctx_t;
 typedef struct { int used, node, pos, left, active, advance; ctx_t c; } seq_t;
 typedef struct { int active, pos, left, cur, step, nhist, hist[4]; } ist_t;     // a playlist item's state
@@ -811,8 +829,32 @@ static void play_ref(uint32_t id, int d)
     }
 }
 
-static void flush_done(void)        // the events that ended, to the host (no lock held)
+// the markers played, to the host in the order played (no lock held)
+static void flush_marks(void)
 {
+    static const char *const fields[3] = { "uIdentifier", "uPosition", "strLabel" };
+    hit_t buf[32];
+    for (;;) {
+        pthread_mutex_lock(&L);
+        int n = g_nhits < 32 ? g_nhits : 32;
+        memcpy(buf, g_hits, n * sizeof *buf);
+        memmove(g_hits, g_hits + n, (g_nhits - n) * sizeof *buf);
+        g_nhits -= n;
+        pthread_mutex_unlock(&L);
+        if (!n) return;
+        for (int i = 0; i < n; i++) {
+            ua_ak_value v[3];
+            v[0].u = buf[i].id;
+            v[1].u = buf[i].pos;
+            v[2].z = buf[i].label ? buf[i].label : "";
+            if (H && H->event_callback) H->event_callback(buf[i].playing, g_cb_marker, 3, fields, v);
+        }
+    }
+}
+
+static void flush_done(void)        // the markers played, then the events that ended, to the host (no lock held)
+{
+    flush_marks();
     uint32_t buf[64];
     for (;;) {
         pthread_mutex_lock(&L);
@@ -946,6 +988,7 @@ static voice_t *voice_new(int ni, uint32_t media, uint32_t from, long budget, co
     v->used = 1;
     v->playing = c->playing;
     v->obj = c->obj;
+    if (g_media[mi].nmark) { play_t *pp = play_find(c->playing); v->marks = pp && pp->marks; }
     v->serial = ++g_serial;
     v->clip = media != 0;
     v->loops = media ? 0 : n->loop;
@@ -1111,6 +1154,19 @@ static int dec_seek(voice_t *v, uint32_t to)
     return 1;
 }
 
+// the media's markers in source frames [a, b) (those at or past its end with its last frames), for the host
+static void marks_hit(const voice_t *v, const media_t *m, uint32_t a, uint32_t b)
+{
+    if (b >= m->samples) b = UINT32_MAX;
+    for (uint32_t i = m->mark0; i < m->mark0 + m->nmark; i++) {
+        const mark_t *k = &g_marks[i];
+        if (k->pos < a || k->pos >= b) continue;
+        GROW(g_hits, g_nhits, g_chits);
+        g_hits[g_nhits++] = (hit_t){ v->playing, k->id, k->pos, k->label };
+        g_st.markers++;
+    }
+}
+
 // buf[c][0] = the last frame so far, then up to DEC_N new frames; 0 at the sound's end
 static int refill(voice_t *v)
 {
@@ -1133,10 +1189,12 @@ static int refill(voice_t *v)
         int want = DEC_N - got;
         if ((uint32_t)want > v->end - v->next) want = v->end - v->next;
         if (v->budget > 0 && want > v->budget) want = (int)v->budget;
+        uint32_t at = v->next;
         int k = m->codec == C_ADPCM ? dec_adpcm(v, m, 1 + got, want) : m->codec == C_VORBIS ? dec_vorbis(v, m, 1 + got, want) : dec_pcm(v, m, 1 + got, want);
         if (k < 0) { g_st.decode_errors++; v->loops = 1; break; }
         if (k == 0) { v->end = v->next; if (v->loops == 1) break; continue; }   // shorter than said
         empty = 0;
+        if (v->marks) marks_hit(v, m, at, at + (uint32_t)k);
         got += k;
         if (v->budget > 0) v->budget -= k;
     }
@@ -1880,14 +1938,14 @@ static cmd_t g_q[QN];
 static unsigned g_qh, g_qt;             // read and write counts
 static pthread_mutex_t Q = PTHREAD_MUTEX_INITIALIZER;
 
-static void do_post(uint32_t event, uint64_t obj, uint32_t playing)
+static void do_post(uint32_t event, uint64_t obj, uint32_t playing, int marks)
 {
     int ei = im_get(&g_emap, event);
     if (ei < 0) { GROW(g_done, g_ndone, g_cdone); g_done[g_ndone++] = playing; return; }
     play_t *p = NULL;
     for (int i = 0; i < g_nplay && !p; i++) if (!g_play[i].used) p = &g_play[i];
     if (!p) { GROW(g_play, g_nplay, g_cplay); p = &g_play[g_nplay++]; }
-    *p = (play_t){ 1, playing, event, obj, 1 };     // one ref while the actions run
+    *p = (play_t){ 1, playing, event, obj, 1, marks };     // one ref while the actions run
     event_t *e = &g_evs[ei];
     for (int i = 0; i < e->n; i++) {
         act_t *a = &g_acts[e->first + i];
@@ -1930,7 +1988,7 @@ static void do_eaoe(uint32_t ev, int action, uint64_t obj, float ms, uint32_t pi
 static void run_cmd(const cmd_t *c)
 {
     switch (c->op) {
-    case Q_POST: __atomic_add_fetch(&g_st.posted, 1, __ATOMIC_RELAXED); do_post(c->a, c->obj, c->b); break;
+    case Q_POST: __atomic_add_fetch(&g_st.posted, 1, __ATOMIC_RELAXED); do_post(c->a, c->obj, c->b, c->i); break;
     case Q_STOP: stop_where(m_playing, 0, c->b, 0); break;
     case Q_STOPALL: stop_where(c->i ? m_all : m_obj, c->obj, 0, 0); break;
     case Q_RTPC: rtpc_set(c->a, c->f); break;
@@ -2000,12 +2058,11 @@ static int b_unload_bank(uint32_t id) { (void)id; return UA_AK_SUCCESS; }   // t
 
 static int b_post_event(uint32_t event, uint64_t obj, uint32_t playing, uint32_t flags)
 {
-    (void)flags;
     if (im_get(&g_emap, event) < 0) {           // the banks load on this thread: no race with LoadBank
         __atomic_add_fetch(&g_st.posted, 1, __ATOMIC_RELAXED);
         return 0;
     }
-    push((cmd_t){ Q_POST, 0, event, playing, obj, 0 });
+    push((cmd_t){ Q_POST, (flags & g_cb_marker) != 0, event, playing, obj, 0 });
     return 1;
 }
 
@@ -2094,6 +2151,8 @@ void wwplay_close(void)
     g_ndec = g_cdec = g_nitems = g_citems = g_nikids = g_cikids = g_nrtpcd = g_crtpcd = g_nsfade = g_csfade = 0;
     for (int i = 0; i < g_nbinds; i++) { free(g_binds[i].x); free(g_binds[i].y); free(g_binds[i].interp); }
     for (int i = 0; i < g_nbanks; i++) if (g_banks[i].pak) munmap((void *)g_banks[i].pak, g_banks[i].paklen);
+    for (int i = 0; i < g_nmarks; i++) free(g_marks[i].label);
+    free(g_marks); free(g_hits); g_marks = NULL; g_hits = NULL; g_nmarks = g_cmarks = g_nhits = g_chits = 0;
     free(g_media); free(g_nodes); free(g_acts); free(g_evs); free(g_buses); free(g_binds); free(g_banks);
     free(g_states); free(g_switches); free(g_dstates); free(g_dswitches); free(g_rtpcv); free(g_play); free(g_done);
     im_free(&g_mmap); im_free(&g_nmap); im_free(&g_emap); im_free(&g_bmap);
@@ -2123,6 +2182,7 @@ const ua_wwise_backend *wwplay_open(const ua_wwise_host *host, const char *dir)
     }
     pthread_mutex_lock(&L);
     H = host;
+    g_cb_marker = host && host->constant ? host->constant("AkCallbackType.AK_Marker", 4) : 4;
     ima_tables();
     snprintf(g_dir, sizeof g_dir, "%s", dir);
     const char *e = getenv("UA_WWISE_VOICES");
