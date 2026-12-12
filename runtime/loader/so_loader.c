@@ -1128,9 +1128,16 @@ static int map_segments(so_module *m, int fd, const ElfW(Ehdr) *eh, const ElfW(P
             }
         }
         if (p->p_memsz > p->p_filesz) {
-            if (file_end & (PAGE_SZ - 1)) memset((void *)file_end, 0, file_page_end - file_end);
-            if (seg_end > file_page_end) {
-                void *r = mmap((void *)file_page_end, seg_end - file_page_end, PROT_READ | PROT_WRITE,
+            /* file_end..file_page_end needs zeroing only when the file map actually covered that page
+               (p_filesz > 0). With p_filesz == 0 the whole segment is bss: nothing is mapped at
+               file_end yet (modern linkers emit such pure-bss PT_LOADs, with p_vaddr not
+               page-aligned), so the memset would write into the PROT_NONE reservation. */
+            uintptr_t bss_page = file_page_end;
+            if (p->p_filesz) {
+                if (file_end & (PAGE_SZ - 1)) memset((void *)file_end, 0, file_page_end - file_end);
+            } else bss_page = seg_page;
+            if (seg_end > bss_page) {
+                void *r = mmap((void *)bss_page, seg_end - bss_page, PROT_READ | PROT_WRITE,
                                MAP_PRIVATE | MAP_FIXED | MAP_ANONYMOUS, -1, 0);
                 if (r == MAP_FAILED) { set_err("%s: map bss: %s", m->path, strerror(errno)); return -1; }
             }
