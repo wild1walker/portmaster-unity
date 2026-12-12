@@ -615,10 +615,12 @@ static void send_axes(struct pad *p)
     if (crossed && logging())
         fprintf(stderr, "[input] %s: pad %d axes: left %.2f %.2f right %.2f %.2f d-pad %g %g triggers %.2f %.2f -> %d\n", stamp(),
                 (int)(p - pads), v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], r);
-    // pads with analog triggers also report L2/R2 as keys past half travel
+    // pads with analog triggers also report L2/R2 as keys past half travel; through take_key like
+    // the button path, so UA_KEYMAP's l2/r2 take their controls here too — SDL2's gamecontroller
+    // model has no trigger buttons, so this axis synthesis is the only place those keys exist
     int l2 = v[6] > 0.5f, r2 = v[7] > 0.5f;
-    if (l2 != p->l2) up_inject_key(p->id, UP_SOURCE_GAMEPAD, l2 ? UP_ACTION_DOWN : UP_ACTION_UP, UP_KEYCODE_BUTTON_L2, 0, 0);
-    if (r2 != p->r2) up_inject_key(p->id, UP_SOURCE_GAMEPAD, r2 ? UP_ACTION_DOWN : UP_ACTION_UP, UP_KEYCODE_BUTTON_R2, 0, 0);
+    if (l2 != p->l2 && !take_key(UP_KEYCODE_BUTTON_L2, l2)) up_inject_key(p->id, UP_SOURCE_GAMEPAD, l2 ? UP_ACTION_DOWN : UP_ACTION_UP, UP_KEYCODE_BUTTON_L2, 0, 0);
+    if (r2 != p->r2 && !take_key(UP_KEYCODE_BUTTON_R2, r2)) up_inject_key(p->id, UP_SOURCE_GAMEPAD, r2 ? UP_ACTION_DOWN : UP_ACTION_UP, UP_KEYCODE_BUTTON_R2, 0, 0);
     p->l2 = l2; p->r2 = r2;
 }
 
