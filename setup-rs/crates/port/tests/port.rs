@@ -256,7 +256,7 @@ fn check_switches_never_in_a_port() {
         assert!(msg.contains("a check's switch"), "{extra}: {msg}");
     }
     assert!(validate(&cfg_of("g", "[game]\nunity_versions = ['2020.3.1f1']\n[runtime]\nUA_PICTURE = 'high'\n")).is_ok());
-    // package: a hand-edited port.env or launcher
+    // package: a hand-edited port.env (an older port's guarded line too) or launcher
     let t = tmp("checksw");
     put(&t.0.join("g/port.env"), "export UA_FPS=5\n[ -n \"${UA_PIC+x}\" ] || export UA_PIC='300'\n");
     put(&t.0.join("G.sh"), "#!/bin/bash\nUA_FRAME_HASH=/tmp/h ./ua_host\n");
@@ -290,12 +290,15 @@ fn shell_files() {
     let out = Command::new("bash")
         .arg("-c")
         .arg(format!(
-            ". {0}/setup.env; UA_POINTER=0; . {0}/port.env; echo \"$GAME_DATA|${{ANDROID_DATA_ARGS[1]}}|$UA_KEYMAP|$UA_POINTER\"",
+            ". {0}/setup.env; export UA_POINTER=0; . {0}/port.env; echo \"$GAME_DATA|${{ANDROID_DATA_ARGS[1]}}|$UA_KEYMAP|$UA_POINTER\"",
             t.0.display()
         ))
         .output()
         .unwrap();
-    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "My Game_Data|2|start:escape,x:space|0");
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "My Game_Data|2|start:escape,x:space|1");
+    // plain exports: PortMaster's checker warns on a value set only when the environment has none
+    let env = text::port_env(&cfg);
+    assert!(env.lines().filter(|l| !l.starts_with('#')).all(|l| l.starts_with("export ")) && !env.contains("+x}"), "{env}");
 }
 
 #[test]
@@ -309,12 +312,19 @@ fn lowmem_env() {
     assert!(Val::Dict(merge(&config::defaults(), &back)).eq(&Val::Dict(cfg.clone())));
     let t = tmp("lowmem");
     let run = |cfg: &Dict, kb: u64, pre: &str, vars: &str| -> String {
+        // (pre: the shell's own variables, or with "end:" a line added at the end of port.env)
+        let (pre, end) = pre.strip_prefix("end:").map_or((pre, ""), |e| ("", e));
         put(&t.0.join("meminfo"), format!("MemTotal:     {kb} kB\nMemFree: 1 kB\n"));
-        put(&t.0.join("port.env"), text::port_env(cfg).replace("/proc/meminfo", &port::ps(&t.0.join("meminfo"))));
+        put(&t.0.join("port.env"), text::port_env(cfg).replace("/proc/meminfo", &port::ps(&t.0.join("meminfo"))) + end);
         let o = Command::new("bash").arg("-c").arg(format!("{pre}. {}/port.env; echo \"{vars}\"", t.0.display())).output().unwrap();
         String::from_utf8_lossy(&o.stdout).trim().to_string()
     };
-    for (kb, pre, want) in [(973 * 1024, "", "half|a b"), (1990 * 1024, "", "|"), (973 * 1024, "ASMPATCH_HK_BLUR=full; ", "full|a b")] {
+    for (kb, pre, want) in [
+        (973 * 1024, "", "half|a b"),
+        (1990 * 1024, "", "|"),
+        (973 * 1024, "export ASMPATCH_HK_BLUR=full; ", "half|a b"),
+        (973 * 1024, "end:export ASMPATCH_HK_BLUR=full\n", "full|a b"),
+    ] {
         assert_eq!(run(&cfg, kb, pre, "$ASMPATCH_HK_BLUR|$UA_X"), want, "{kb} {pre}");
     }
     assert!(!text::port_env(&cfg_of("g", "[game]\nunity_versions = ['2020.3.1f1']\n")).contains("MemTotal"));
@@ -330,10 +340,30 @@ fn lowmem_env() {
         (973 * 1024, "UA_PICTURE=high; ", "||a b"),
         (973 * 1024, "UA_PICTURE=full; ", "||a b"),
         (973 * 1024, "UA_PICTURE=low; ", "off|560000|a b"),
-        (973 * 1024, "ASMPATCH_HK_BLUR=low; ", "low|560000|a b"),
+        (973 * 1024, "end:export ASMPATCH_HK_BLUR=low\n", "low|560000|a b"),
+        (3900 * 1024, "end:export UA_RENDER_PIXELS=\n", "off||"),
     ] {
         assert_eq!(run(&cfg2, kb, pre, "$ASMPATCH_HK_BLUR|$UA_RENDER_PIXELS|$UA_X"), want, "{kb} {pre}");
     }
+    // a variable in more than one table: [runtime] wins, then the Low picture, then the 1 GB block (with plain exports
+    // the last line wins: the blocks skip what [runtime] sets, and the Low picture comes after the 1 GB block)
+    let cfg3 = cfg_of(
+        "g",
+        "[game]\nunity_versions = ['2020.3.1f1']\n[runtime]\nUA_A = 'rt'\n[runtime_low]\nUA_A = 'low'\nUA_B = 'low'\n\
+         [runtime_lowmem]\nUA_A = 'mem'\nUA_B = 'mem'\nUA_C = 'mem'\n",
+    );
+    validate(&cfg3).unwrap();
+    for (kb, pre, want) in [
+        (973 * 1024, "", "rt|low|mem"),
+        (973 * 1024, "UA_PICTURE=high; ", "rt|mem|mem"),
+        (3900 * 1024, "", "rt|low|"),
+        (3900 * 1024, "UA_PICTURE=high; ", "rt||"),
+    ] {
+        assert_eq!(run(&cfg3, kb, pre, "$UA_A|$UA_B|$UA_C"), want, "{kb} {pre}");
+    }
+    let env3 = text::port_env(&cfg3);
+    assert_eq!(env3.matches("UA_A=").count(), 1, "{env3}");
+    assert!(!env3.contains("+x}"), "{env3}");
     assert!(!text::port_env(&cfg_of("g", "[game]\nunity_versions = ['2020.3.1f1']\n")).contains("UA_PICTURE"));
     // asmpatch = ["auto", <opt-in>]: the default patches and those; "auto" only first
     cfg.table("android_data").set("asmpatch", Val::strs(&["auto", "hk-blur"]));
@@ -1419,7 +1449,7 @@ fn box64_port_new_hook() {
     assert!(a.list("reqs").is_empty());
     assert_eq!(a.str("min_glibc"), "2.29");
     let env = read(&out.join("mygame/port.env"));
-    assert!(env.contains("export PMU_GL=mesa") && env.contains("#PMU_BOX64=default"));
+    assert!(env.lines().any(|l| l == "export PMU_GL=mesa") && env.contains("#PMU_BOX64=default"), "{env}");
     // the release takes box64's build ($BOX64_OUT, else <runtime>/tools/box64/out)
     let (rt, opts) = release_parts(&t.0);
     let rt = PathBuf::from(rt);

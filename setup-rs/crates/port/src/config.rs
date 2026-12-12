@@ -381,8 +381,8 @@ pub fn test_only_env(k: &str) -> bool {
     TEST_ONLY_ENV.iter().any(|p| k == *p || k.strip_prefix(p).is_some_and(|r| r.starts_with('_')))
 }
 
-/// The check-only variables a shell text sets (`X=...`, `export X=...`, `[ -n "${X+x}" ] || export X=...`), comments
-/// left out.
+/// The check-only variables a shell text sets (`X=...`, `export X=...`, and the `[ -n "${X+x}" ] || export X=...` of
+/// port.env files written before they were plain exports), comments left out.
 pub fn test_only_assignments(text: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for line in text.lines() {
@@ -714,8 +714,8 @@ pub fn config_doc(sec: &str) -> Option<&'static str> {
 # UA_PICTURE=high set by hand at the top of port.env skips it): reductions of the picture,\n\
 # never of the game play (docs/porting.md, \"The Low picture at launch\"), e.g.\n\
 # ASMPATCH_HK_BLUR = \"off\", UA_RENDER_PIXELS = \"560000\", UA_PREFS_DEFAULTS (the game's own options)",
-        "runtime_lowmem" => "# more of the environment, only on handhelds with 1 GB of RAM or less (port.env sets it there\n\
-# unless set already), with either picture: what spares memory at a price a bigger handheld\n\
+        "runtime_lowmem" => "# more of the environment, only on handhelds with 1 GB of RAM or less, with either picture\n\
+# ([runtime] wins over it, and [runtime_low] with the Low picture): what spares memory at a price a bigger handheld\n\
 # need not pay; speedups go in [runtime], for every handheld (docs/porting.md, \"Small handhelds\")",
         "build" => "# commands `port package` runs in this folder first (env PMUNITY, PORT_SRC, BUILD), the files\n\
 # they make put into the port folder (outputs = {\"setup/files/x\" = \"{build}/x\"}), and their licences\n\

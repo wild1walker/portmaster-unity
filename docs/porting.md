@@ -298,7 +298,7 @@ turning on or looking for (profiling.md has the numbers):
   ([below](#the-games-own-options-lowest-and-the-games-rules-kept); Gungeon's realtime reflections
   alone were a whole extra camera pass a frame).
 
-Five of ua_host's layers are on in every launcher the templates make (port.env or the environment wins;
+Five of ua_host's layers are on in every launcher the templates make (a value in port.env wins;
 an empty value turns one off): `UA_JIT_WARM=read` (the list the learning run made, [below](#learnt-at-setup-the-speed-profile)), `UA_GL_PROGCACHE=1`, `UA_GL_ARENA=1`, `UA_GLES_POOL=1` and
 `UA_PRESENT_SYNC=end` (runtime.md): each leaves the picture and the play as they are, paid in Hollow
 Knight on the RG34XX-SP and the G350, and the emulated rig's corpus (Unity 2017.4 - 2022.3) runs with
@@ -488,11 +488,11 @@ checksums of its `libmain.so` and `libunity.so` into the setup, which then check
 | `android_data.winbcl` | `auto` | `auto`: after the player, the setup runs `pmu winbcl --donor`: a Windows 2021.2+ build gets the Unix class libraries of its version that the Mono donor carries, any build the facades the player's engine modules reference that it lacks (e.g. `netstandard.dll`), both from the port's Mono donor (nothing downloaded; nothing is read when nothing is missing); `off`: not run |
 | `android_data.data_path` | false | true: the reads of `Application.dataPath` that reach System.IO get `Game_Data/` beside the APK, with the data folder's own files (asmpatch's data-path patch; docs/android-data.md, section 6); the check notes such reads |
 | `android_data.video_shader`, `swappy`, `name`, `package`, `args` | on, `off`, from the title, `com.pmunity.<name>` | `pmu android-data` options; `args` = more of them. Keep `package` from release to release: it names the PlayerPrefs file |
-| `runtime` | `UA_POINTER = "1"` for pointer-driven menus; `UA_PAD_NAME` for Rewired and InControl (the name of one of its Android profiles); `UA_OSK = "done"` where a text field does not matter | ua_host's environment (docs/runtime.md, docs/input.md), written to `port.env`; a variable set before the launcher runs wins |
+| `runtime` | `UA_POINTER = "1"` for pointer-driven menus; `UA_PAD_NAME` for Rewired and InControl (the name of one of its Android profiles); `UA_OSK = "done"` where a text field does not matter | ua_host's environment (docs/runtime.md, docs/input.md), written to `port.env` as plain `export X=value` lines |
 | `wwise.banks` | the check's: the game's Wwise soundbank folder (relative to the data folder) when its banks are of a version `pmu wwise` reads (128, Wwise 2017.2) | the setup converts those banks once into the port's `wwise/` folder (step 5 below), and the launcher points ua_host's own Wwise player at it (`UA_WWISE_DATA`): the game's sound without Wwise's engine ([wwise-player.md](wwise-player.md)); empty: no conversion, the game runs silent on ua_host's built-in Wwise |
 | `fmod.banks` | empty (set it by hand: `StreamingAssets` for a game whose FMOD Studio banks are of format 0x67, FMOD 1.10) | the setup converts those banks once into the port's `fmod/` folder (step 5b), and the launcher points ua_host's FMOD player at it (`UA_FMOD_DATA`): the game's sound without FMOD ([fmod-player.md](fmod-player.md)); empty: the game runs silent on ua_host's built-in FMOD ([plugins.md](plugins.md#fmod)) |
-| `runtime_low` | none | the Low picture: more of the environment, set on every handheld unless already set (no setup question offers another picture; `UA_PICTURE=high` set by hand in `port.env` skips it): the game's own options at their lowest and reductions of the picture that leave the game play as it is ([below](#the-low-picture-at-launch-runtime_low)) |
-| `runtime_lowmem` | none | more of the environment, set only on handhelds with 1 GB of RAM or less (`MemTotal` at most 1024 MB, read by `port.env` at each launch) unless already set, with either picture: what spares memory there at a price a bigger handheld need not pay; speedups go in `runtime` or `runtime_low`, for every handheld ([below](#small-handhelds-1-gb)) |
+| `runtime_low` | none | the Low picture: more of the environment, set on every handheld (no setup question offers another picture; `UA_PICTURE=high` set by hand in `port.env` skips it): the game's own options at their lowest and reductions of the picture that leave the game play as it is ([below](#the-low-picture-at-launch-runtime_low)) |
+| `runtime_lowmem` | none | more of the environment, set only on handhelds with 1 GB of RAM or less (`MemTotal` at most 1024 MB, read by `port.env` at each launch), with either picture (`runtime` wins over it, and `runtime_low` with the Low picture): what spares memory there at a price a bigger handheld need not pay; speedups go in `runtime` or `runtime_low`, for every handheld ([below](#small-handhelds-1-gb)) |
 | `[[questions]]` | none | asked by PortMaster's patcher before the setup: `id`, `question`, `options = [[value, label], ...]`, `default`; the answer goes to `convert_set` (`pmu convert --set <key>=<answer>`) or to `env` (the game's environment, `answers.env`). The first answer is kept for later runs; `setup.txt` (`<id>=<value>`) is used when PortMaster asks nothing |
 | `files.plugins`, `files.managed`, `files.assembly_patches`, `files.hooks`, `files.extra` | none | the porter's own files (paths relative to port.toml), copied into the port: converter plugins (`--plugin`: a JSON file of field edits, which the setup's pmu runs: [plugins.md](plugins.md#converter-plugins-a-ports-own-conversion-steps); a Python file is refused since 2026-11-27), assemblies shipped into the game (`--managed-file`), `{name, command, files}` assembly patches (`--assembly-patch`: a command run on the handheld, `{setup}` = the setup folder, `{managed}` = the game's original Managed folder, `{out}` = where it writes `<name>`; section 10), shell hooks sourced by the setup at `game`, `pre_convert`, `post_convert`, `post_pack`, `post_install` (a `game` hook sets `D`, the data folder; they run in the port folder with `GAMEDIR=.`, so keep the paths they print and pass relative: on some kernels, e.g. Knulli's for the Allwinner A133P, a freed page that starts with an absolute card path can deadlock the card's FUSE driver), extra files for the port folder |
 | `files.own` | none | files of the port's source folder that `port new` leaves as they are (paths relative to it, e.g. `"<title>.sh"`, `"<name>/setup/patchscript"`, `"README.md"`): a launcher, setup or README made or trimmed by hand keeps its edits when `port new` runs again (for a new route, `port.aarch64_only`, or a template fix in the files it still writes); the log names each one it left, and `.port_files` keeps them. Hollow Knight's and Blasphemous's launchers, Hollow Knight's setup |
@@ -608,11 +608,13 @@ UA_RENDER_PIXELS = "560000"        # ... and at most about 960x576 where a playe
 UA_PREFS_DEFAULTS = "ShaderQuality=0 VidParticles=0 VidDithering=0 VidNoise=0"   # its own options, lowest
 ```
 
-`port.env` sets the `runtime_low` variables unless already set; a value set above them in
-`port.env` or in the environment wins (`ASMPATCH_HK_BLUR=full`), and `UA_PICTURE=high` there skips
-them all. That is for someone who edits `port.env` by hand; the setup and the README's first steps
-never offer it. The resolution is such an edit too: `export UA_RENDER_SIZE=1280x768 UA_RENDER_RAM=
-UA_RENDER_PIXELS=` at the top of `port.env` draws at that size on any device (the panel's shape kept);
+`port.env` sets the `runtime_low` variables with plain `export X=value` lines (PortMaster's checker
+warns on a value set only when the environment has none), after `runtime_lowmem`'s and leaving out
+those `runtime` sets; a line added at the end of `port.env` wins (`export ASMPATCH_HK_BLUR=full`), and
+`UA_PICTURE=high` at its top skips them all. That is for someone who edits `port.env` by hand; the
+setup and the README's first steps never offer it. The resolution is such an edit too: `export
+UA_RENDER_SIZE=1280x768 UA_RENDER_RAM= UA_RENDER_PIXELS=` at the end of `port.env` draws at that size
+on any device (the panel's shape kept);
 the port's README shows the line. The game's own options go in through `UA_PREFS_DEFAULTS` (docs/runtime.md): they
 are the game's defaults until the player changes them in its menus, and what the game stores from
 then on is the player's. The render size is the largest single lever on a GPU-bound game;

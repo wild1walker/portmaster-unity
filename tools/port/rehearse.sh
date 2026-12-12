@@ -207,7 +207,10 @@ echo "== the installed game in the emulated rig (arm64${abi:+, $abi}), $SECS s (
 rm -rf "$E"; mkdir -p "$E"; cp "$H/ua_host" "$E/"
 (
   set +u
-  . "$P/port.env"; [ -f "$P/answers.env" ] && . "$P/answers.env"
+  # (a variable given to this script for the rig keeps its value over port.env's plain exports; answers.env's win)
+  keep=$(for v in $(compgen -e); do for p in UA_ GC_ ANDROID_ GALLIUM_ LP_ ${EMU_ENV:-}; do
+    if [[ $v == "$p"* ]]; then declare -p "$v"; fi; done; done)
+  . "$P/port.env"; eval "$keep"; [ -f "$P/answers.env" ] && . "$P/answers.env"
   # as the launcher: ua_host's own Wwise player on the banks the setup converted (the port folder is /zip in the rig)
   [ -d "$P/wwise" ] && export UA_WWISE_DATA="${UA_WWISE_DATA-/zip/wwise}"
   [ -d "$P/fmod" ] && export UA_FMOD_DATA="${UA_FMOD_DATA-/zip/fmod}"

@@ -212,39 +212,42 @@ pub fn setup_env(cfg: &Dict, extra: &[String], sections: Option<&[Val]>) -> Stri
     lines.join("\n") + "\n"
 }
 
-/// <port>/port.env: ua_host's environment, sourced by the launcher.
+/// <port>/port.env: ua_host's environment, sourced by the launcher. Plain `export X=value` lines, the last one
+/// a variable gets wins (PortMaster's checker warns on a value set only when the environment has none): [runtime]
+/// first, then the 1 GB handhelds' block, then the Low picture's, each without the variables [runtime] sets, so
+/// [runtime] wins over both blocks and the Low picture over the 1 GB block, as when each line kept a value set before.
 pub fn port_env(cfg: &Dict) -> String {
     let mut lines: Vec<String> = vec![
         "# The game's runtime options (ua_host: docs/runtime.md and docs/input.md in portmaster-unity),".into(),
-        "# sourced by the launcher. Edit to taste; a variable already set in the environment wins.".into(),
+        "# sourced by the launcher. Edit to taste; a line added at the end wins over the lines above.".into(),
     ];
-    for (k, v) in cfg.dict("runtime").iter() {
-        lines.push(format!("[ -n \"${{{k}+x}}\" ] || export {k}={}", q(&v.py_str())));
+    let rt = cfg.dict("runtime");
+    for (k, v) in rt.iter() {
+        lines.push(format!("export {k}={}", q(&v.py_str())));
     }
-    let pic = cfg.dict("runtime_low");
-    if !pic.is_empty() {
-        lines.extend([
-            "# the Low picture on every handheld, the same game; UA_PICTURE=high set above keeps the picture".into(),
-            "# as on PC (set a variable above, or in the environment, and that wins)".into(),
-            "case \"${UA_PICTURE:-low}\" in high|full) ;; *)".into(),
-        ]);
-        for (k, v) in pic.iter() {
-            lines.push(format!("  [ -n \"${{{k}+x}}\" ] || export {k}={}", q(&v.py_str())));
-        }
-        lines.push(";; esac".into());
-    }
-    let low = cfg.dict("runtime_lowmem");
+    let pic: Vec<_> = cfg.dict("runtime_low").iter().filter(|(k, _)| !rt.contains(k)).collect();
+    let low: Vec<_> = cfg.dict("runtime_lowmem").iter().filter(|(k, _)| !rt.contains(k)).collect();
     if !low.is_empty() {
         lines.extend([
-            "# handhelds with 1 GB of RAM or less, either picture (set a variable above, or in the".into(),
-            "# environment, e.g. to \"\", and that wins)".into(),
+            format!("# handhelds with 1 GB of RAM or less, either picture{}", if pic.is_empty() { "" } else { " (the Low picture below wins)" }),
             "mem_mb=$(awk '/MemTotal/{print int($2/1024)}' /proc/meminfo 2>/dev/null)".into(),
             "if [ \"${mem_mb:-0}\" -gt 0 ] && [ \"${mem_mb:-0}\" -le 1024 ]; then".into(),
         ]);
-        for (k, v) in low.iter() {
-            lines.push(format!("  [ -n \"${{{k}+x}}\" ] || export {k}={}", q(&v.py_str())));
+        for (k, v) in &low {
+            lines.push(format!("  export {k}={}", q(&v.py_str())));
         }
         lines.push("fi".into());
+    }
+    if !pic.is_empty() {
+        lines.extend([
+            "# the Low picture on every handheld, the same game; UA_PICTURE=high set at the top keeps the picture".into(),
+            "# as on PC".into(),
+            "case \"${UA_PICTURE:-low}\" in high|full) ;; *)".into(),
+        ]);
+        for (k, v) in &pic {
+            lines.push(format!("  export {k}={}", q(&v.py_str())));
+        }
+        lines.push(";; esac".into());
     }
     lines.join("\n") + "\n"
 }
