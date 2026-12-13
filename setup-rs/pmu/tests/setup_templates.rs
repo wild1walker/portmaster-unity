@@ -1097,6 +1097,11 @@ exit 0
         exe(&g.join("ua_host"), &format!("{HOST}\n# a fourth build\n"));
         let (_, log) = f.run_launcher_with(&out, &[("HOME", hs.as_str()), ("UA_LEARN", "0")]).unwrap();
         assert_eq!(count(&log, "jit=learn"), 0, "{route}: {log}");
+        // a value in port.env wins over the launcher's layers (an empty one turns a layer off)
+        let pe = g.join("port.env");
+        put(&pe, fs::read_to_string(&pe).unwrap_or_default() + "export UA_JIT_WARM=\n");
+        let (_, log) = f.run_launcher_with(&out, &[("HOME", hs.as_str()), ("UA_LEARN", "0")]).unwrap();
+        assert_eq!((count(&log, "jit= data="), count(&log, "jit=read")), (1, 0), "{route}: {log}");
     }
     // every ua_host route's launcher has the same learning run, before the exit hotkey and the game
     let block = |t: &str| {
@@ -1108,7 +1113,9 @@ exit 0
     for route in ["apk", "il2cpp-arm64", "mono-arm64"] {
         let text = template(route, "launcher.sh");
         assert_eq!(block(&text), block(&mono), "{route}");
-        assert!(text.contains("[ -n \"${UA_JIT_WARM+x}\" ] || export UA_JIT_WARM=read\n"), "{route}");
+        // (plain exports before port.env: a value there wins, PortMaster's checker warns on a `${X+x}` guard)
+        assert!(text.find("\nexport UA_JIT_WARM=read\n").unwrap() < text.find("source \"$GAMEDIR/port.env\"").unwrap(), "{route}");
+        assert!(!text.contains("+x}"), "{route}");
         assert!(text.find("the speed profile, learnt").unwrap() < text.find("$GPTOKEYB2").unwrap(), "{route}");
     }
 }

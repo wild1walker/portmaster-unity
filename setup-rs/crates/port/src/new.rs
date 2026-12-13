@@ -572,8 +572,8 @@ fn box64_port_new(repo: &Repo, ctx: &mut NewCtx) -> Result<()> {
         vec![]
     };
     let mut lines: Vec<String> = vec![
-        "# The game's options for the box64 launcher (docs/box64-route.md in portmaster-unity), sourced by it;".into(),
-        "# a variable already set in the environment wins. Uncomment to change:".into(),
+        "# The game's options for the box64 launcher (docs/box64-route.md in portmaster-unity), sourced by it.".into(),
+        "# Uncomment to change:".into(),
     ];
     lines.extend(kept);
     lines.extend(

@@ -94,22 +94,22 @@ done
 export SDL_GAMECONTROLLERCONFIG="${SDL_GAMECONTROLLERCONFIG:-$sdl_controllerconfig}"
 # audio: SDL's own choice (a 64-bit program reaches the system's sound server or ALSA itself)
 export UA_FPS=${UA_FPS:-10}                     # a line of frame statistics every 10 s in log.txt
+# ua_host's layers that leave the picture and the play as they are (docs/runtime.md; port.env, read
+# next, wins: an empty value turns one off): the methods the learning run below listed, compiled ahead
+# over the title and the first load (read only: a play session never adds to the list); the GPU programs Unity's own cache links again, from the host's cache
+# (data/cache/ua_progcache); dynamic geometry in ranges of one buffer; Unity's GLES buffer pool in
+# O(1) lists (its own player versions); the main thread waiting for the last present at its frame's end
+export UA_JIT_WARM=read
+export UA_GL_PROGCACHE=1
+export UA_GL_ARENA=1
+export UA_GLES_POOL=1
+export UA_PRESENT_SYNC=end
 # the game's options (port.env), and the setup's answers that apply when the game runs
 [ -f "$GAMEDIR/port.env" ] && source "$GAMEDIR/port.env"
 [ -f "$GAMEDIR/answers.env" ] && source "$GAMEDIR/answers.env"
 # a check's switches never reach a player (they fix the game's clock, seed its Random or read every frame back:
 # pmu test sets them for one run; docs/runtime.md, UA_PIC)
 unset UA_PIC ${!UA_PIC_*} ${!UA_LOCKSTEP*} ${!UA_FRAME_HASH*} ${!UA_INPUT_MONKEY*}
-# ua_host's layers that leave the picture and the play as they are (docs/runtime.md; port.env or the
-# environment wins, an empty value turns one off): the methods the learning run below listed, compiled ahead
-# over the title and the first load (read only: a play session never adds to the list); the GPU programs Unity's own cache links again, from the host's cache
-# (data/cache/ua_progcache); dynamic geometry in ranges of one buffer; Unity's GLES buffer pool in
-# O(1) lists (its own player versions); the main thread waiting for the last present at its frame's end
-[ -n "${UA_JIT_WARM+x}" ] || export UA_JIT_WARM=read
-[ -n "${UA_GL_PROGCACHE+x}" ] || export UA_GL_PROGCACHE=1
-[ -n "${UA_GL_ARENA+x}" ] || export UA_GL_ARENA=1
-[ -n "${UA_GLES_POOL+x}" ] || export UA_GLES_POOL=1
-[ -n "${UA_PRESENT_SYNC+x}" ] || export UA_PRESENT_SYNC=end
 # handhelds without analog sticks whose pad mapping still names a left stick: where PortMaster says there are
 # none (device_info.txt: ANALOG_STICKS=0), auto means a pad without sticks
 if [ "${ANALOG_STICKS:-2}" = 0 ]; then

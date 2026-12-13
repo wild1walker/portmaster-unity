@@ -2009,13 +2009,13 @@ command 2: port new fresh --data <BASE>/in/linux --asmpatch <BASE>/in/asmpatch.s
   out:   - no cover (cover.png): optional, but expected; gameinfo.xml then shows the screenshot
 file fresh/.gitignore 644 260 b65b22e3a900afb4
 file fresh/.port_files 644 285 6f69b360b6fe1b89
-file fresh/My Game.sh 644 10438 12230b1c73218a79
+file fresh/My Game.sh 644 10277 8908759caad2d3db
 file fresh/README.md 644 2217 c6f3605163c2c302
 file fresh/fresh/README.md 644 2591 b1f2e5a975ef42df
 file fresh/fresh/fresh.ini 644 483 3b8d6ee4c6f53a0b
 file fresh/fresh/gamedata/PUT_GAME_FILES_HERE.txt 644 484 eac23188bc3f8bb8
 file fresh/fresh/gameinfo.xml 644 291 32d9c210d0285a6d
-file fresh/fresh/port.env 644 422 dd6a16bbf4c1544b
+file fresh/fresh/port.env 644 307 2910fefa642b0fa7
 file fresh/fresh/port.json 644 932 06ac2fb87eda3cdf
 file fresh/fresh/setup.txt 644 265 d7323f2f73dd9d11
 file fresh/fresh/setup/convert.json 644 119 9b747d9590464036
@@ -2023,17 +2023,17 @@ file fresh/fresh/setup/patchscript 644 27146 cf077a9752d3a1bf
 file fresh/fresh/setup/setup.env 644 839 dc443bb5c5ffb126
 file fresh/package.sh 755 1265 63886912f1de6ac4
 file fresh/port.build.json 644 8523 424915f5f9f91259
-file fresh/port.toml 644 7450 bd1aeb6a0be1b56b
+file fresh/port.toml 644 7471 b8fea63edff3789e
 file fresh/testing_thread.txt 644 1250 693f770384267819
 file port/.gitignore 644 260 b65b22e3a900afb4
 file port/.port_files 644 286 a8da3b005284abb8
-file port/My Game.sh 644 10446 9b13f2df5afdce33
+file port/My Game.sh 644 10285 376107c204581d29
 file port/README.md 644 2222 008346ac177add68
 file port/mygame/README.md 644 2596 29de07ccbce36ea7
 file port/mygame/gamedata/PUT_GAME_FILES_HERE.txt 644 484 eac23188bc3f8bb8
 file port/mygame/gameinfo.xml 644 292 7cd0f790bda6862b
 file port/mygame/mygame.ini 644 483 3b8d6ee4c6f53a0b
-file port/mygame/port.env 644 420 4df2a1ec6aa06b08
+file port/mygame/port.env 644 305 f4ac962315c9f8ea
 file port/mygame/port.json 644 935 309645a6ef4a73ff
 file port/mygame/setup.txt 644 265 d7323f2f73dd9d11
 file port/mygame/setup/convert.json 644 119 9b747d9590464036
@@ -2041,7 +2041,7 @@ file port/mygame/setup/patchscript 644 27146 cf077a9752d3a1bf
 file port/mygame/setup/setup.env 644 841 341db0b946c88d18
 file port/package.sh 755 1266 0c4794ba0bbacc96
 file port/port.build.json 644 8519 56ba7f1de6bfd3fb
-file port/port.toml 644 6887 d4604e1299a647e6
+file port/port.toml 644 6908 96ebe3c477741a9d
 file port/testing_thread.txt 644 1252 475f64ae602d6f95
 == new-net35
 command 0: port new old --data <BASE>/in/net35 --asmpatch none --route mono-arm64 --title The Old Game -> exit 0
@@ -2083,12 +2083,12 @@ command 1: port new old2 --data <BASE>/in/net35 --asmpatch none --route box64 ->
 file old/.gitignore 644 260 b65b22e3a900afb4
 file old/.port_files 644 268 38afa7dc50c48f18
 file old/README.md 644 1923 3b319ca36a684912
-file old/The Old Game.sh 644 10474 dd8815b8ec6dda5f
+file old/The Old Game.sh 644 10313 f9d619c2f226eb9f
 file old/old/README.md 644 2303 7e4f9a5138b34df0
 file old/old/gamedata/PUT_GAME_FILES_HERE.txt 644 500 498a6c07402291c9
 file old/old/gameinfo.xml 644 304 0860042e509d76ca
 file old/old/old.ini 644 483 3b8d6ee4c6f53a0b
-file old/old/port.env 644 260 4b0092b36cfdb7f0
+file old/old/port.env 644 234 98cffc44e15819b1
 file old/old/port.json 644 947 59f6aec359ec2c4f
 file old/old/setup.txt 644 270 a494a1a4fb84c111
 file old/old/setup/convert.json 644 119 9b747d9590464036
@@ -2096,7 +2096,7 @@ file old/old/setup/patchscript 644 27146 cf077a9752d3a1bf
 file old/old/setup/setup.env 644 820 e749e8bc7411f6da
 file old/package.sh 755 1263 ab3bd83e0d9da2e3
 file old/port.build.json 644 3594 b14efac474ba0c43
-file old/port.toml 644 6653 83393624ff6be1e3
+file old/port.toml 644 6674 2bb15a2dc7955286
 file old/testing_thread.txt 644 873 bcf42584cc219986
 file old2/.gitignore 644 260 b65b22e3a900afb4
 file old2/.port_files 644 291 53784478c5399f1a
@@ -2106,7 +2106,7 @@ file old2/old2/README.md 644 1944 213a5125a00f5a5b
 file old2/old2/gamedata/PUT_GAME_FILES_HERE.txt 644 406 e1d6c183be63a1dc
 file old2/old2/gameinfo.xml 644 231 2f0e35b561cb6305
 file old2/old2/old2.ini 644 483 3b8d6ee4c6f53a0b
-file old2/old2/port.env 644 619 9a293581b37c2a95
+file old2/old2/port.env 644 542 abb789d161a234e7
 file old2/old2/port.json 644 844 09c638e6cb08b797
 file old2/old2/setup.txt 644 261 162f0642f4aac568
 file old2/old2/setup/convert.json 644 119 9b747d9590464036
@@ -2115,7 +2115,7 @@ file old2/old2/setup/patchscript 644 10095 0d8337b8ecef27ba
 file old2/old2/setup/setup.env 644 704 c885ef89427c69e7
 file old2/package.sh 755 1264 5b299fb124476421
 file old2/port.build.json 644 3210 ffcadb7b9f6d3398
-file old2/port.toml 644 6469 490327114732667c
+file old2/port.toml 644 6490 71107bc0c33e5687
 file old2/testing_thread.txt 644 862 388f6d9db55e8933
 == new-refused
 command 0: port new win --data <BASE>/in/windows --asmpatch none -> exit 1
@@ -2726,7 +2726,7 @@ file datagame/datagame/README.md 644 2297 32aab8fd600eec83
 file datagame/datagame/datagame.ini 644 483 3b8d6ee4c6f53a0b
 file datagame/datagame/gamedata/PUT_GAME_FILES_HERE.txt 644 495 b18690df9b00ab46
 file datagame/datagame/gameinfo.xml 644 362 bddd30db4053bc08
-file datagame/datagame/port.env 644 185 b5d3a3c6cb138934
+file datagame/datagame/port.env 644 188 029b9199574ee3e9
 file datagame/datagame/port.json 644 961 2a6bceeb052ba096
 file datagame/datagame/setup.txt 644 274 e5aa25c21d44f308
 file datagame/datagame/setup/convert.json 644 178 f450d5570273898b
@@ -2734,6 +2734,6 @@ file datagame/datagame/setup/patchscript 644 27146 cf077a9752d3a1bf
 file datagame/datagame/setup/setup.env 644 819 e7ef9de8f69e717a
 file datagame/package.sh 755 1268 f44c616d9aace70c
 file datagame/port.build.json 644 5713 ba86f25a76acf914
-file datagame/port.toml 644 6680 9ddf6a2721ed0f1a
+file datagame/port.toml 644 6701 31eb263ec7d72f89
 file datagame/testing_thread.txt 644 874 0cc43eb87fc694f8
-file datagame/the made up game.sh 644 10513 c5a208e1df4c59fe
+file datagame/the made up game.sh 644 10352 fd86c12ef9a25a38
