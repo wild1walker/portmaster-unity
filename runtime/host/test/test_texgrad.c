@@ -67,8 +67,8 @@ static void rewrite(void)
            "void main()\n{\n    u_xlat10_0 = textureGrad(_AlphaTex, vs_TEXCOORD0.xy, dFdx(vs_TEXCOORD0.xy), dFdy(vs_TEXCOORD0.xy));\n"
            "    u_xlat1 = textureGrad(_MainTex, vs_TEXCOORD0.xy, dFdx(vs_TEXCOORD0.xy), dFdy(vs_TEXCOORD0.xy));\n"
            "    SV_Target0 = u_xlat1 * vs_COLOR0 + u_xlat10_0.x * _EnableExternalAlpha;\n    return;\n}\n", 2, 0);
-    // what is left: a bias, a cube sampler, a coordinate with a constructor or a call; given gradients: an element of
-    // a sampler array, a sampler declared after a macro, arithmetic coordinates, spaces inside the call
+    // what is left: a bias, a cube sampler, coordinates the shader computes (arithmetic, a constructor, a call); given
+    // gradients: an element of a sampler array, a sampler declared after a macro, a swizzle, spaces inside the call
     expect("#version 310 es\nuniform mediump sampler2D a;\nuniform samplerCube c;\nuniform sampler2D t[2];\n"
            "UNITY_LOCATION(3) uniform highp sampler2D b;\nin vec2 uv; in vec3 d;\nout vec4 o;\nvec2 f(vec2 x){return x;}\n"
            "void main(){\n o = texture(a, uv, -0.5) + texture(c, d) + texture(t[1], uv) + texture(b, uv * 2.0 + vec2(1.0))"
@@ -76,17 +76,26 @@ static void rewrite(void)
            "#version 310 es\nuniform mediump sampler2D a;\nuniform samplerCube c;\nuniform sampler2D t[2];\n"
            "UNITY_LOCATION(3) uniform highp sampler2D b;\nin vec2 uv; in vec3 d;\nout vec4 o;\nvec2 f(vec2 x){return x;}\n"
            "void main(){\n o = texture(a, uv, -0.5) + texture(c, d) + textureGrad(t[1], uv, dFdx(uv), dFdy(uv))"
-           " + texture(b, uv * 2.0 + vec2(1.0)) + texture(b, f(uv)) + textureGrad(b, uv*0.5+uv.yx, dFdx(uv*0.5+uv.yx), dFdy(uv*0.5+uv.yx))"
-           " + textureGrad(a, uv.yx, dFdx(uv.yx), dFdy(uv.yx)) ;\n}\n", 3, 4);
+           " + texture(b, uv * 2.0 + vec2(1.0)) + texture(b, f(uv)) + texture(b, uv*0.5+uv.yx)"
+           " + textureGrad(a, uv.yx, dFdx(uv.yx), dFdy(uv.yx)) ;\n}\n", 2, 5);
+    // inputs: with a precision, two components of a wider one (a whole one is not a 2D coordinate), Unity's copy of two
+    // vec2 inputs (phase0_Input...); left: its scaled and offset coordinate (_MainTex_ST), a local copy of an input
+    expect(HEAD "uniform sampler2D a;\nuniform vec4 _MainTex_ST;\nin highp vec2 vs_TEXCOORD0;\nin  vec2 vs_TEXCOORD1;\n"
+           "in mediump vec4 vs_TEXCOORD2;\nout vec4 o;\nvec4 phase0_Input0_1;\nvec2 u_xlat0;\nvec2 u_xlat1;\nvoid main(){\n"
+           "    phase0_Input0_1 = vec4(vs_TEXCOORD0, vs_TEXCOORD1);\n    u_xlat0.xy = vs_TEXCOORD0.xy * _MainTex_ST.xy + _MainTex_ST.zw;\n    u_xlat1 = vs_TEXCOORD1;\n"
+           "    o = texture(a, phase0_Input0_1.zw) + texture(a, vs_TEXCOORD2.zw) + texture(a, u_xlat0.xy) + texture(a, u_xlat1);\n}\n",
+           HEAD "uniform sampler2D a;\nuniform vec4 _MainTex_ST;\nin highp vec2 vs_TEXCOORD0;\nin  vec2 vs_TEXCOORD1;\n"
+           "in mediump vec4 vs_TEXCOORD2;\nout vec4 o;\nvec4 phase0_Input0_1;\nvec2 u_xlat0;\nvec2 u_xlat1;\nvoid main(){\n"
+           "    phase0_Input0_1 = vec4(vs_TEXCOORD0, vs_TEXCOORD1);\n    u_xlat0.xy = vs_TEXCOORD0.xy * _MainTex_ST.xy + _MainTex_ST.zw;\n    u_xlat1 = vs_TEXCOORD1;\n"
+           "    o = textureGrad(a, phase0_Input0_1.zw, dFdx(phase0_Input0_1.zw), dFdy(phase0_Input0_1.zw))"
+           " + textureGrad(a, vs_TEXCOORD2.zw, dFdx(vs_TEXCOORD2.zw), dFdy(vs_TEXCOORD2.zw)) + texture(a, u_xlat0.xy) + texture(a, u_xlat1);\n}\n", 2, 2);
     // a dependent read: the inner read given gradients, the outer (a call in its coordinate) left
     expect(HEAD "uniform sampler2D a;\nuniform sampler2D b;\nin vec2 uv;\nout vec4 o;\nvoid main(){ o = texture(a, texture(b, uv).xy); }\n",
            HEAD "uniform sampler2D a;\nuniform sampler2D b;\nin vec2 uv;\nout vec4 o;\n"
            "void main(){ o = texture(a, textureGrad(b, uv, dFdx(uv), dFdy(uv)).xy); }\n", 1, 1);
-    // a sampler parameter of a function
-    expect(HEAD "uniform sampler2D a;\nin vec2 uv;\nout vec4 o;\nvec4 g(sampler2D s, vec2 p){ return texture(s, p); }\n"
-           "void main(){ o = g(a, uv); }\n",
-           HEAD "uniform sampler2D a;\nin vec2 uv;\nout vec4 o;\nvec4 g(sampler2D s, vec2 p){ return textureGrad(s, p, dFdx(p), dFdy(p)); }\n"
-           "void main(){ o = g(a, uv); }\n", 1, 0);
+    // a sampler parameter of a function: its coordinate parameter (`in` or not) is not an input of the shader
+    expect(HEAD "uniform sampler2D a;\nin vec2 uv;\nout vec4 o;\nvec4 g(sampler2D s, in vec2 p){ return texture(s, p); }\n"
+           "void main(){ o = g(a, uv); }\n", NULL, 0, 1);
     // not looked at: other functions, comments, preprocessor lines, shadow and external samplers
     expect("#version 300 es\n#extension GL_OES_EGL_image_external_essl3 : require\nprecision highp float;\n"
            "uniform sampler2D a;\nuniform highp sampler2DShadow s;\nuniform samplerExternalOES e;\nin vec2 uv;\nout vec4 o;\n"

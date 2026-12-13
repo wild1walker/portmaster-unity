@@ -36,8 +36,9 @@
 //                             and links those programs again anyway, with byte-identical binaries. Programs
 //                             with transform-feedback varyings or program parameters other than the binary
 //                             hint are never cached; off with UA_SHADER_DUMP / UA_SHADER_OVERRIDE.
-//   UA_GL_TEXGRAD=auto|1|0    (auto, the default: on where PowerVR's kernel driver pvrsrvkm runs) every
-//                             fragment shader's texture(<sampler2D>, <P>) read compiled as textureGrad(<sampler2D>, <P>,
+//   UA_GL_TEXGRAD=auto|1|0    (auto, the default: on where PowerVR's kernel driver pvrsrvkm runs) a
+//                             fragment shader's texture(<sampler2D>, <P>) read at an input coordinate <P> compiled as
+//                             textureGrad(<sampler2D>, <P>,
 //                             dFdx(<P>), dFdy(<P>)), the same sample with its gradients given (gltexgrad.c: the PowerVR
 //                             GE8300's 3D lockups and 40 s standstills in sprite scenes). Applied after UA_SHADER_DUMP
 //                             (which writes the source as Unity gave it) and UA_SHADER_OVERRIDE; UA_GL_PROGCACHE keys
@@ -111,7 +112,8 @@ static char *read_file(const char *path)
 static void pc_note_source(unsigned shader, uint64_t h);
 static int g_progcache;
 
-// UA_GL_TEXGRAD (gltexgrad.c): a fragment shader's source with its texture() reads of 2D samplers given gradients
+// UA_GL_TEXGRAD (gltexgrad.c): a fragment shader's source with its texture() reads of 2D samplers at an input
+// coordinate given gradients
 #define GL_FRAGMENT_SHADER_ 0x8B30
 #define GL_SHADER_TYPE_ 0x8B4F
 typedef void (*tg_shaderiv_fn)(unsigned, unsigned, int *);
@@ -149,7 +151,7 @@ void glhooks_texgrad_report(const char *when)
 {
     if (!g_texgrad) return;
     fprintf(stderr, "[gl] UA_GL_TEXGRAD %s: %ld fragment shaders rewritten, %ld texture() reads given gradients, %ld left "
-            "as they were (a bias, another sampler type, a coordinate with a call)\n", when,
+            "as they were (a bias, another sampler type, a coordinate the shader computes)\n", when,
             __atomic_load_n(&g_tg_shaders, __ATOMIC_RELAXED), __atomic_load_n(&g_tg_reads, __ATOMIC_RELAXED),
             __atomic_load_n(&g_tg_left, __ATOMIC_RELAXED));
 }
@@ -961,8 +963,8 @@ const so_shim *glhooks_table(void)
         } else {
             if (!has_shim(g_shims, k, "glShaderSource")) g_shims[k++] = (so_shim){ "glShaderSource", (void *)w_ShaderSource };
             const char *e = getenv("UA_GL_TEXGRAD");
-            fprintf(stderr, "[gl] UA_GL_TEXGRAD (%s): fragment shaders' texture() reads of 2D samplers given explicit "
-                    "gradients (textureGrad)\n", e && *e && strcmp(e, "auto") ? e : "auto: PowerVR's kernel driver, pvrsrvkm");
+            fprintf(stderr, "[gl] UA_GL_TEXGRAD (%s): fragment shaders' texture() reads of 2D samplers at an input coordinate "
+                    "given explicit gradients (textureGrad)\n", e && *e && strcmp(e, "auto") ? e : "auto: PowerVR's kernel driver, pvrsrvkm");
         }
     }
     const char *hc = getenv("UA_HITCH_CAUSES");
