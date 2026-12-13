@@ -5,7 +5,8 @@
 # glrename.c's (test_glrename.c with fake_rename_gl.c), glrec.c's (test_glrec.c with fake_rec_gl.c),
 # glmemo.c's (test_glmemo.c with fake_memo_gl.c), glstate.c's (test_glstate.c with fake_state_gl.c) and
 # glarena.c's (test_glarena.c with fake_arena_gl.c; test_arenascan.c: its wide index scan against the plain one), glspec.c's (test_glspec.c with fake_spec_gl.c) and glhooks.c's
-# UA_GL_PROGCACHE (test_progcache.c with fake_progcache_gl.c), gldriver.c's frame copy (test_gldriver.c) and glreplay --info.
+# UA_GL_PROGCACHE (test_progcache.c with fake_progcache_gl.c) and UA_GL_TEXGRAD (test_texgrad.c with gltexgrad.c and the
+# same fake), gldriver.c's frame copy (test_gldriver.c) and glreplay --info.
 # Built and run in ua-build-arm64.
 set -e
 cd "$(dirname "$0")/.."
@@ -57,7 +58,8 @@ run='set -e
   $CC -O2 -g -Wall -Wextra -Wno-unused-parameter -o $O/test_glspec test/test_glspec.c glspec.c $O/spec/libGLESv2.so.2 -ldl -lpthread
   mkdir -p $O/pc
   $CC -O2 -g -Wall -Wextra -Wno-unused-parameter -shared -fPIC -Wl,-soname,libGLESv2.so.2 -o $O/pc/libGLESv2.so.2 test/fake_progcache_gl.c
-  $CC -O2 -g -Wall -Wextra -Wno-unused-parameter -o $O/test_progcache test/test_progcache.c glhooks.c $O/pc/libGLESv2.so.2 -ldl -lpthread
+  $CC -O2 -g -Wall -Wextra -Wno-unused-parameter -o $O/test_progcache test/test_progcache.c glhooks.c gltexgrad.c $O/pc/libGLESv2.so.2 -ldl -lpthread
+  $CC -O2 -g -Wall -Wextra -Wno-unused-parameter -o $O/test_texgrad test/test_texgrad.c glhooks.c gltexgrad.c $O/pc/libGLESv2.so.2 -ldl -lpthread
   $CC -O2 -g -Wall -Wextra -o $O/test_gldriver test/test_gldriver.c gldriver.c -ldl'
 PCS='hit order attribs refused tf off damaged short old cap queuefull tmpleft'
 RECS='census hold copy clientidx clientarray map texsub dead live cascade dsend window fetch attach upload sink side opt blackbox file'
@@ -102,4 +104,8 @@ docker run --rm --platform linux/arm64 -v "$PWD/..":/w -w /w/host ua-build-arm64
   for s in arena small nosubdata shadow orphan cached cachedsmall range widerange norange off; do LD_LIBRARY_PATH=\$O/arena \$O/test_glarena \$s; done; \$O/test_arenascan
   for s in source binary stale unlit wcomp float cache off; do LD_LIBRARY_PATH=\$O/spec \$O/test_glspec \$s; done
   for s in $PCS; do d=\$(mktemp -d); LD_LIBRARY_PATH=\$O/pc \$O/test_progcache \$s \$d; rm -rf \$d; done
+  LD_LIBRARY_PATH=\$O/pc \$O/test_texgrad rewrite
+  for s in hook_on hook_off; do LD_LIBRARY_PATH=\$O/pc \$O/test_texgrad \$s; done
+  d=\$(mktemp -d); for s in setting cache_on cache_on_again cache_off cache_off_again; do LD_LIBRARY_PATH=\$O/pc \$O/test_texgrad \$s \$d; done; rm -rf \$d
+  d=\$(mktemp -d); for s in pc_off pc_on; do LD_LIBRARY_PATH=\$O/pc \$O/test_texgrad \$s \$d; done; rm -rf \$d
   \$O/test_gldriver"

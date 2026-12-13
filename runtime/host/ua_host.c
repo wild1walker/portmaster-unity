@@ -45,6 +45,7 @@ void up_media_init(void);                  /* ../jni/up_media.c */
 #include "glpresent.h"
 #include "glpass.h"
 #include "glspec.h"
+#include "gltexgrad.h"
 #include "glrename.h"
 #include "glrec.h"
 #include "gpuidle.h"
@@ -610,6 +611,7 @@ int main(int argc, char **argv)
     snprintf(ext, sizeof ext, "%s/external", data);
     mkdirs(files); mkdirs(cache); mkdirs(ext);
     glspec_cache(cache);                        // UA_GL_SPEC turned on or off: Unity's program binaries made again
+    texgrad_cache(cache);                       // UA_GL_TEXGRAD turned on or off: the same (gltexgrad.c)
     glhooks_set_cache_dir(cache);               // UA_GL_PROGCACHE: data/cache/ua_progcache
     signal(SIGINT, on_signal); signal(SIGTERM, on_signal);
     if (getenv("UA_LEARN_SECS") && atol(getenv("UA_LEARN_SECS")) > 0) {
@@ -829,6 +831,7 @@ int main(int argc, char **argv)
     up_wait();
     glhooks_progcache_flush(2000);   // (the program cache's queued stores on the card: at most 2 s, the rest dropped: linked and stored on a later launch)
     glhooks_progcache_report("at the end");
+    glhooks_texgrad_report("at the end");
     jitwarm_flush();                // every queued line of the JIT warm-up list in its file (jitwarm.c)
     lockstep_flush();               // UA_LOCKSTEP's record and hashes written out (lockstep.c)
     fprintf(stderr, "[host] Unity stopped\n");

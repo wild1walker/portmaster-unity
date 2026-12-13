@@ -36,6 +36,14 @@
 //                             and links those programs again anyway, with byte-identical binaries. Programs
 //                             with transform-feedback varyings or program parameters other than the binary
 //                             hint are never cached; off with UA_SHADER_DUMP / UA_SHADER_OVERRIDE.
+//   UA_GL_TEXGRAD=auto|1|0    (auto, the default: on where PowerVR's kernel driver pvrsrvkm runs) a
+//                             fragment shader's texture(<sampler2D>, <P>) read at an input coordinate <P> compiled as
+//                             textureGrad(<sampler2D>, <P>,
+//                             dFdx(<P>), dFdy(<P>)), the same sample with its gradients given (gltexgrad.c: the PowerVR
+//                             GE8300's 3D lockups and 40 s standstills in sprite scenes). Applied after UA_SHADER_DUMP
+//                             (which writes the source as Unity gave it) and UA_SHADER_OVERRIDE; UA_GL_PROGCACHE keys
+//                             a rewritten shader by the rewritten source. Counts logged at the first frame and the end:
+//                             "[gl] UA_GL_TEXGRAD <when>: ..."; with UA_GL_PROGLOG a line per rewritten shader
 //   (always, unless UA_HITCH_CAUSES=0) shader compiles, program links and program binary loads counted, with the
 //                             milliseconds they took, for the frame statistics' hitch causes (frames.c):
 //                             glhooks_prog_stats(). A counter and two clock reads a call, nothing else
@@ -54,6 +62,7 @@
 #include "../loader/so_loader.h"
 #include "glhooks.h"
 #include "glrec.h"
+#include "gltexgrad.h"
 
 typedef void (*shader_source_fn)(unsigned, int, const char *const *, const int *);
 typedef unsigned (*swap_interval_fn)(void *, int);
@@ -103,22 +112,64 @@ static char *read_file(const char *path)
 static void pc_note_source(unsigned shader, uint64_t h);
 static int g_progcache;
 
+// UA_GL_TEXGRAD (gltexgrad.c): a fragment shader's source with its texture() reads of 2D samplers at an input
+// coordinate given gradients
+#define GL_FRAGMENT_SHADER_ 0x8B30
+#define GL_SHADER_TYPE_ 0x8B4F
+typedef void (*tg_shaderiv_fn)(unsigned, unsigned, int *);
+static tg_shaderiv_fn r_tg_GetShaderiv;
+static int g_texgrad;
+static long g_tg_shaders, g_tg_reads, g_tg_left;
+static char *texgrad_source(unsigned shader, int count, const char *const *string, const int *length, uint64_t h0)
+{
+    int type = 0;
+    r_tg_GetShaderiv(shader, GL_SHADER_TYPE_, &type);
+    if (type != GL_FRAGMENT_SHADER_) return NULL;
+    size_t n = 0;
+    for (int i = 0; i < count; i++) if (string[i]) n += length && length[i] >= 0 ? (size_t)length[i] : strlen(string[i]);
+    char *src = malloc(n + 1), *o = src;
+    if (!src) return NULL;
+    for (int i = 0; i < count; i++) {
+        if (!string[i]) continue;
+        size_t l = length && length[i] >= 0 ? (size_t)length[i] : strlen(string[i]);
+        memcpy(o, string[i], l);
+        o += l;
+    }
+    *o = 0;
+    int done = 0, left = 0;
+    char *r = texgrad_rewrite(src, n, &done, &left);
+    free(src);
+    __atomic_add_fetch(&g_tg_left, left, __ATOMIC_RELAXED);
+    if (!r) return NULL;
+    __atomic_add_fetch(&g_tg_shaders, 1, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&g_tg_reads, done, __ATOMIC_RELAXED);
+    if (g_proglog) fprintf(stderr, "[glprog] UA_GL_TEXGRAD s%u h=%016llx: %d reads given gradients, %d left\n", shader,
+                           (unsigned long long)h0, done, left);
+    return r;
+}
+void glhooks_texgrad_report(const char *when)
+{
+    if (!g_texgrad) return;
+    fprintf(stderr, "[gl] UA_GL_TEXGRAD %s: %ld fragment shaders rewritten, %ld texture() reads given gradients, %ld left "
+            "as they were (a bias, another sampler type, a coordinate the shader computes)\n", when,
+            __atomic_load_n(&g_tg_shaders, __ATOMIC_RELAXED), __atomic_load_n(&g_tg_reads, __ATOMIC_RELAXED),
+            __atomic_load_n(&g_tg_left, __ATOMIC_RELAXED));
+}
+
 static void w_ShaderSource(unsigned shader, int count, const char *const *string, const int *length)
 {
     if (!r_ShaderSource) return;
-    if (g_progcache || g_proglog) {
-        uint64_t h0 = fnv64(string, length, count);
-        if (g_progcache) pc_note_source(shader, h0);
+    uint64_t h0 = 0;
+    if (g_progcache || g_proglog || g_dump || g_override) {
+        h0 = fnv64(string, length, count);
         // which source each shader object gets (the names UA_SHADER_DUMP gives its files): a shader compiled
         // again and again shows as the same hash under new shader numbers
         if (g_proglog) fprintf(stderr, "[glprog] source s%u h=%016llx\n", shader, (unsigned long long)h0);
     }
-    if (!g_dump && !g_override) { r_ShaderSource(shader, count, string, length); return; }
-    char path[600];
-    uint64_t h = fnv64(string, length, count);
+    char path[600], *over = NULL;
     if (g_dump) {
         struct stat st;
-        snprintf(path, sizeof path, "%s/%016llx.glsl", g_dump, (unsigned long long)h);
+        snprintf(path, sizeof path, "%s/%016llx.glsl", g_dump, (unsigned long long)h0);
         if (stat(path, &st) != 0) {
             FILE *f = fopen(path, "wb");
             if (f) {
@@ -129,17 +180,21 @@ static void w_ShaderSource(unsigned shader, int count, const char *const *string
         }
     }
     if (g_override) {
-        snprintf(path, sizeof path, "%s/%016llx.glsl", g_override, (unsigned long long)h);
-        char *src = read_file(path);
-        if (src) {
-            fprintf(stderr, "[gl] shader %016llx overridden\n", (unsigned long long)h);
-            const char *one[1] = { src };
-            r_ShaderSource(shader, 1, one, NULL);
-            free(src);
-            return;
-        }
+        snprintf(path, sizeof path, "%s/%016llx.glsl", g_override, (unsigned long long)h0);
+        if ((over = read_file(path))) fprintf(stderr, "[gl] shader %016llx overridden\n", (unsigned long long)h0);
     }
-    r_ShaderSource(shader, count, string, length);
+    // the source the driver gets: Unity's, or the override, then UA_GL_TEXGRAD's rewrite of it
+    const char *one[1];
+    const char *const *str = string;
+    const int *len = length;
+    int cnt = count;
+    if (over) { one[0] = over; str = one; len = NULL; cnt = 1; }
+    char *tg = g_texgrad ? texgrad_source(shader, cnt, str, len, h0) : NULL;
+    if (tg) { one[0] = tg; str = one; len = NULL; cnt = 1; }
+    if (g_progcache) pc_note_source(shader, tg ? fnv64(str, len, cnt) : h0);
+    r_ShaderSource(shader, cnt, str, len);
+    free(tg);
+    free(over);
 }
 
 // UA_GL_PROGLOG: the time of each compile, link and binary load
@@ -792,6 +847,7 @@ void glhooks_progcache_report(const char *when)
 void glhooks_first_frame(void)
 {
     glhooks_progcache_report("first frame");
+    glhooks_texgrad_report("at the first frame");
     if (g_proglog) proglog_first_frame();
     const char *e = getenv("UA_SWAP_INTERVAL");
     if (!r_SwapInterval || !e || !*e) return;
@@ -896,6 +952,20 @@ const so_shim *glhooks_table(void)
             g_shims[k++] = (so_shim){ "glProgramBinary", (void *)w_ProgramBinary };
         if ((r_GetProgramBinary = (get_prog_binary_fn)gl_real(L, A, "glGetProgramBinary")))
             g_shims[k++] = (so_shim){ "glGetProgramBinary", (void *)w_GetProgramBinary };
+    }
+    g_texgrad = texgrad_on();      // UA_GL_TEXGRAD (gltexgrad.c)
+    if (g_texgrad) {
+        if (!r_ShaderSource) r_ShaderSource = (shader_source_fn)gl_real(L, A, "glShaderSource");
+        r_tg_GetShaderiv = (tg_shaderiv_fn)gl_real(L, A, "glGetShaderiv");
+        if (!r_ShaderSource || !r_tg_GetShaderiv) {
+            fprintf(stderr, "[gl] UA_GL_TEXGRAD: the driver lacks glShaderSource or glGetShaderiv: off\n");
+            g_texgrad = 0;
+        } else {
+            if (!has_shim(g_shims, k, "glShaderSource")) g_shims[k++] = (so_shim){ "glShaderSource", (void *)w_ShaderSource };
+            const char *e = getenv("UA_GL_TEXGRAD");
+            fprintf(stderr, "[gl] UA_GL_TEXGRAD (%s): fragment shaders' texture() reads of 2D samplers at an input coordinate "
+                    "given explicit gradients (textureGrad)\n", e && *e && strcmp(e, "auto") ? e : "auto: PowerVR's kernel driver, pvrsrvkm");
+        }
     }
     const char *hc = getenv("UA_HITCH_CAUSES");
     if (!(hc && !strcmp(hc, "0"))) {
