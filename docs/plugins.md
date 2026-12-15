@@ -369,8 +369,11 @@ output hook directly. Nothing of Audiokinetic's code or data is in it.
   at once with a playing ID for every event the banks have (as Wwise does, also when it ends up
   playing nothing: its end comes through the callback), 0 for an unknown one. When no output reads
   the mix for 0.5 s (none open), `RenderAudio` advances it silently, so events still end.
-- **Not in step 1**: effects (inserts, aux sends), HDR, 3D positioning, attenuation and panning,
-  LPF / HPF, transition segments and beat-synced transitions, crossfades between a continuous
+- **Distance attenuation**: a 3D sound the game places gets its attenuation's volume curve at the
+  distance from its game object (`SetObjectPosition`) to the nearest default listener
+  (`SetDefaultListeners`), every mix block ([wwise-player.md](wwise-player.md#attenuation)).
+- **Not in step 1**: effects (inserts, aux sends), HDR, 3D panning, the attenuations' other curves
+  (aux sends, filters, spread) and cones, LPF / HPF, transition segments and beat-synced transitions, crossfades between a continuous
   container's children, per-object sequence positions (they are global), RTPC values per game object
   or playing ID (every value is global), switch groups driven by RTPCs, clip automation, ducking.
 

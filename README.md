@@ -88,7 +88,8 @@ Saves and settings are in `ports/mygame/data/`. The log of the last run is `port
   uses FMOD are silent unless the porter supplies FMOD's ARM library of the game's version. A Wwise
   game's sound plays through ua_host's own Wwise player (wwplay) from banks the setup converts
   (Wwise 2017.2's bank format so far; Enter the Gungeon's music and sounds in the emulated rig);
-  3D attenuation, panning and Wwise's effects are not in yet.
+  3D sounds fade with distance (their attenuation's volume curve); panning and Wwise's effects are
+  not in yet.
 - **Copying big files to the card while you play** makes games stutter.
 
 ### Getting help and reporting a bug
@@ -196,7 +197,8 @@ Most impact for the most games first:
 7. **Native plugins.** FMOD needs ARM libraries of the game's exact version, supplied by the porter
    (FMOD needs an account to download). Wwise games play through ua_host's own Wwise player
    (wwplay) from the banks the setup converts: banks of Wwise 2017.2's format only so far, music
-   checked in the emulated rig (not on a handheld yet), no 3D attenuation, panning or effects.
+   checked in the emulated rig (not on a handheld yet), 3D sounds' distance attenuation but no
+   panning or effects.
    Other x86-only plugins fail; Burst code falls
    back to its slower managed version. An old Steamworks.NET (through CSteamworks) calls entry
    points the Steam stub does not have (a 2017.2 game stops there).

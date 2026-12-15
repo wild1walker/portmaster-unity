@@ -17,9 +17,11 @@
 // next segment's entry cue meets the current one's exit cue; a change of the switch's choice takes
 // effect at the exit cue, or at once when the transition rule syncs immediately or to a grid, bar
 // or beat (not followed), with the rule's fades; the end-of-event callbacks (host->event_done); the
-// media's markers (AK_Marker through host->event_callback) for events posted with that flag.
-// Not: effects, HDR, 3D positioning and panning, filters, transition segments, beat-synced
-// transitions, crossfades between a continuous container's children.
+// media's markers (AK_Marker through host->event_callback) for events posted with that flag;
+// distance attenuation: a 3D sound placed by the game takes its attenuation's volume curve at the
+// distance from its game object (SetObjectPosition) to the nearest default listener.
+// Not: effects, HDR, 3D panning (and cones, spread, multiple positions, 3D paths), filters,
+// transition segments, beat-synced transitions, crossfades between a continuous container's children.
 //
 // The mixer: voices are decoded in blocks of 512 16-bit frames (IMA ADPCM by a table, PCM; Ogg
 // Vorbis by stb_vorbis), resampled to the output's rate by linear interpolation (pitch included) and
@@ -58,6 +60,7 @@
 #define MAXSEQ 128
 #define MAXMUS 16
 #define MAXPEND 64
+#define MAXLIS 8
 #define MINFADE_MS 5.0f
 
 static const ua_wwise_host *H;
@@ -254,6 +257,7 @@ typedef struct {
     int nargs; uint32_t *agroup; uint8_t *astate; int dfirst, dn; uint32_t dleaf;     // music switch
     int item, nitems, nrules; rule_t *rules;    // playlist: its item tree, g_items[item .. item + nitems)
     int nclips, subtracks; clip_t *clips;       // track
+    uint8_t pos; uint32_t att;                  // pos: its own positioning, att: 3D by the game's position (0: none)
     // at run time
     int seqpos, active, nhist, hist[4];
     float rtpc_db, rtpc_cents, extra_db;
@@ -282,6 +286,7 @@ static act_t *g_acts; static int g_nacts, g_cacts;
 static event_t *g_evs; static int g_nevs, g_cevs; static idmap g_emap;
 static bus_t *g_buses; static int g_nbuses, g_cbuses; static idmap g_bmap;
 static bind_t *g_binds; static int g_nbinds, g_cbinds;
+static bind_t *g_atts; static int g_natts, g_catts; static idmap g_amap;   // attenuations: volume over distance
 static bank_t *g_banks; static int g_nbanks, g_cbanks;
 static dec_t *g_dec; static int g_ndec, g_cdec;
 static item_t *g_items; static int g_nitems, g_citems;
@@ -297,6 +302,12 @@ typedef struct { uint32_t id; float value; } rtpcv_t;
 typedef struct { uint32_t group, from, to; float ms; } sfade_t;    // a state group's fade time (from = to = 0: its default)
 static sfade_t *g_sfade; static int g_nsfade, g_csfade;
 static rtpcv_t *g_rtpcv, *g_rtpcd; static int g_nrtpcv, g_crtpcv, g_nrtpcd, g_crtpcd;
+
+// game objects' positions (the last SetObjectPosition; one never placed is at the origin) and the
+// default listeners
+typedef struct { uint64_t id; float p[3]; } gobj_t;
+static gobj_t *g_objs; static int g_nobjs, g_cobjs;
+static uint64_t g_lis[MAXLIS]; static int g_nlis, g_lhint[MAXLIS];
 
 static sync_t *sync_find(sync_t *t, int n, uint32_t group, uint64_t obj)
 {
@@ -435,6 +446,8 @@ static void add_node(uint32_t id, const jv *o)
     n->media = jid(o, "media");
     n->bus = jid(o, "bus");
     n->parent = jid(o, "parent");
+    n->pos = jget(o, "att") != NULL;
+    n->att = jid(o, "att");
     n->vol = (float)jnum(o, "vol", 0);
     n->pitch = (float)jnum(o, "pitch", 0);
     range(o, "rand_vol", &n->rv0, &n->rv1);
@@ -526,6 +539,22 @@ static void add_node(uint32_t id, const jv *o)
         }
     }
     im_put(&g_nmap, id, g_nnodes++);
+}
+
+// a curve's points ([x, y, interpolation], ...) and scaling (o's "scaling")
+static void curve_load(bind_t *x, const jv *o, const jv *c)
+{
+    x->dbscale = !strcmp(jstr(o, "scaling"), "db");
+    x->n = c->n;
+    x->x = malloc(c->n * sizeof *x->x);
+    x->y = malloc(c->n * sizeof *x->y);
+    x->interp = malloc(c->n);
+    for (int j = 0; j < c->n; j++) {
+        const jv *pt = &c->v[j];
+        x->x[j] = pt->t == 'a' && pt->n >= 2 ? (float)pt->v[0].num : 0;
+        x->y[j] = pt->t == 'a' && pt->n >= 2 ? (float)pt->v[1].num : 0;
+        x->interp[j] = pt->t == 'a' && pt->n >= 3 ? (uint8_t)pt->v[2].num : 4;
+    }
 }
 
 static float curve_at(const bind_t *b, float x)
@@ -671,18 +700,20 @@ static void load_tables(const jv *root, const uint8_t *pak, size_t paklen, const
             x->rtpc = idkey(t->k[i]);
             x->target = jid(b, "target");
             x->pitch = (uint8_t)pitch;
-            x->dbscale = !strcmp(jstr(b, "scaling"), "db");
-            x->n = c->n;
-            x->x = malloc(c->n * sizeof *x->x);
-            x->y = malloc(c->n * sizeof *x->y);
-            x->interp = malloc(c->n);
-            for (int j = 0; j < c->n; j++) {
-                const jv *pt = &c->v[j];
-                x->x[j] = pt->t == 'a' && pt->n >= 2 ? (float)pt->v[0].num : 0;
-                x->y[j] = pt->t == 'a' && pt->n >= 2 ? (float)pt->v[1].num : 0;
-                x->interp[j] = pt->t == 'a' && pt->n >= 3 ? (uint8_t)pt->v[2].num : 4;
-            }
+            curve_load(x, b, c);
         }
+    }
+    t = jget(root, "attenuations");
+    for (int i = 0; t && t->t == 'o' && i < t->n; i++) {
+        uint32_t id = idkey(t->k[i]);
+        const jv *c = jget(&t->v[i], "curve");
+        if (im_get(&g_amap, id) >= 0 || !c || c->t != 'a' || !c->n) continue;
+        GROW(g_atts, g_natts, g_catts);
+        bind_t *x = &g_atts[g_natts];
+        memset(x, 0, sizeof *x);
+        x->rtpc = id;
+        curve_load(x, &t->v[i], c);
+        im_put(&g_amap, id, g_natts++);
     }
     jv *d = jget(root, "defaults");
     t = jget(d, "states");
@@ -762,6 +793,8 @@ typedef struct {
     uint64_t obj;
     float db, cents;                // the chain's volume and pitch, random parts included
     float gt, gc;                   // target gain (without fade), gain at the end of the last block
+    float gb, ga;                   // gt's parts: the chain's and buses' gain, the distance attenuation
+    int att, oi;                    // its attenuation (g_atts; -1 none), its game object's last g_objs index
     float fade, fade_rate;          // fade 0..1, change per frame; fading to 0 ends the voice
     int stopping, paused, loops, delay, seq, mus, clip;
     int marks;                      // its event asked for markers and the media has some
@@ -887,6 +920,38 @@ static float bus_gain(uint32_t id)
     return i >= 0 ? g_buses[i].gain : 1;
 }
 
+// a game object's g_objs index (*hint: where it was last), -1 if the game never placed it
+static int obj_find(uint64_t id, int *hint)
+{
+    if (hint && *hint >= 0 && *hint < g_nobjs && g_objs[*hint].id == id) return *hint;
+    for (int i = 0; i < g_nobjs; i++) if (g_objs[i].id == id) { if (hint) *hint = i; return i; }
+    return -1;
+}
+static const float ORIGIN[3];
+static const float *obj_pos(uint64_t id, int *hint) { int i = obj_find(id, hint); return i >= 0 ? g_objs[i].p : ORIGIN; }
+static void pos_set(uint64_t id, const float p[3])
+{
+    int i = obj_find(id, NULL);
+    if (i < 0) { GROW(g_objs, g_nobjs, g_cobjs); i = g_nobjs++; g_objs[i].id = id; }
+    memcpy(g_objs[i].p, p, sizeof g_objs[i].p);
+}
+static void obj_forget(uint64_t id) { int i = obj_find(id, NULL); if (i >= 0) g_objs[i] = g_objs[--g_nobjs]; }
+
+// a voice's distance attenuation: its attenuation's volume curve at the distance from its game
+// object to the nearest default listener (1 without an attenuation, or without a listener)
+static float att_gain(voice_t *v)
+{
+    if (v->att < 0 || !g_nlis) return 1;
+    const float *e = obj_pos(v->obj, &v->oi);
+    float d2 = -1;
+    for (int i = 0; i < g_nlis; i++) {
+        const float *l = obj_pos(g_lis[i], &g_lhint[i]);
+        float dx = e[0] - l[0], dy = e[1] - l[1], dz = e[2] - l[2], x = dx * dx + dy * dy + dz * dz;
+        if (d2 < 0 || x < d2) d2 = x;
+    }
+    return db2lin(curve_at(&g_atts[v->att], sqrtf(d2)));
+}
+
 static void voice_params(voice_t *v)
 {
     float db = v->db, cents = v->cents;
@@ -896,7 +961,8 @@ static void voice_params(voice_t *v)
         cents += n->rtpc_cents;
         if (n->nst) { db += state_offsets(n->st, n->nst, 0); cents += state_offsets(n->st, n->nst, 1); }
     }
-    v->gt = db2lin(db) * bus_gain(v->bus);
+    v->gb = db2lin(db) * bus_gain(v->bus);
+    v->gt = v->gb * v->ga;
     double st = (double)g_media[v->media].rate / g_rate * pow(2.0, cents / 1200.0) * 65536.0;
     v->step = st < 1 ? 1 : st > 16 * 65536.0 ? 16 * 65536 : (uint32_t)(st + 0.5);
     v->gen = g_gen;
@@ -948,16 +1014,20 @@ static voice_t *voice_new(int ni, uint32_t media, uint32_t from, long budget, co
     memset(&tmp, 0, offsetof(voice_t, buf));
     tmp.media = mi;
     tmp.node = ni;
-    int busset = 0;
+    tmp.obj = c->obj;
+    tmp.att = tmp.oi = -1;
+    int busset = 0, posset = 0;
     for (int k = ni, depth = 0; k >= 0 && depth < 64; depth++) {
         node_t *x = &g_nodes[k];
         if (tmp.nchain < MAXCHAIN) tmp.chain[tmp.nchain++] = k;
         tmp.db += x->vol + rrange(x->rv0, x->rv1);
         tmp.cents += x->pitch + rrange(x->rp0, x->rp1);
         if (!busset && x->bus) { tmp.bus = x->bus; busset = 1; }
+        if (!posset && x->pos) { tmp.att = x->att ? im_get(&g_amap, x->att) : -1; posset = 1; }   // the nearest positioning
         int p = x->parent ? im_get(&g_nmap, x->parent) : -1;
         k = p == k ? -1 : p;
     }
+    tmp.ga = att_gain(&tmp);
     for (int i = 0; i < tmp.nchain; i++) {           // limits: the oldest instance under that node goes
         node_t *x = &g_nodes[tmp.chain[i]];
         if (x->limit <= 0 || x->active < x->limit) continue;
@@ -1869,6 +1939,7 @@ static void mix_locked(float *out, int frames)
             off = v->delay; n -= off; v->delay = 0;
         }
         if (v->gen != g_gen) { voice_params(v); if (g_glide > v->glide) v->glide = g_glide; }
+        if (v->att >= 0) { v->ga = att_gain(v); v->gt = v->gb * v->ga; }    // it, or a listener, moved
         float f1 = v->fade + v->fade_rate * n, g1;
         if (f1 >= 1) { f1 = 1; if (v->fade_rate > 0) v->fade_rate = 0; }
         if (f1 < 0) f1 = 0;
@@ -1931,8 +2002,8 @@ static void mix(float *buf, int frames, int rate, int channels)
 // holds up the game's thread. Only LoadBank takes the player's lock. PostEvent answers at once: a
 // playing ID for an event the banks have (Wwise's answer too, also when it plays nothing: its end
 // comes through host->event_done), 0 for one they do not.
-enum { Q_POST, Q_STOP, Q_STOPALL, Q_RTPC, Q_STATE, Q_SWITCH, Q_UNREG, Q_EAOE, Q_TERM };
-typedef struct { uint8_t op; int32_t i; uint32_t a, b; uint64_t obj; float f; } cmd_t;
+enum { Q_POST, Q_STOP, Q_STOPALL, Q_RTPC, Q_STATE, Q_SWITCH, Q_UNREG, Q_EAOE, Q_TERM, Q_POS, Q_LIS };
+typedef struct { uint8_t op; int32_t i; uint32_t a, b; uint64_t obj; float f, y, z; } cmd_t;
 #define QN 4096
 static cmd_t g_q[QN];
 static unsigned g_qh, g_qt;             // read and write counts
@@ -1985,6 +2056,15 @@ static void do_eaoe(uint32_t ev, int action, uint64_t obj, float ms, uint32_t pi
         }
 }
 
+// a default listener added (on) or removed
+static void lis_set(uint64_t obj, int on)
+{
+    int i = 0;
+    while (i < g_nlis && g_lis[i] != obj) i++;
+    if (on && i == g_nlis && g_nlis < MAXLIS) { g_lis[g_nlis] = obj; g_lhint[g_nlis++] = -1; }
+    if (!on && i < g_nlis) { g_nlis--; g_lis[i] = g_lis[g_nlis]; g_lhint[i] = g_lhint[g_nlis]; }
+}
+
 static void run_cmd(const cmd_t *c)
 {
     switch (c->op) {
@@ -1997,12 +2077,16 @@ static void run_cmd(const cmd_t *c)
     case Q_UNREG:                               // Wwise stops what an unregistered object plays
         stop_where(m_obj, c->obj, 0, 0);
         for (int i = 0; i < g_nswitches;) if (g_switches[i].obj == c->obj) g_switches[i] = g_switches[--g_nswitches]; else i++;
+        obj_forget(c->obj);
+        lis_set(c->obj, 0);
         break;
     case Q_EAOE: do_eaoe(c->a, c->i, c->obj, c->f, c->b); break;
     case Q_TERM:
         stop_where(m_all, 0, 0, 0);
         for (int i = 0; i < g_maxv; i++) voice_free(&g_v[i]);
         break;
+    case Q_POS: pos_set(c->obj, (const float[3]){ c->f, c->y, c->z }); break;
+    case Q_LIS: if (c->i < 0) g_nlis = 0; else lis_set(c->obj, c->i); break;
     }
 }
 
@@ -2076,6 +2160,11 @@ static void b_set_rtpc(uint32_t id, float value, uint64_t obj, uint32_t playing,
 static void b_set_state(uint32_t group, uint32_t state) { push((cmd_t){ Q_STATE, 0, group, state, 0, 0 }); }
 static void b_set_switch(uint32_t group, uint32_t value, uint64_t obj) { push((cmd_t){ Q_SWITCH, 0, group, value, obj, 0 }); }
 static void b_game_object(uint64_t obj, const char *name, int registered) { (void)name; if (!registered) push((cmd_t){ Q_UNREG, 0, 0, 0, obj, 0 }); }
+static void b_set_position(uint64_t obj, const float p[3], const float front[3], const float top[3])
+{
+    (void)front; (void)top;                     // no panning: the position is all distance needs
+    push((cmd_t){ Q_POS, 0, 0, 0, obj, p[0], p[1], p[2] });
+}
 static void b_suspend(int on) { __atomic_store_n(&g_suspended, on, __ATOMIC_RELAXED); }
 static void b_term(void)
 {
@@ -2108,9 +2197,23 @@ static void b_render(void)                      // once a frame, on the game's t
 }
 
 // ExecuteActionOnEvent(event, action, [game object, [transition ms, [curve, [playing ID]]]]):
-// stop, pause or resume what that event plays
+// stop, pause or resume what that event plays. The default listeners are noted on the way to the
+// stub (which answers them): SetDefaultListeners(game object IDs, count), Add/RemoveDefaultListener.
 static int b_call(const ua_ak_call *c, ua_ak_value *ret)
 {
+    if (!strcmp(c->api, "SetDefaultListeners") && c->nargs >= 2 && (c->args[0][0] == 'p' || c->args[0][0] == 'r')) {
+        const uint64_t *l = c->a[0].p;
+        uint64_t n = l ? c->a[1].u : 0;
+        push((cmd_t){ Q_LIS, -1 });
+        for (uint64_t i = 0; i < n && i < MAXLIS; i++) push((cmd_t){ Q_LIS, 1, 0, 0, l[i] });
+        if (n) logf_("player: %llu default listener(s), the first %#llx", (unsigned long long)n, (unsigned long long)l[0]);
+        else logf_("player: no default listener (no distance attenuation)");
+        return 0;
+    }
+    if ((!strcmp(c->api, "AddDefaultListener") || !strcmp(c->api, "RemoveDefaultListener")) && c->nargs >= 1) {
+        push((cmd_t){ Q_LIS, c->api[0] == 'A', 0, 0, c->a[0].u });
+        return 0;
+    }
     if (strcmp(c->api, "ExecuteActionOnEvent") || c->nargs < 2) return 0;
     uint32_t ev = c->args[0][0] == 'z' ? (c->a[0].z && H && H->id ? H->id(c->a[0].z) : 0) : (uint32_t)c->a[0].u;
     int action = (int)c->a[1].i;
@@ -2127,7 +2230,7 @@ static const ua_wwise_backend g_backend = {
     .call = b_call, .init = b_init, .term = b_term, .render = b_render, .suspend = b_suspend,
     .load_bank = b_load_bank, .unload_bank = b_unload_bank, .post_event = b_post_event, .stop = b_stop,
     .stop_all = b_stop_all, .set_rtpc = b_set_rtpc, .set_state = b_set_state, .set_switch = b_set_switch,
-    .game_object = b_game_object, .mix = mix,
+    .game_object = b_game_object, .set_position = b_set_position, .mix = mix,
 };
 
 void wwplay_close(void)
@@ -2150,6 +2253,9 @@ void wwplay_close(void)
     g_dec = NULL; g_items = NULL; g_ikids = NULL; g_rtpcd = NULL; g_sfade = NULL;
     g_ndec = g_cdec = g_nitems = g_citems = g_nikids = g_cikids = g_nrtpcd = g_crtpcd = g_nsfade = g_csfade = 0;
     for (int i = 0; i < g_nbinds; i++) { free(g_binds[i].x); free(g_binds[i].y); free(g_binds[i].interp); }
+    for (int i = 0; i < g_natts; i++) { free(g_atts[i].x); free(g_atts[i].y); free(g_atts[i].interp); }
+    free(g_atts); free(g_objs); im_free(&g_amap);
+    g_atts = NULL; g_objs = NULL; g_natts = g_catts = g_nobjs = g_cobjs = g_nlis = 0;
     for (int i = 0; i < g_nbanks; i++) if (g_banks[i].pak) munmap((void *)g_banks[i].pak, g_banks[i].paklen);
     for (int i = 0; i < g_nmarks; i++) free(g_marks[i].label);
     free(g_marks); free(g_hits); g_marks = NULL; g_hits = NULL; g_nmarks = g_cmarks = g_nhits = g_chits = 0;

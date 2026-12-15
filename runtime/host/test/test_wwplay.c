@@ -138,7 +138,10 @@ static const char *NODES =
     "\"51\": {\"type\": \"sound\", \"parent\": \"50\", \"media\": \"6\", \"loop\": 0},"
     "\"60\": {\"type\": \"sound\", \"media\": \"5\", \"limit\": 1, \"limit_newest\": true, \"loop\": 0, \"bus\": \"500\"},"
     "\"61\": {\"type\": \"sound\", \"media\": \"30\", \"bus\": \"500\"},"
-    "\"62\": {\"type\": \"sound\", \"media\": \"31\", \"loop\": 3, \"bus\": \"500\"}";
+    "\"62\": {\"type\": \"sound\", \"media\": \"31\", \"loop\": 3, \"bus\": \"500\"},"
+    "\"63\": {\"type\": \"mixer\", \"att\": \"950\", \"bus\": \"500\", \"children\": [\"64\", \"65\"]},"
+    "\"64\": {\"type\": \"sound\", \"parent\": \"63\", \"media\": \"5\", \"loop\": 0},"
+    "\"65\": {\"type\": \"sound\", \"parent\": \"63\", \"att\": \"0\", \"media\": \"5\", \"loop\": 0}";
 
 static const char *EVENTS =
     "\"100\": [{\"action\": \"play\", \"target\": \"10\"}],"
@@ -173,6 +176,7 @@ static const char *EVENTS =
     "\"156\": [{\"action\": \"stop_all\", \"except\": [\"50\"]}],"
     "\"170\": [{\"action\": \"play\", \"target\": \"61\"}],"
     "\"171\": [{\"action\": \"play\", \"target\": \"62\"}],"
+    "\"180\": [{\"action\": \"play\", \"target\": \"64\"}], \"181\": [{\"action\": \"play\", \"target\": \"65\"}],"
     "\"157\": [{\"action\": \"set_rtpc\", \"group\": \"900\", \"amount\": 50, \"meaning\": \"absolute\"}],"
     "\"158\": [{\"action\": \"set_volume\", \"target\": \"51\", \"amount\": -6, \"meaning\": \"offset\"},"
     "  {\"action\": \"play\", \"target\": \"51\", \"delay_ms\": 50}, {\"action\": \"stop\", \"target\": \"51\", \"delay_ms\": 100}]";
@@ -221,6 +225,7 @@ static void write_bank(const char *dir, const char *data)
                "\"rtpc\": {\"900\": [{\"target\": \"510\", \"prop\": \"volume\", \"curve\": [[0, -96, 4], [50, -6.0206, 4], [100, 0, 4]]}],\n"
                "  \"901\": [{\"target\": \"503\", \"prop\": \"volume\", \"scaling\": \"db\", \"curve\": [[0, -1, 4], [100, 0, 4]]}]},\n"
                "\"defaults\": {\"states\": {\"800\": \"801\"}, \"switches\": {\"700\": \"701\"}, \"rtpc\": {\"900\": 100, \"901\": 100}, \"state_groups\": {\"810\": {\"fade_ms\": 20, \"transitions\": [[\"0\", \"811\", 30]]}}},\n"
+               "\"attenuations\": {\"950\": {\"scaling\": \"db\", \"curve\": [[0, 0, 4], [10, -0.5, 4], [20, -1, 4]]}},\n"
                "\"future_key\": {\"ignored\": [1, 2, {\"x\": \"\\u00e9\"}]}}\n", media_json, NODES, EVENTS);
     fclose(j);
 }
@@ -567,6 +572,47 @@ int main(int argc, char **argv)
         wwplay_stats st;
         wwplay_get_stats(&st);
         CHECK(st.markers == 3 + 3 + 1, "markers counted: %lu", st.markers);
+    }
+
+    // distance attenuation: a 3D sound (64: its mixer's attenuation, 0 dB at 0 m, -6 dB at 10 m, silent from
+    // 20 m) by its game object's distance to the default listener, as the objects move; beside it one with its
+    // own 2D positioning (65), as it is; without a listener, none
+    CHECK(B->set_position && B->call, "the player takes positions and calls");
+    if (B->set_position && B->call) {
+        const uint64_t lis = 0x77, em = 0x55, em2 = 0x56;
+        const float lp[3] = { 100, 0, -5 }, fw[3] = { 0, 0, 1 }, up[3] = { 0, 1, 0 };
+        float at[3] = { 100, 10, -5 };
+        const float full = 0.5f * 0.7071f;
+        B->set_position(lis, lp, fw, up);
+        B->set_position(em, at, fw, up);
+        const char *cls[2] = { "p", "u" };
+        ua_ak_value av[2] = { { .p = (void *)&lis }, { .u = 1 } }, ret;
+        ua_ak_call call = { "CSharp_SetDefaultListeners", "SetDefaultListeners", 'i', 2, cls, av };
+        CHECK(B->call(&call, &ret) == 0, "SetDefaultListeners left to the stub");
+        p = ++pid; on = B->post_event(180, em, p, 0);
+        run(0.1f);
+        CHECK(on == 1 && fabsf(mean(0, 0.02f, 0.1f) - full / 2) < 0.005f, "10 m: -6 dB: %f", mean(0, 0.02f, 0.1f));
+        at[1] = 30; B->set_position(em, at, fw, up);
+        run(0.1f);
+        CHECK(rms(0, 0.02f, 0.1f) < 1e-4f && voices() == 1, "30 m: silent, still playing: %f, %d voices", rms(0, 0.02f, 0.1f), voices());
+        at[1] = 0; B->set_position(em, at, fw, up);
+        run(0.1f);
+        CHECK(fabsf(mean(0, 0.02f, 0.1f) - full) < 0.005f, "0 m: 0 dB: %f", mean(0, 0.02f, 0.1f));
+        B->stop_all(em, 0);
+        at[1] = 30; B->set_position(em2, at, fw, up);
+        p = ++pid; on = B->post_event(181, em2, p, 0);
+        run(0.1f);
+        CHECK(fabsf(mean(0, 0.02f, 0.1f) - full) < 0.005f, "its own 2D positioning at 30 m: 0 dB: %f", mean(0, 0.02f, 0.1f));
+        B->stop_all(em2, 0);
+        at[1] = 30;
+        av[1].u = 0; B->call(&call, &ret);
+        B->set_position(em, at, fw, up);
+        p = ++pid; on = B->post_event(180, em, p, 0);
+        run(0.1f);
+        CHECK(fabsf(mean(0, 0.02f, 0.1f) - full) < 0.005f, "no listener: no attenuation at 30 m: %f", mean(0, 0.02f, 0.1f));
+        B->stop_all(em, 0);
+        run(0.05f);
+        CHECK(voices() == 0, "the attenuation test's voices stopped: %d", voices());
     }
 
     // a render as the offline tool does: the sum must not be NaN
