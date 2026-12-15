@@ -638,7 +638,7 @@ static ua_ak_value h_gameobj(const entry *e, ua_ak_value *a, const ua_ak_call *c
 }
 
 // AkTransform: Set(position, front, top as 9 floats | 3 AkVectors), SetPosition, SetOrientation;
-// SetObjectPosition(game object, transform) gives the backend the floats
+// SetObjectPosition(game object, transform | the 9 floats themselves) gives the backend the floats
 static const char *const TF[9] = { "px", "py", "pz", "fx", "fy", "fz", "tx", "ty", "tz" };
 static ua_ak_value h_transform(const entry *e, ua_ak_value *a, const ua_ak_call *c)
 {
@@ -667,10 +667,14 @@ static ua_ak_value h_setposition(const entry *e, ua_ak_value *a, const ua_ak_cal
     (void)c;
     if (!B || !B->set_position || e->n < 2) return OK;
     float f[9] = { 0 };
-    pthread_mutex_lock(&mu);
-    ak_obj *o = otab_find(a[1].p);
-    for (int k = 0; o && k < 9; k++) { ua_ak_value *v = obj_field(o, fnv32(TF[k]), 0); if (v) f[k] = v->f; }
-    pthread_mutex_unlock(&mu);
+    if (e->kind[1] == 'f') {
+        for (int k = 0; k < 9 && 1 + k < e->n; k++) f[k] = a[1 + k].f;
+    } else {
+        pthread_mutex_lock(&mu);
+        ak_obj *o = otab_find(a[1].p);
+        for (int k = 0; o && k < 9; k++) { ua_ak_value *v = obj_field(o, fnv32(TF[k]), 0); if (v) f[k] = v->f; }
+        pthread_mutex_unlock(&mu);
+    }
     B->set_position(obj_at(e, a, 0), f, f + 3, f + 6);
     return OK;
 }
