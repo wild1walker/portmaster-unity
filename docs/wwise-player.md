@@ -9,8 +9,9 @@ below; on the handheld a backend of ua_host's built-in Wwise ([plugins.md](plugi
 Step 1 (this format): events and their actions, sounds, random / sequence / switch / layer
 containers, actor-mixers, the music hierarchy (switch, playlist, segment, track), buses with their
 volumes, RTPC curves on volume and pitch, states that change volume or pitch, the game syncs'
-defaults, and the media (Wwise Vorbis as standard Ogg Vorbis, IMA ADPCM as it is). Not in it:
-effects (insert and aux), HDR, 3D positioning and attenuation, LPF / HPF, beat-synced music
+defaults, the volume over distance of 3D sounds the game places (attenuation), and the media
+(Wwise Vorbis as standard Ogg Vorbis, IMA ADPCM as it is). Not in it: effects (insert and aux),
+HDR, 3D panning (and the attenuations' cones, spread and filter curves), LPF / HPF, beat-synced music
 transitions (a music change happens at the end of the segment playing, or at once: see "Music"),
 clip automation, ducking curves. Readers ignore keys they do not know; a later format adds keys
 (and bumps `format` only for a change an old reader would misread).
@@ -81,6 +82,7 @@ whether it found the library and its codebooks.
   "events":  {"<event id>": [ACTION, ...], ...},
   "buses":   {"<bus id>": BUS, ...},
   "rtpc":    {"<rtpc id>": [CURVE, ...], ...},
+  "attenuations": {"<attenuation id>": ATTENUATION, ...},
   "defaults": {"rtpc": {"<rtpc id>": value}, "states": {"<group id>": "<state id>"},
                "switches": {"<group id>": "<switch id>"},
                "state_groups": {"<group id>": {"fade_ms": 0, "transitions": [["<from>", "<to>", ms], ...]}},
@@ -124,6 +126,7 @@ and may have:
 | `limit_newest` | false | at the limit a new instance does not play (else the oldest one stops) |
 | `pan` | none | `[left/right, front/rear]` 2D panning, -100..100 |
 | `prob` | 100 | the chance in percent that the node plays when it is picked |
+| `att` | none | set where the node has its own positioning (else its parent's applies): a 3D sound placed by the game (by its game object's position) has its attenuation's id, any other (2D, or a 3D path) `"0"` |
 
 The gain of a playing sound is the sum of `vol` over the sound and every node above it (its `parent`
 chain, to the root: containers, actor-mixers, music nodes), its states and RTPCs, plus its output
@@ -231,6 +234,18 @@ linear amount minus one (-1 silence, 0 unity, 1 +6 dB): interpolate y, then dB =
 with `"none"` y is dB (volume) or cents (pitch). The result adds to the target's `vol` / `pitch`.
 An RTPC not set by the game has its `defaults.rtpc` value (from the Init bank), else 0.
 
+### ATTENUATION
+
+`{"scaling": "db" | "none", "curve": [[x, y, interp], ...]}`: an attenuation ShareSet's volume curve
+(its "Output Bus Volume", dry): x a distance in the game's units, y as in CURVE. Its other curves
+(aux sends, filters, spread, focus), its cone and RTPCs on it are not written; one without a volume
+curve is left out. In the player a sound's positioning is the first `att` going up its chain: with
+an attenuation, every mix block the sound's volume takes the curve's value (past the last point, the
+last value: silence at -1 in `"db"`) at the distance from its game object (the last
+`SetObjectPosition`; one never placed is at the origin) to the nearest default listener
+(`SetDefaultListeners`, `Add`/`RemoveDefaultListener`; without one, no attenuation). Not followed:
+per-object listeners (`SetListeners`), multiple positions, `SetScalingFactor`, panning.
+
 ### Defaults
 
 `defaults` (the Init bank's): `rtpc` the game parameters' starting values; `state_groups` the fade
@@ -262,6 +277,7 @@ maps, decision trees, playlists, segments, clips, media) and the 16 buses match.
 
 Bank versions other than 128 (status 3: the port stays silent); RIFX (big-endian) banks; codecs
 other than Vorbis, IMA ADPCM and PCM (a media of another codec is left out with a warning); layer
-containers' crossfade curves; music stingers; clip automation; effects, attenuation, HDR, aux sends.
+containers' crossfade curves; music stingers; clip automation; effects, attenuations' curves other
+than volume (and their cones), 3D paths, HDR, aux sends.
 State and switch groups have no values before the game sets them (`defaults.states` and
 `defaults.switches` stay empty: the Init bank keeps none).
