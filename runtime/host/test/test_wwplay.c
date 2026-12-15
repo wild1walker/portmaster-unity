@@ -141,7 +141,8 @@ static const char *NODES =
     "\"62\": {\"type\": \"sound\", \"media\": \"31\", \"loop\": 3, \"bus\": \"500\"},"
     "\"63\": {\"type\": \"mixer\", \"att\": \"950\", \"bus\": \"500\", \"children\": [\"64\", \"65\"]},"
     "\"64\": {\"type\": \"sound\", \"parent\": \"63\", \"media\": \"5\", \"loop\": 0},"
-    "\"65\": {\"type\": \"sound\", \"parent\": \"63\", \"att\": \"0\", \"media\": \"5\", \"loop\": 0}";
+    "\"65\": {\"type\": \"sound\", \"parent\": \"63\", \"att\": \"0\", \"media\": \"5\", \"loop\": 0},"
+    "\"66\": {\"type\": \"sound\", \"att\": \"951\", \"bus\": \"500\", \"media\": \"5\", \"loop\": 0}";
 
 static const char *EVENTS =
     "\"100\": [{\"action\": \"play\", \"target\": \"10\"}],"
@@ -177,6 +178,7 @@ static const char *EVENTS =
     "\"170\": [{\"action\": \"play\", \"target\": \"61\"}],"
     "\"171\": [{\"action\": \"play\", \"target\": \"62\"}],"
     "\"180\": [{\"action\": \"play\", \"target\": \"64\"}], \"181\": [{\"action\": \"play\", \"target\": \"65\"}],"
+    "\"182\": [{\"action\": \"play\", \"target\": \"66\"}],"
     "\"157\": [{\"action\": \"set_rtpc\", \"group\": \"900\", \"amount\": 50, \"meaning\": \"absolute\"}],"
     "\"158\": [{\"action\": \"set_volume\", \"target\": \"51\", \"amount\": -6, \"meaning\": \"offset\"},"
     "  {\"action\": \"play\", \"target\": \"51\", \"delay_ms\": 50}, {\"action\": \"stop\", \"target\": \"51\", \"delay_ms\": 100}]";
@@ -225,7 +227,9 @@ static void write_bank(const char *dir, const char *data)
                "\"rtpc\": {\"900\": [{\"target\": \"510\", \"prop\": \"volume\", \"curve\": [[0, -96, 4], [50, -6.0206, 4], [100, 0, 4]]}],\n"
                "  \"901\": [{\"target\": \"503\", \"prop\": \"volume\", \"scaling\": \"db\", \"curve\": [[0, -1, 4], [100, 0, 4]]}]},\n"
                "\"defaults\": {\"states\": {\"800\": \"801\"}, \"switches\": {\"700\": \"701\"}, \"rtpc\": {\"900\": 100, \"901\": 100}, \"state_groups\": {\"810\": {\"fade_ms\": 20, \"transitions\": [[\"0\", \"811\", 30]]}}},\n"
-               "\"attenuations\": {\"950\": {\"scaling\": \"db\", \"curve\": [[0, 0, 4], [10, -0.5, 4], [20, -1, 4]]}},\n"
+               "\"attenuations\": {\"950\": {\"scaling\": \"db\", \"curve\": [[0, 0, 4], [10, -0.5, 4], [20, -1, 4]]},\n"
+               "  \"951\": {\"scaling\": \"db\", \"curve\": [[0, 0, 0], [10, -0.8, 1], [20, 0, 2], [30, -0.8, 3], [40, 0, 4], [50, -0.8, 5],\n"
+               "    [60, 0, 6], [70, -0.8, 7], [80, 0, 8], [90, -0.8, 9], [100, 0.25, 4]]}},\n"
                "\"future_key\": {\"ignored\": [1, 2, {\"x\": \"\\u00e9\"}]}}\n", media_json, NODES, EVENTS);
     fclose(j);
 }
@@ -603,6 +607,20 @@ int main(int argc, char **argv)
         p = ++pid; on = B->post_event(181, em2, p, 0);
         run(0.1f);
         CHECK(fabsf(mean(0, 0.02f, 0.1f) - full) < 0.005f, "its own 2D positioning at 30 m: 0 dB: %f", mean(0, 0.02f, 0.1f));
+        B->stop_all(em2, 0);
+        // a curve's shapes: its ten segments of 10 m are AkCurveInterpolation's ten, from 0 dB to a fifth and
+        // back, each at 0.3 and 0.8 of its way (Wwise 2017.2's own values); a step ends at its next point,
+        // and above 0 the dB scale mirrors the one below (0.25: up by what -0.25 goes down)
+        static const float way[9][2] = { { .6570f, .9920f }, { .4540f, .9511f }, { .4050f, .8800f }, { .4045f, .7061f }, { .3f, .8f },
+                                         { .2056f, .9048f }, { .1950f, .7200f }, { .1090f, .6910f }, { .0270f, .5120f } };
+        p = ++pid; on = B->post_event(182, em2, p, 0);
+        for (int i = 0; i < 23; i++) {
+            float w = i < 18 ? way[i / 2][i & 1] : 0, want = i < 18 ? (i / 2 & 1 ? 0.2f + 0.8f * w : 1 - 0.8f * w) : i < 21 ? 0.2f : 1 / 0.75f;
+            at[1] = i < 20 ? 10 * (i / 2) + (i & 1 ? 8 : 3) : (float[]){ 99.99f, 100, 120 }[i - 20];
+            B->set_position(em2, at, fw, up);
+            run(0.1f);
+            CHECK(fabsf(mean(0, 0.02f, 0.1f) - full * want) < 0.002f, "curve shapes at %g m: %f, not %f", at[1], mean(0, 0.02f, 0.1f), full * want);
+        }
         B->stop_all(em2, 0);
         at[1] = 30;
         av[1].u = 0; B->call(&call, &ret);

@@ -228,10 +228,26 @@ Volume summed; a sound's gain adds its bus's `vol` and every parent bus's to the
 
 `{"target": "<node or bus id>", "prop": "volume" | "pitch", "scaling": "none" | "db",
 "curve": [[x, y, interp], ...]}`: the RTPC's value x (clamped to the first / last point) gives y by
-the segment's interpolation (the left point's `interp`, AkCurveInterpolation: 4 linear, 9 constant
-(the left y), others Wwise's fade shapes; linear is a good stand-in for them). With `"db"` y is a
-linear amount minus one (-1 silence, 0 unity, 1 +6 dB): interpolate y, then dB = 20 log10(y + 1);
-with `"none"` y is dB (volume) or cents (pitch). The result adds to the target's `vol` / `pitch`.
+the segment's interpolation: the left point's `interp` (AkCurveInterpolation), with t the way from the
+left point to the right one (0..1), y = left + (right - left) * shape(t):
+
+| `interp` | shape(t) |
+|---|---|
+| 0 Log3 | 1 - (1 - t)^3 |
+| 1 Sine | sin(pi t / 2) |
+| 2 Log1 | t (3 - t) / 2 |
+| 3 InvSCurve | sin(pi t) / 2 up to t = 0.5, then 1 - sin(pi t) / 2 |
+| 4 Linear | t |
+| 5 SCurve | (1 - cos(pi t)) / 2 |
+| 6 Exp1 | t (t + 1) / 2 |
+| 7 SineRecip | 1 - cos(pi t / 2) |
+| 8 Exp3 | t^3 |
+| 9 Constant | 0 (the left y; at the right point's own x, the right y) |
+
+These are what Wwise 2017.2's own library gives for each (within 0.0007 for SCurve, 0.00001 for the
+others). With `"db"` the interpolated y is a linear amount: below 0, -1 silence and 0 unity, dB =
+20 log10(1 + y); above 0 the mirror of it, dB = -20 log10(1 - y) (0.5 is +6 dB); with `"none"` y is
+dB (volume) or cents (pitch). The result adds to the target's `vol` / `pitch`.
 An RTPC not set by the game has its `defaults.rtpc` value (from the Init bank), else 0.
 
 ### ATTENUATION

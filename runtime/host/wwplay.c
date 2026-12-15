@@ -557,18 +557,40 @@ static void curve_load(bind_t *x, const jv *o, const jv *c)
     }
 }
 
+// how far along y is at t (0..1) of a segment: AkCurveInterpolation's shapes as Wwise 2017.2 draws them
+static float curve_shape(uint8_t interp, float t)
+{
+    const float pi = 3.14159265f;
+    switch (interp) {
+    case 0: return 1 - (1 - t) * (1 - t) * (1 - t);             // Log3
+    case 1: return sinf(pi / 2 * t);                            // Sine
+    case 2: return t * (3 - t) / 2;                             // Log1
+    case 3: return t <= 0.5f ? sinf(pi * t) / 2 : 1 - sinf(pi * t) / 2;     // InvSCurve
+    case 5: return (1 - cosf(pi * t)) / 2;                      // SCurve
+    case 6: return t * (t + 1) / 2;                             // Exp1
+    case 7: return 1 - cosf(pi / 2 * t);                        // SineRecip
+    case 8: return t * t * t;                                   // Exp3
+    case 9: return 0;                                           // Constant: the left point's y
+    default: return t;                                          // Linear
+    }
+}
+
+// a curve's y at x: the first / last point's outside them; a point starts the segment to its right
 static float curve_at(const bind_t *b, float x)
 {
     float y = b->y[b->n - 1];
     if (x <= b->x[0]) y = b->y[0];
     else
         for (int i = 1; i < b->n; i++)
-            if (x <= b->x[i]) {
-                float dx = b->x[i] - b->x[i - 1];
-                y = b->interp[i - 1] == 9 || dx <= 0 ? b->y[i - 1] : b->y[i - 1] + (b->y[i] - b->y[i - 1]) * (x - b->x[i - 1]) / dx;
+            if (x < b->x[i]) {
+                float t = (x - b->x[i - 1]) / (b->x[i] - b->x[i - 1]);
+                y = b->y[i - 1] + (b->y[i] - b->y[i - 1]) * curve_shape(b->interp[i - 1], t);
                 break;
             }
-    if (b->dbscale) y = y <= -1 ? -96 : 20 * log10f(y + 1);
+    if (b->dbscale) {                           // -1 silence, 0 unity; above 0 the mirror of below
+        float m = 1 - fabsf(y), db = m > 0 ? fmaxf(20 * log10f(m), -96) : -96;
+        y = y < 0 ? db : -db;
+    }
     return y;
 }
 
