@@ -197,6 +197,7 @@ static const char *const WWISE_FNS =
     "fn AkSoundEngine CSharp_delete_AkTransform v p\n"
     "fn AkSoundEngine CSharp_AkTransform_Set__SWIG_1 v p,f,f,f,f,f,f,f,f,f\n"
     "fn AkSoundEngine CSharp_SetObjectPosition i l,p\n"
+    "fn AkSoundEngine CSharp_SetObjectPosition__SWIG_1 i l,f,f,f,f,f,f,f,f,f\n"
     "fn AkSoundEngine CSharp_RenderAudio__SWIG_1 i -\n"
     "fn AkSoundEngine CSharp_GetBufferTick u -\n"
     "fn AkSoundEngine CSharp_AkExternalSourceInfo_szFile_set v p,z\n"
@@ -292,6 +293,10 @@ static int test_wwise(const char *root, const char *backend)
         CHECK(bank && !strcmp(bank, "Init.bnk"), "the backend loaded the bank by name: %s", bank ? bank : "?");
         CHECK(rt && *rt == 0.25f, "the backend got the RTPC");
         CHECK(pos && pos[0] == 1 && pos[1] == 2 && pos[2] == 3, "the backend got the position");
+        int (*pos9)(uint64_t, float, float, float, float, float, float, float, float, float) =
+            (int (*)(uint64_t, float, float, float, float, float, float, float, float, float))wsym("CSharp_SetObjectPosition__SWIG_1");
+        CHECK(pos9 && pos9(go, 4, 5, 6, 0, 0, 1, 0, 1, 0) == 1 && pos && pos[0] == 4 && pos[1] == 5 && pos[2] == 6,
+              "the backend got the position given as 9 floats: %g %g %g", pos ? pos[0] : -1, pos ? pos[1] : -1, pos ? pos[2] : -1);
         CHECK(o[28] == 0 && o[33] == 42, "no end of event while it plays; the backend answered GetBufferTick: %llu", (unsigned long long)o[33]);
         // a marker the backend played (the event was posted with AK_EndOfEvent | AK_Marker), then its end
         if (marker) marker(7, 4800, "end");

@@ -234,6 +234,7 @@ fn bank(
     let mut nodes = Map::new();
     let mut buses = Map::new();
     let mut events = Map::new();
+    let mut attenuations = Map::new();
     let mut streamed = BTreeSet::new();
     for (_, i, o) in &ok {
         if let Some(v) = node(*i, o, &mut cx, &mut streamed) {
@@ -273,6 +274,16 @@ fn bank(
                     }
                 }
                 events.insert(i.to_string(), Value::Array(v));
+            }
+            Obj::Attenuation {
+                volume: Some((scaling, points)),
+            } => {
+                if let Some(s) = scaling_name(*scaling) {
+                    attenuations.insert(
+                        i.to_string(),
+                        json!({"scaling": s, "curve": curve_json(points)}),
+                    );
+                }
             }
             _ => {}
         }
@@ -430,6 +441,9 @@ fn bank(
     doc.insert("events".into(), Value::Object(events));
     doc.insert("buses".into(), Value::Object(buses));
     doc.insert("rtpc".into(), Value::Object(std::mem::take(&mut cx.rtpc)));
+    if !attenuations.is_empty() {
+        doc.insert("attenuations".into(), Value::Object(attenuations));
+    }
     let mut defaults = Map::new();
     if !b.stmg.is_empty() {
         match bnk::globals(&b.stmg) {
@@ -500,6 +514,23 @@ fn state_props(groups: &[hirc::StateGroup], cx: &Ctx) -> Option<Value> {
     (!out.is_empty()).then_some(Value::Object(out))
 }
 
+/// A curve's points as [x, y, interpolation].
+fn curve_json(points: &[(f32, f32, u32)]) -> Vec<Value> {
+    points
+        .iter()
+        .map(|&(x, y, i)| json!([num(x as f64), num(y as f64), i]))
+        .collect()
+}
+
+/// A curve's scaling the player reads (log / frequency scalings are the filters': not read).
+fn scaling_name(s: u8) -> Option<&'static str> {
+    match s {
+        0 => Some("none"),
+        2 => Some("db"),
+        _ => None,
+    }
+}
+
 fn add_rtpcs(rtpc: &mut Map<String, Value>, target: u32, list: &[hirc::Rtpc]) {
     for r in list {
         let p = match (r.kind, r.param) {
@@ -507,26 +538,22 @@ fn add_rtpcs(rtpc: &mut Map<String, Value>, target: u32, list: &[hirc::Rtpc]) {
             (0, 2) => "pitch",
             _ => continue,
         };
-        let curve: Vec<Value> = r
-            .points
-            .iter()
-            .map(|&(x, y, i)| json!([num(x as f64), num(y as f64), i]))
-            .collect();
-        let scaling = match r.scaling {
-            0 => "none",
-            2 => "db",
-            _ => continue, // (log / frequency scalings: filters, not step 1)
+        let Some(scaling) = scaling_name(r.scaling) else {
+            continue;
         };
         let e = rtpc.entry(r.id.to_string()).or_insert_with(|| json!([]));
-        e.as_array_mut()
-            .unwrap()
-            .push(json!({"target": id(target), "prop": p, "scaling": scaling, "curve": curve}));
+        e.as_array_mut().unwrap().push(
+            json!({"target": id(target), "prop": p, "scaling": scaling, "curve": curve_json(&r.points)}),
+        );
     }
 }
 
 fn base_json(m: &mut Map<String, Value>, nid: u32, b: &Base, cx: &mut Ctx) {
     if b.parent != 0 {
         m.insert("parent".into(), id(b.parent));
+    }
+    if let Some(a) = b.att {
+        m.insert("att".into(), id(a));
     }
     let p = &b.props;
     put(

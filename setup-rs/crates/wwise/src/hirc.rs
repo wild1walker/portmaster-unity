@@ -1,5 +1,5 @@
 //! The HIRC chunk of a bank of version 128 (Wwise 2017.2): the objects step 1 plays (sounds,
-//! containers, actor-mixers, buses, events and actions, states, the music hierarchy), read field
+//! containers, actor-mixers, buses, events and actions, states, the music hierarchy, attenuations), read field
 //! by field. Each object's size is in its header, so an object of another type is skipped, and one
 //! that does not read to exactly its size is an error (a layout this reader has wrong).
 use crate::rd::{Rd, Result};
@@ -150,12 +150,20 @@ fn state_chunk(r: &mut Rd) -> Result<Vec<StateGroup>> {
     Ok(v)
 }
 
-fn positioning(r: &mut Rd) -> Result<()> {
+/// PositioningParams: None if the node takes its parent's positioning; else the attenuation of a
+/// 3D sound placed by the game (its emitter's position), 0 for any other (2D, or a 3D path).
+fn positioning(r: &mut Rd) -> Result<Option<u32>> {
     let bits = r.u8()?;
-    if bits & 1 != 0 && (bits >> 4) & 1 != 0 {
+    if bits & 1 == 0 {
+        return Ok(None);
+    }
+    let mut att = 0;
+    if (bits >> 4) & 1 != 0 {
         let bits3d = r.u8()?;
-        r.u32()?; // attenuation
-        if (bits3d >> 6) & 1 != 1 {
+        let a = r.u32()?;
+        if (bits3d >> 6) & 1 == 1 {
+            att = a; // game-defined
+        } else {
             // an automated 3D path
             r.u8()?; // path mode
             r.i32()?; // transition time
@@ -167,7 +175,7 @@ fn positioning(r: &mut Rd) -> Result<()> {
             r.skip(ni * 8 + ni * 12)?;
         }
     }
-    Ok(())
+    Ok(Some(att))
 }
 
 fn aux(r: &mut Rd) -> Result<()> {
@@ -199,6 +207,8 @@ pub struct Base {
     pub kill_newest: bool,
     pub states: Vec<StateGroup>,
     pub rtpcs: Vec<Rtpc>,
+    /// its own positioning (None: its parent's), as `positioning` reads it
+    pub att: Option<u32>,
 }
 
 fn base(r: &mut Rd) -> Result<Base> {
@@ -208,7 +218,7 @@ fn base(r: &mut Rd) -> Result<Base> {
     let parent = r.u32()?;
     r.u8()?; // priority bits
     let props = props(r, true)?;
-    positioning(r)?;
+    let att = positioning(r)?;
     aux(r)?;
     // AdvSettingsParams
     let kill_newest = r.u8()? & 1 != 0;
@@ -226,6 +236,7 @@ fn base(r: &mut Rd) -> Result<Base> {
         kill_newest,
         states,
         rtpcs,
+        att,
     })
 }
 
@@ -511,6 +522,11 @@ pub enum Obj {
         rules: Vec<Rule>,
         items: Option<Item>,
     },
+    /// An attenuation ShareSet: the curves over distance, the volume one (dry, to the output bus)
+    /// first if it has one; each (scaling, points)
+    Attenuation {
+        volume: Option<(u8, Vec<(f32, f32, u32)>)>,
+    },
     Other,
 }
 
@@ -529,7 +545,35 @@ pub mod ty {
     pub const TRACK: u8 = 11;
     pub const MUSIC_SWITCH: u8 = 12;
     pub const PLAYLIST: u8 = 13;
+    pub const ATTENUATION: u8 = 14;
     pub const AUX_BUS: u8 = 18;
+}
+
+/// AttenuationInitialValues: a cone, the curve each of the 7 uses takes (dry volume, wet game,
+/// wet user, low pass, high pass, spread, focus; -1 none), the curves, RTPCs on them.
+fn attenuation(r: &mut Rd) -> Result<Obj> {
+    if r.u8()? & 1 != 0 {
+        r.skip(5 * 4)?; // cone: inside and outside angles, outside volume, low and high pass
+    }
+    let uses = r.take(7)?.to_vec();
+    let n = r.u8()?;
+    let mut curves = Vec::new();
+    for _ in 0..n {
+        let scaling = r.u8()?;
+        let np = r.u16()?;
+        curves.push((scaling, points(r, np as u32)?));
+    }
+    rtpcs(r)?;
+    let volume = match uses[0] as i8 {
+        u if u >= 0 => Some(
+            curves
+                .get(u as usize)
+                .cloned()
+                .ok_or("a curve use past the curves")?,
+        ),
+        _ => None,
+    };
+    Ok(Obj::Attenuation { volume })
 }
 
 fn action(r: &mut Rd) -> Result<Obj> {
@@ -786,6 +830,7 @@ pub fn parse(t: u8, body: &[u8]) -> Result<Obj> {
             Obj::Layer { base, children }
         }
         ty::BUS | ty::AUX_BUS => bus(r)?,
+        ty::ATTENUATION => attenuation(r)?,
         ty::SEGMENT => {
             let (base, children, _) = music(r, false)?;
             let duration = r.f64()?;
