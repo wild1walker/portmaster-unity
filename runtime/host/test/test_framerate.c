@@ -5,9 +5,12 @@
 
 static int64_t video_latch_us;      // the media core's last latched picture, as the test sets it
 int64_t um_surface_last_latch_us(void) { return video_latch_us; }
+static double last_press_s;          // input.c's last press, as the test sets it
+double input_last_press_s(void) { return last_press_s; }
 static int64_t now_us(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (int64_t)t.tv_sec * 1000000 + t.tv_nsec / 1000; }
 
 #include <assert.h>
+#include <unistd.h>
 
 static int unity_target = -1, unity_vsync = 1, registered;
 static void u_set_target(int v) { unity_target = v; }
@@ -117,6 +120,39 @@ int main(void)
     video_latch_us = now_us();
     framerate_frame(NULL);
     assert(unity_target == 45);
+
+    // UA_IDLE_FPS: no press for <s> seconds -> at most <fps>; a press gives the rate back; videos never capped
+    setenv("UA_IDLE_FPS", "20:0.2", 1);
+    start(NULL, "desktop", "mono_add_internal_call", 0);
+    game_set(-1);
+    assert(unity_target == 60);                     // counted from the start: not idle yet
+    usleep(250000);
+    framerate_frame(NULL);
+    assert(unity_target == 20 && game_get() == -1);  // idle: capped, the game reads back what it set
+    last_press_s = now_us() / 1e6;                   // a press
+    framerate_frame(NULL);
+    assert(unity_target == 60);
+    usleep(250000);
+    framerate_frame(NULL);
+    assert(unity_target == 20);
+    video_latch_us = now_us();                       // a cinematic nobody presses through
+    framerate_frame(NULL);
+    assert(unity_target == 60);
+    video_latch_us = 0;
+    unity_vsync = 0; game_set(15);                   // the game's own rate under the cap: kept
+    framerate_frame(NULL);
+    assert(unity_target == 15);
+    start("45", "desktop", "mono_add_internal_call", 0);   // a fixed rate is capped too
+    usleep(250000);
+    framerate_frame(NULL);
+    assert(unity_target == 20);
+    setenv("UA_IDLE_FPS", "30", 1);                  // default 60 s
+    start(NULL, "desktop", "mono_add_internal_call", 0);
+    assert(g_idle_fps == 30 && g_idle_s == 60);
+    unsetenv("UA_IDLE_FPS");
+    start(NULL, "desktop", "mono_add_internal_call", 0);
+    assert(g_idle_fps == 0);
+    last_press_s = 0;
 
     // other symbols pass through
     start(NULL, "desktop", "mono_add_internal_call", 0);
