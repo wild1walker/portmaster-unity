@@ -20,6 +20,12 @@
 // Hollow Knight paces its cinematics at the clip's own rate (30 fps): 15 pictures a second, slow
 // motion against their music, where the desktop player shows all 30. UA_VIDEO_RATE=game keeps the
 // game's rate (a 1080p clip whose decoding is the limit plays slower with more game frames).
+// UA_IDLE_FPS=<fps>[:<s>] (off by default): with no press for <s> seconds (60), at most <fps>, so a game
+// left running untouched (on a bench, in the pause menu, put down) stops drawing at full speed: on the
+// Anbernic RG SP (H700) Hollow Knight at 60 fps held the CPU at 1512 MHz and the SoC near 80 C with no one playing.
+// The next press (any pad button, the d-pad, a stick past a quarter, a key; scripted ones too) gives the
+// full rate back at the next frame; a video on the screen is never capped. Needs desktop or <n> pacing
+// (nothing is wrapped with android). The game reads back what it set, as above.
 // The default (ua_host.c): desktop for converted desktop data (any Unity version its
 // android_package.json names; games with vsync on are paced as before), android for imported
 // Android builds (pmu apk) and packages that do not name their Unity version.
@@ -49,8 +55,23 @@ static int g_game = -1, g_game_known;   // what the game set (Unity's default -1
 static int g_applied = -2;              // what Unity was given (-2: nothing yet)
 static int g_logged;
 static int g_video_rate = 1;            // UA_VIDEO_RATE: the display's rate while a video shows
+static int g_idle_fps;                  // UA_IDLE_FPS: the cap after g_idle_s seconds without a press (0: off)
+static double g_idle_s = 60, g_t_init;
+static int g_idle_on, g_idle_lines;
+
+double input_last_press_s(void) __attribute__((weak));          // input.c: CLOCK_MONOTONIC s, 0 = none yet
 
 int64_t um_surface_last_latch_us(void) __attribute__((weak));   // the media core (runtime/media)
+
+static double mono_now_s(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
+
+static int idle(void)
+{
+    if (g_idle_fps <= 0) return 0;
+    double last = input_last_press_s ? input_last_press_s() : 0;
+    if (last < g_t_init) last = g_t_init;           // no press yet: counted from the start
+    return mono_now_s() - last >= g_idle_s;
+}
 
 static int video_on_screen(void)
 {
@@ -68,18 +89,39 @@ void framerate_init(const char *default_mode, float refresh_hz)
     if (refresh_hz > 0) g_hz = (int)(refresh_hz + 0.5f);
     const char *v = getenv("UA_VIDEO_RATE");
     g_video_rate = !(v && !strcmp(v, "game"));
+    const char *ie = getenv("UA_IDLE_FPS");
+    g_idle_fps = ie && atoi(ie) > 0 ? atoi(ie) : 0;
+    const char *ic = ie ? strchr(ie, ':') : NULL;
+    g_idle_s = ic && atof(ic + 1) > 0 ? atof(ic + 1) : 60;
+    g_t_init = mono_now_s(); g_idle_on = 0;
     if (m && !strcmp(m, "desktop")) { g_mode = M_DESKTOP; g_mode_name = "desktop"; }
     else if (m && atoi(m) > 0) { g_mode = M_FIXED; g_fixed = atoi(m); g_mode_name = m; }
     else { g_mode = M_ANDROID; g_mode_name = "android"; }
     if (g_mode != M_ANDROID) fprintf(stderr, "[host] frame rate: %s (display %d Hz)\n", g_mode_name, g_hz);
+    if (g_idle_fps) fprintf(stderr, "[host] idle frame rate: %d fps after %g s without a press%s\n", g_idle_fps, g_idle_s,
+                            g_mode == M_ANDROID ? " (not with android pacing: off)" : "");
 }
 
-static int effective(void)
+static int paced(void)
 {
     if (g_mode == M_FIXED) return g_fixed;
     int vs = r_get_vsync ? r_get_vsync() : 1;
     int e = vs > 0 ? (g_hz + vs / 2) / vs : g_game > 0 ? g_game : g_hz;
     return e < g_hz && video_on_screen() ? g_hz : e;
+}
+
+static int effective(void)
+{
+    int e = paced();
+    int on = g_idle_fps && (e <= 0 || e > g_idle_fps) && idle() && !video_on_screen();
+    if (on != g_idle_on && g_idle_lines < 40)
+    {
+        g_idle_lines++;
+        fprintf(stderr, "[host] idle frame rate %s (UA_IDLE_FPS=%d after %g s)\n",
+                on ? "on" : idle() ? "off: a video on the screen" : "off: a press", g_idle_fps, g_idle_s);
+    }
+    g_idle_on = on;
+    return on ? g_idle_fps : e;
 }
 
 static void apply(void)
