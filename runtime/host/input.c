@@ -221,8 +221,64 @@ static void pad_name_check(void)
         }
 }
 
+// SDL gives normalized window coordinates. Android wants view pixels and stable pointer IDs,
+// with the index of the changing finger in the high byte of POINTER_DOWN / POINTER_UP.
+// Keep the lifting finger in the event until after delivery.
+enum { TOUCH_LIMIT = 10 };  // UP_MAX_POINTERS in up_internal.h
+static int touch_w, touch_h, fingers, ids[TOUCH_LIMIT];
+static SDL_FingerID finger_id[TOUCH_LIMIT];
+static SDL_TouchID touch_id[TOUCH_LIMIT];
+static float tx[TOUCH_LIMIT], ty[TOUCH_LIMIT];
+
+static void touch_event(const SDL_TouchFingerEvent *e)
+{
+    int i, action;
+    if (!touch_w) return;
+    if (!e) {
+        if (fingers) up_inject_touch(UP_ACTION_CANCEL, fingers, ids, tx, ty);
+        fingers = 0;
+        return;
+    }
+    for (i = 0; i < fingers; ++i)
+        if (touch_id[i] == e->touchId && finger_id[i] == e->fingerId) break;
+    if (e->type == SDL_FINGERDOWN) {
+        if (i != fingers || fingers == TOUCH_LIMIT) return;
+        unsigned used = 0;
+        for (int j = 0; j < fingers; ++j) used |= 1u << ids[j];
+        ids[i] = __builtin_ctz(~used);
+        touch_id[i] = e->touchId;
+        finger_id[i] = e->fingerId;
+        ++fingers;
+        action = i ? UP_ACTION_POINTER_DOWN | (i << 8) : UP_ACTION_DOWN;
+    } else {
+        if (i == fingers) return;
+        action = e->type == SDL_FINGERMOTION ? UP_ACTION_MOVE :
+            (fingers == 1 ? UP_ACTION_UP : UP_ACTION_POINTER_UP | (i << 8));
+    }
+    tx[i] = SDL_min(SDL_max(e->x * touch_w, 0), touch_w - 1);
+    ty[i] = SDL_min(SDL_max(e->y * touch_h, 0), touch_h - 1);
+    int result = up_inject_touch(action, fingers, ids, tx, ty);
+    if (logging() && action != UP_ACTION_MOVE)
+        fprintf(stderr, "[touch] action=%d x=%.0f y=%.0f result=%d\n", action, tx[i], ty[i], result);
+    if (e->type == SDL_FINGERUP) {
+        --fingers;
+        for (; i < fingers; ++i) {
+            ids[i] = ids[i+1]; tx[i] = tx[i+1]; ty[i] = ty[i+1];
+            touch_id[i] = touch_id[i+1]; finger_id[i] = finger_id[i+1];
+        }
+    }
+}
+
 int input_init(int width, int height)
 {
+    if (getenv("UA_TOUCH") && !strcmp(getenv("UA_TOUCH"), "1")) {
+        if (getenv("UA_POINTER") && !strcasecmp(getenv("UA_POINTER"), "touch"))
+            fprintf(stderr, "[touch] UA_POINTER=touch takes precedence over UA_TOUCH\n");
+        else {
+            touch_w = width; touch_h = height;
+            fprintf(stderr, "[touch] enabled %dx%d devices=%d\n", width, height, SDL_GetNumTouchDevices());
+        }
+    }
     // SDL drops a pad's presses (not its releases) while it has a window without the keyboard focus:
     // the pad is the game's whatever SDL thinks of the focus
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
@@ -697,6 +753,11 @@ void input_poll(void)
     {
         struct pad *p;
         switch (e.type) {
+        case SDL_FINGERDOWN:
+        case SDL_FINGERMOTION:
+        case SDL_FINGERUP:
+            if (started && !osk_typing()) touch_event(&e.tfinger);
+            break;
         case SDL_CONTROLLERDEVICEADDED: pad_open(e.cdevice.which); break;
         case SDL_CONTROLLERDEVICEREMOVED: pad_close(e.cdevice.which); break;
         case SDL_CONTROLLERBUTTONDOWN:
@@ -726,6 +787,7 @@ void input_poll(void)
             if (started && p) moved[p - pads] = 1;
             break;
         case SDL_WINDOWEVENT:
+            if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) touch_event(NULL);
             // (without the hint in input_init, SDL holds a pad's presses back while its window is without it)
             if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST || e.window.event == SDL_WINDOWEVENT_FOCUS_GAINED)
             {
@@ -750,6 +812,7 @@ void input_poll(void)
     // the soft keyboard opened or closed (the game sees a centred pad while it is open), or the
     // d-pad changed roles (UA_DPAD_SWAP): the pads' axes again
     int again = osk_tick();
+    if (fingers && osk_typing()) touch_event(NULL);
     again |= pointer_axes_changed();
     if (again)
         for (int i = 0; i < MAX_PADS; i++)
