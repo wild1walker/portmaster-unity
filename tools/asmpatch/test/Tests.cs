@@ -40,6 +40,7 @@ static partial class TestMain
             PlayMakerTests();
             PlayMakerLoadLockTests();
             HollowKnightTests();
+            StandardBloomTests();
             UnionTests();
             InlineTests();
             BlasphemousTests();

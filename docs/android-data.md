@@ -305,7 +305,8 @@ data: one warning per library the game P/Invokes (what the runtime gives it), th
 `android_data_report.json` (`plugins`), `plugins.map` in the output and zip folders (`--plugin-map`
 for the port's own entries). FMOD opens its banks with plain file I/O, so for a game that uses FMOD
 the `*.bank` files of StreamingAssets stay out of the OBB and go to `zip/assets/` beside the APK
-(`--loose-assets <glob>` for other files); ua_host gives FMOD's `jar:file://` and
+(`--loose-assets <glob>` for other files; with `--streaming-assets loose` they are only in
+`Game_Data/StreamingAssets/`, where the game's own paths then point); ua_host gives FMOD's `jar:file://` and
 `file:///android_asset/` bank paths those files.
 
 ## 6. StreamingAssets, files the game reads, saves

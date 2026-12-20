@@ -913,7 +913,8 @@ fn check_source(ctx: &mut Ctx) -> Result<(), Stop> {
     }
     ctx.loose_assets = match &ctx.args.loose_assets {
         Some(l) => l.clone(),
-        None if survey.fmod.is_some() => vec!["*.bank".into()],
+        // (loose: every bank path is in Game_Data/StreamingAssets/ already, asmpatch's streaming-assets-all)
+        None if survey.fmod.is_some() && ctx.args.streaming_assets != "loose" => vec!["*.bank".into()],
         None => Vec::new(),
     };
     ctx.plugins = Some(survey);
