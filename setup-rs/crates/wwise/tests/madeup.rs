@@ -76,6 +76,16 @@ fn base(
     }
 }
 
+/// NodeBaseParams with nothing but a parent and the positioning bytes `pos`.
+fn base_pos(b: &mut B, parent: u32, pos: &[u8]) {
+    b.u8(0).u8(0).u8(0).u32(0).u32(parent).u8(0);
+    b.u8(0).u8(0); // no props, no ranged props
+    b.bytes(pos);
+    b.u8(0); // aux: none
+    b.u8(0).u8(0).u16(0).u8(0).u8(0); // adv settings: no limit
+    b.u8(0).u8(0).u16(0); // no state props, states or RTPCs
+}
+
 fn obj(h: &mut Vec<(u8, Vec<u8>)>, t: u8, id: u32, body: B) {
     let mut v = id.to_le_bytes().to_vec();
     v.extend(body.0);
@@ -856,6 +866,94 @@ fn check_finds_what_is_missing() {
         s.problems
     );
     assert!(s.check_failures >= 3);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn positioning_and_attenuations() {
+    let d = tmp("positioning");
+    let mut h = Vec::new();
+    // attenuation 950: dry volume curve 0, wet curve 1, an RTPC; 951: a cone, dry volume curve
+    // 1 after a low-pass curve; 952: no volume curve
+    let mut b = B::default();
+    b.u8(0).bytes(&[0, 1, 0xff, 0xff, 0xff, 0xff, 0xff]).u8(2);
+    b.u8(2).u16(2).f32(0.0).f32(0.0).u32(4);
+    b.f32(10.0).f32(-1.0).u32(4);
+    b.u8(2).u16(2).f32(0.0).f32(-0.5).u32(4);
+    b.f32(10.0).f32(-1.0).u32(4);
+    b.u16(1).u32(77).u8(0).u8(2).u8(0).u32(5).u8(0).u16(2);
+    b.f32(0.0).f32(0.0).u32(4).f32(100.0).f32(1.0).u32(4);
+    obj(&mut h, 14, 950, b);
+    let mut b = B::default();
+    b.u8(1).f32(90.0).f32(180.0).f32(-6.0).f32(0.0).f32(0.0);
+    b.bytes(&[1, 0xff, 0xff, 0, 0xff, 0xff, 0xff]).u8(2);
+    b.u8(0).u16(2).f32(0.0).f32(0.0).u32(4);
+    b.f32(30.0).f32(50.0).u32(4);
+    b.u8(2).u16(3).f32(0.0).f32(0.0).u32(9);
+    b.f32(5.0).f32(0.0).u32(4);
+    b.f32(30.0).f32(-1.0).u32(4).u16(0);
+    obj(&mut h, 14, 951, b);
+    let mut b = B::default();
+    b.u8(0).bytes(&[0xff; 7]).u8(0).u16(0);
+    obj(&mut h, 14, 952, b);
+    // mixer 10: 3D, placed by the game, attenuation 950; its sounds: 11 its positioning, 12 its
+    // own 2D, 13 its own 3D with attenuation 951; mixer 20: a 3D path with attenuation 950
+    let game3d = |bits3d: u8, att: u32| {
+        let mut p = B::default();
+        p.u8(0x13).u8(bits3d).u32(att);
+        p.0
+    };
+    let mut b = B::default();
+    base_pos(&mut b, 0, &game3d(0x72, 950));
+    b.u32(3).u32(11).u32(12).u32(13);
+    obj(&mut h, 7, 10, b);
+    for (id, pos) in [(11, vec![0x00]), (12, vec![0x07]), (13, game3d(0x71, 951))] {
+        let mut b = B::default();
+        b.u32(0x0002_0001).u8(0).u32(1001).u32(0).u8(0);
+        base_pos(&mut b, 10, &pos);
+        obj(&mut h, 2, id, b);
+    }
+    let mut path = B::default();
+    path.u8(0x13).u8(0x32).u32(950).u8(0).u32(0);
+    path.u32(1).f32(1.0).f32(2.0).f32(3.0).u32(500);
+    path.u32(1).u32(0).u32(1).f32(0.0).f32(0.0).f32(0.0);
+    let mut b = B::default();
+    base_pos(&mut b, 0, &path.0);
+    b.u32(0);
+    obj(&mut h, 7, 20, b);
+    bank(
+        &d.join("banks/Pos.bnk"),
+        128,
+        77,
+        &[(1001, wem_pcm(1, 10))],
+        &h,
+        None,
+    );
+    let s = wwise::run(
+        &d.join("banks"),
+        &d.join("out"),
+        &wwise::Opts::default(),
+        &mut |_| {},
+    )
+    .unwrap();
+    assert!(s.problems.is_empty(), "{:?}", s.problems);
+    let j = load(&d.join("out/Pos.uaww.json"));
+    let n = &j["nodes"];
+    assert_eq!(n["10"]["att"], "950");
+    assert!(n["11"].get("att").is_none());
+    assert_eq!(n["12"]["att"], "0");
+    assert_eq!(n["13"]["att"], "951");
+    assert_eq!(n["20"]["att"], "0");
+    let a = &j["attenuations"];
+    assert_eq!(
+        a["950"],
+        serde_json::json!({"scaling": "db", "curve": [[0.0, 0.0, 4], [10.0, -1.0, 4]]})
+    );
+    assert_eq!(
+        a["951"],
+        serde_json::json!({"scaling": "db", "curve": [[0.0, 0.0, 9], [5.0, 0.0, 4], [30.0, -1.0, 4]]})
+    );
+    assert!(a.get("952").is_none());
     let _ = std::fs::remove_dir_all(&d);
 }
 
