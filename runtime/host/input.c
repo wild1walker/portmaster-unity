@@ -91,8 +91,8 @@ static int logging(void)
 static double mono_s(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
 // the last press (framerate.c's UA_IDLE_FPS): written on the UI thread, read on UnityMain
 static double g_last_press;
-static void pressed(void) { __atomic_store_n(&g_last_press, mono_s(), __ATOMIC_RELAXED); }
-double input_last_press_s(void) { return __atomic_load_n(&g_last_press, __ATOMIC_RELAXED); }
+static void pressed(void) { double v = mono_s(); __atomic_store(&g_last_press, &v, __ATOMIC_RELAXED); }
+double input_last_press_s(void) { double v; __atomic_load(&g_last_press, &v, __ATOMIC_RELAXED); return v; }
 // "<s> f<frames shown>": the [hitch] lines' clock (seconds from the first frame) and the frames shown so far
 static const char *stamp(void)
 {
