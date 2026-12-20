@@ -89,6 +89,10 @@ static int logging(void)
     return v;
 }
 static double mono_s(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
+// the last press (framerate.c's UA_IDLE_FPS): written on the UI thread, read on UnityMain
+static double g_last_press;
+static void pressed(void) { __atomic_store_n(&g_last_press, mono_s(), __ATOMIC_RELAXED); }
+double input_last_press_s(void) { return __atomic_load_n(&g_last_press, __ATOMIC_RELAXED); }
 // "<s> f<frames shown>": the [hitch] lines' clock (seconds from the first frame) and the frames shown so far
 static const char *stamp(void)
 {
@@ -569,7 +573,7 @@ static void script_run(void)
         if (!sp) continue;
         if (p->period <= 0 && !p->quiet)
             fprintf(stderr, "[input] script %.2f s: %s %d/%d,%d\n", t, p->down ? "down" : "up", p->key, p->hat_x, p->hat_y);
-        if (p->down) down_frame = frames_presented();
+        if (p->down) { down_frame = frames_presented(); pressed(); }
         if (p->key)
         {
             if (!take_key(p->key, p->down))
@@ -764,6 +768,7 @@ void input_poll(void)
         case SDL_CONTROLLERBUTTONUP:
         {
             int down = e.type == SDL_CONTROLLERBUTTONDOWN, key = keycode(e.cbutton.button), r = -1;
+            pressed();
             p = pad_of(e.cbutton.which);
             if (!p) stranger(e.cbutton.which);
             if (started && p)
@@ -782,6 +787,7 @@ void input_poll(void)
             break;
         }
         case SDL_CONTROLLERAXISMOTION:
+            if (e.caxis.value > 8192 || e.caxis.value < -8192) pressed();   // past a quarter: not a stick's drift
             p = pad_of(e.caxis.which);
             if (!p) stranger(e.caxis.which);
             if (started && p) moved[p - pads] = 1;
@@ -802,6 +808,7 @@ void input_poll(void)
             break;
         case SDL_KEYDOWN:
         case SDL_KEYUP:
+            pressed();
             if (started) hw_key(&e.key);
             break;
         }
