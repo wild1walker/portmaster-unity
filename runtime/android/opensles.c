@@ -448,6 +448,7 @@ static int g_paced_hi[PACED_MAX];                // the most buffers the mixer k
 static int g_pacing;
 static pthread_mutex_t g_paced_mu = PTHREAD_MUTEX_INITIALIZER;
 void android_sles_set_paced(int on) { g_pacing = on; }
+int android_sles_clocked(void) { return !g_pacing; }
 static int queued(obj *o) { pthread_mutex_lock(&o->p.lock); int n = o->p.count; pthread_mutex_unlock(&o->p.lock); return n; }
 static int playing(obj *o) { pthread_mutex_lock(&o->p.lock); int n = o->p.play_state == SL_PLAYSTATE_PLAYING; pthread_mutex_unlock(&o->p.lock); return n; }
 static void wait_queued(obj *o, int want, double ms)

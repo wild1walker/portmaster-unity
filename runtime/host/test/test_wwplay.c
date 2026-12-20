@@ -138,7 +138,11 @@ static const char *NODES =
     "\"51\": {\"type\": \"sound\", \"parent\": \"50\", \"media\": \"6\", \"loop\": 0},"
     "\"60\": {\"type\": \"sound\", \"media\": \"5\", \"limit\": 1, \"limit_newest\": true, \"loop\": 0, \"bus\": \"500\"},"
     "\"61\": {\"type\": \"sound\", \"media\": \"30\", \"bus\": \"500\"},"
-    "\"62\": {\"type\": \"sound\", \"media\": \"31\", \"loop\": 3, \"bus\": \"500\"}";
+    "\"62\": {\"type\": \"sound\", \"media\": \"31\", \"loop\": 3, \"bus\": \"500\"},"
+    "\"70\": {\"type\": \"sound\", \"media\": \"4\", \"loop\": 4, \"bus\": \"500\"},"           // 2 s each: Vorbis, ADPCM, PCM an octave up
+    "\"71\": {\"type\": \"sound\", \"media\": \"2\", \"loop\": 10, \"bus\": \"500\"},"
+    "\"72\": {\"type\": \"sound\", \"media\": \"1\", \"loop\": 40, \"pitch\": 1200, \"bus\": \"500\"},"
+    "\"73\": {\"type\": \"sound\", \"media\": \"31\", \"loop\": 39, \"bus\": \"500\"}";             // 1.975 s, a marker a pass
 
 static const char *EVENTS =
     "\"100\": [{\"action\": \"play\", \"target\": \"10\"}],"
@@ -173,6 +177,8 @@ static const char *EVENTS =
     "\"156\": [{\"action\": \"stop_all\", \"except\": [\"50\"]}],"
     "\"170\": [{\"action\": \"play\", \"target\": \"61\"}],"
     "\"171\": [{\"action\": \"play\", \"target\": \"62\"}],"
+    "\"190\": [{\"action\": \"play\", \"target\": \"70\"}], \"191\": [{\"action\": \"play\", \"target\": \"71\"}],"
+    "\"192\": [{\"action\": \"play\", \"target\": \"72\"}], \"193\": [{\"action\": \"play\", \"target\": \"73\"}],"
     "\"157\": [{\"action\": \"set_rtpc\", \"group\": \"900\", \"amount\": 50, \"meaning\": \"absolute\"}],"
     "\"158\": [{\"action\": \"set_volume\", \"target\": \"51\", \"amount\": -6, \"meaning\": \"offset\"},"
     "  {\"action\": \"play\", \"target\": \"51\", \"delay_ms\": 50}, {\"action\": \"stop\", \"target\": \"51\", \"delay_ms\": 100}]";
@@ -235,6 +241,19 @@ static void run(float secs)        // mixes secs into out[] in blocks of 480 fra
     memset(out, 0, n * 2 * sizeof *out);
     for (int i = 0; i < n; i += 480) B->mix(out + 2 * i, n - i < 480 ? n - i : 480, RATE, 2);
 }
+// an output on a clock (T): it takes a block of 480 frames every 10 ms, `burst` at a time
+static double T = 100;
+static void run_at(float *to, float secs, int burst)
+{
+    int n = (int)(secs * 100 + 0.5f);
+    for (int i = 0; i < n; i++) {
+        if (to) memset(to + 960 * i, 0, 960 * sizeof *to);
+        static float none[960];
+        wwplay_mix_at(T, to ? to + 960 * i : none, 480, RATE, 2);
+        if (i % burst == burst - 1) T += 0.01 * burst;
+    }
+}
+static double skipped(void) { wwplay_stats s; wwplay_get_stats(&s); return s.skipped_s; }
 static float rms(int ch, float t0, float t1)
 {
     int a = (int)(t0 * RATE), b = (int)(t1 * RATE);
@@ -567,6 +586,52 @@ int main(int argc, char **argv)
         wwplay_stats st;
         wwplay_get_stats(&st);
         CHECK(st.markers == 3 + 3 + 1, "markers counted: %lu", st.markers);
+    }
+
+    // an output that runs dry for 0.6 s: the sounds pass over what it lost, so they end when they would have and,
+    // once the player has seen the loss (within 0.5 s), are where they would have been (Vorbis, ADPCM and PCM,
+    // resampled; the same samples as without the gap, up to one frame of rounding). The gap is no whole number of
+    // any of the tones' periods, so a sound that went on where it stopped does not match
+    const double gap = 0.60325;
+    for (uint32_t ev = 190; ev <= 192; ev++) {
+        run_at(NULL, 0.3f, 1);
+        double s0 = skipped();
+        p = post(ev, 1, &on); run_at(big, 2.2f, 1);
+        CHECK(on == 1 && was_done(p) && skipped() == s0, "event %u: no gap, %g s skipped", ev, skipped() - s0);
+        double t0 = T;
+        p = post(ev, 1, &on); run_at(out, 0.5f, 1);
+        T += gap;
+        run_at(out + 2 * (int)((0.5 + gap) * RATE + 0.5), 0.6f, 1);      // 1.103 - 1.703 s
+        CHECK(fabs(skipped() - s0 - gap) < 0.001, "event %u: %g s lost, %g s skipped", ev, gap, skipped() - s0);
+        double best = -99;
+        for (int d = -1; d <= 1; d++) {
+            double sig = 0, err = 0;
+            for (int i = (int)(1.64 * RATE); i < (int)(1.69 * RATE); i++) { double x = big[2 * (i + d)], y = out[2 * i]; sig += x * x; err += (x - y) * (x - y); }
+            double snr = 10 * log10(sig / (err + 1e-12));
+            if (snr > best) best = snr;
+        }
+        CHECK(best > 25, "event %u: after the gap not where it would have been: %.1f dB", ev, best);
+        CHECK(!was_done(p), "event %u ended early", ev);
+        while (T < t0 + 2.05) run_at(NULL, 0.01f, 1);
+        CHECK(was_done(p) && voices() == 0, "event %u: not over 2.05 s after its start", ev);
+    }
+    // every marker still comes, those passed over too, before the event's end
+    nmk = 0;
+    { double t0 = T; p = ++pid; B->post_event(193, 1, p, 1 | 4); run_at(NULL, 0.5f, 1); T += gap; while (T < t0 + 2.05) run_at(NULL, 0.01f, 1); }
+    CHECK(nmk == 39 && done_at(p) > mk[38].order, "markers over a gap: %d of 39", nmk);
+    // nothing lost: blocks in bursts of 8, a block 15 ms late that is caught up on, a clock 0.1 % slower, a
+    // suspended engine's silence
+    {
+        double s0 = skipped();
+        p = post(190, 1, &on);
+        run_at(NULL, 0.96f, 8);
+        for (int i = 0; i < 7; i++) { run_at(NULL, 0.08f, 8); T += 0.00008; if (i == 3) T += 0.015; if (i == 4) T -= 0.015; }
+        CHECK(skipped() == s0, "nothing lost: %g s skipped", skipped() - s0);
+        B->suspend(1); run_at(NULL, 0.3f, 1); T += 3; run_at(NULL, 0.3f, 1); B->suspend(0);
+        run_at(NULL, 0.4f, 1);
+        CHECK(!was_done(p) && skipped() == s0, "suspended: %g s skipped", skipped() - s0);
+        run_at(NULL, 0.3f, 1);
+        CHECK(was_done(p), "after the suspension: not over");
     }
 
     // a render as the offline tool does: the sum must not be NaN

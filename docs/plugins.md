@@ -369,6 +369,14 @@ output hook directly. Nothing of Audiokinetic's code or data is in it.
   at once with a playing ID for every event the banks have (as Wwise does, also when it ends up
   playing nothing: its end comes through the callback), 0 for an unknown one. When no output reads
   the mix for 0.5 s (none open), `RenderAudio` advances it silently, so events still end.
+- **After a dropout**: an output that ran dry (a busy CPU, a sound server that stood still) has lost
+  time for good, but the game went on starting sounds in it. The player measures what its output lost
+  (the least lateness of its blocks in each quarter second, against the clock; 20 ms or more) and the
+  sounds pass over as much: each is where it would have been, ends when it would have, and its markers
+  all come. (Without that they all played on late: twice as many voices at once, so longer mixes and the
+  next dropout, until the scene went quiet. A 2017.4 game's storm on an RG40XX H: 0.28 s of sound a second.)
+  The packets passed over are not decoded. An output that the lockstep checker paces, `wwrender` and
+  the tests are on no clock: nothing is passed over there.
 - **Not in step 1**: effects (inserts, aux sends), HDR, 3D positioning, attenuation and panning,
   LPF / HPF, transition segments and beat-synced transitions, crossfades between a continuous
   container's children, per-object sequence positions (they are global), RTPC values per game object
@@ -385,8 +393,10 @@ with `UA_WWISE_VOICES`.
 
 **Watching it.** Every `UA_WWISE_STATS` seconds (60; 0: off) one log line: `[wwise] player, last 60 s:
 3612 events (3401 played), 5210 voices started, 41 now (peak 48, 12 dropped at the cap of 48), 1
-music, mix 2.31 % of a core, calls 0.40 %, 60.0 s mixed at 48000 Hz` (the mix's own thread CPU time
-and the game's calls into the player, per second of wall time). `UA_WWISE_CAPTURE=<file.wav>`
+music, mix 2.31 % of a core (longest block 4.2 ms), calls 0.40 %, 60.0 s mixed at 48000 Hz` (the mix's own
+thread CPU time and the game's calls into the player, per second of wall time; `, 0.6 s lost by the output`
+after a dropout). A longest block near the output's buffer (two blocks, 21 ms; `ANDROID_SLES_SAMPLES`)
+is a dropout soon. `UA_WWISE_CAPTURE=<file.wav>`
 writes the player's own mix (without the game's other sound) to a 16-bit stereo WAV for
 `UA_WWISE_CAPTURE_SECS` (120) seconds: a check without speakers.
 
@@ -406,7 +416,9 @@ stop / pause / resume, scopes and exceptions, bus and mixer volumes, states, RTP
 defaults), delayed actions, every container, the music (playlist order and loop, entry and exit
 cues, a state change at the exit cue and at once by a rule, clips looped and trimmed, a lone segment),
 `ExecuteActionOnEvent`, the voice cap, the master limiter, markers (when, in order, before the end;
-every pass of a loop; none without `AK_Marker` or past a stop); then `wwrender` renders a script of the same bank to a WAV.
+every pass of a loop; none without `AK_Marker` or past a stop), an output that ran dry (the sounds where
+they would have been, their markers, their ends; nothing lost in bursts, a late block, a suspension);
+then `wwrender` renders a script of the same bank to a WAV.
 `test_plugins wwise` with the test backend checks the stand-in's side: a marker the backend sends reaches
 the callback queue before the end of the event, with its fields; a type the game did not ask for is dropped.
 
