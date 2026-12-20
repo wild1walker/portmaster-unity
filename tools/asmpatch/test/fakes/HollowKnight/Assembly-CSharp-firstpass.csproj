@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- A stand-in for Hollow Knight's Assembly-CSharp-firstpass for the hk-post, hk-camerafade, hk-unload and hk-text tests: the engine
-       types (and Debug.Log) and the two Standard Assets effects the patch looks at, written here (no game code).
+  <!-- A stand-in for Hollow Knight's Assembly-CSharp-firstpass for the hk-post, hk-camerafade, hk-unload, hk-getitem and hk-text tests: the engine
+       types (and Debug.Log), PlayMaker's action types and the two Standard Assets effects the patch looks at, written here (no game code).
        Built by ../../../build.sh test into out/test/fakes/hk/, before Assembly-CSharp.csproj, which
        references it. -->
   <PropertyGroup>
@@ -17,5 +17,6 @@
     <Compile Include="FadeEngine.cs" />
     <Compile Include="Debug.cs" />
     <Compile Include="TextEngine.cs" />
+    <Compile Include="GetItemEngine.cs" />
   </ItemGroup>
 </Project>
