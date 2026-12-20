@@ -377,6 +377,9 @@ output hook directly. Nothing of Audiokinetic's code or data is in it.
   next dropout, until the scene went quiet. A 2017.4 game's storm on an RG40XX H: 0.28 s of sound a second.)
   The packets passed over are not decoded. An output that the lockstep checker paces, `wwrender` and
   the tests are on no clock: nothing is passed over there.
+- **Kept decoders**: 32 Ogg Vorbis decoders of ended sounds (160 - 190 KB each) wait for the same media
+  to play again. Opening one anew reads the codebooks, the work of decoding some 8000 frames: in that
+  storm, 25 sounds a second, 7.6 a second were opened anew with 8 kept, 1.2 with 32.
 - **Not in step 1**: effects (inserts, aux sends), HDR, 3D positioning, attenuation and panning,
   LPF / HPF, transition segments and beat-synced transitions, crossfades between a continuous
   container's children, per-object sequence positions (they are global), RTPC values per game object
@@ -417,8 +420,8 @@ defaults), delayed actions, every container, the music (playlist order and loop,
 cues, a state change at the exit cue and at once by a rule, clips looped and trimmed, a lone segment),
 `ExecuteActionOnEvent`, the voice cap, the master limiter, markers (when, in order, before the end;
 every pass of a loop; none without `AK_Marker` or past a stop), an output that ran dry (the sounds where
-they would have been, their markers, their ends; nothing lost in bursts, a late block, a suspension);
-then `wwrender` renders a script of the same bank to a WAV.
+they would have been, their markers, their ends; nothing lost in bursts, a late block, a suspension), the
+kept decoders; then `wwrender` renders a script of the same bank to a WAV.
 `test_plugins wwise` with the test backend checks the stand-in's side: a marker the backend sends reaches
 the callback queue before the end of the event, with its fields; a type the game did not ask for is dropped.
 

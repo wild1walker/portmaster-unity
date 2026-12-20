@@ -45,7 +45,7 @@ static int was_done(uint32_t id) { for (int i = 0; i < ndone; i++) if (done_ids[
 // ---- the made-up bank ----
 static FILE *pak;
 static long pakoff;
-static char media_json[8192];
+static char media_json[16384], more_nodes[4096], more_events[4096];
 static void add_media(int id, const char *codec, int rate, int ch, int samples, const void *data, long len, const char *extra)
 {
     while (pakoff % 16) { fputc(0, pak); pakoff++; }
@@ -206,6 +206,11 @@ static void write_bank(const char *dir, const char *data)
         if (f) fclose(f);
         CHECK(n > 1000, "no %s", p);
         add_media(4, "vorbis", 22050, 2, 11025, ogg, n, NULL);
+        for (int k = 0; k < 28; k++) {           // 28 sounds of their own media, one event each
+            add_media(40 + k, "vorbis", 22050, 2, 11025, ogg, n, NULL);
+            sprintf(more_nodes + strlen(more_nodes), ", \"%d\": {\"type\": \"sound\", \"media\": \"%d\", \"bus\": \"500\"}", 80 + k, 40 + k);
+            sprintf(more_events + strlen(more_events), ", \"%d\": [{\"action\": \"play\", \"target\": \"%d\"}]", 200 + k, 80 + k);
+        }
     }
     s = dc(4800, 0.5f); add_media(5, "pcm", 48000, 1, 4800, s, 9600, ", \"loop\": [1200, 3600]"); free(s);
     s = dc(4800, 0.5f); add_media(6, "pcm", 48000, 1, 4800, s, 9600, NULL); free(s);
@@ -222,12 +227,12 @@ static void write_bank(const char *dir, const char *data)
     snprintf(p, sizeof p, "%s/Test.uaww.json", dir);
     FILE *j = fopen(p, "w");
     fprintf(j, "{\"format\": 1, \"bank\": {\"name\": \"Test\", \"id\": \"4242\", \"bank_version\": 128},\n"
-               "\"media\": {%s},\n\"nodes\": {%s},\n\"events\": {%s},\n"
+               "\"media\": {%s},\n\"nodes\": {%s%s},\n\"events\": {%s%s},\n"
                "\"buses\": {\"500\": {\"parent\": \"510\", \"vol\": 0}, \"510\": {\"parent\": null, \"vol\": 0}, \"501\": {\"parent\": \"510\", \"vol\": -6}, \"502\": {\"parent\": null, \"vol\": 0}, \"503\": {\"vol\": 0}},\n"
                "\"rtpc\": {\"900\": [{\"target\": \"510\", \"prop\": \"volume\", \"curve\": [[0, -96, 4], [50, -6.0206, 4], [100, 0, 4]]}],\n"
                "  \"901\": [{\"target\": \"503\", \"prop\": \"volume\", \"scaling\": \"db\", \"curve\": [[0, -1, 4], [100, 0, 4]]}]},\n"
                "\"defaults\": {\"states\": {\"800\": \"801\"}, \"switches\": {\"700\": \"701\"}, \"rtpc\": {\"900\": 100, \"901\": 100}, \"state_groups\": {\"810\": {\"fade_ms\": 20, \"transitions\": [[\"0\", \"811\", 30]]}}},\n"
-               "\"future_key\": {\"ignored\": [1, 2, {\"x\": \"\\u00e9\"}]}}\n", media_json, NODES, EVENTS);
+               "\"future_key\": {\"ignored\": [1, 2, {\"x\": \"\\u00e9\"}]}}\n", media_json, NODES, more_nodes, EVENTS, more_events);
     fclose(j);
 }
 
@@ -632,6 +637,18 @@ int main(int argc, char **argv)
         CHECK(!was_done(p) && skipped() == s0, "suspended: %g s skipped", skipped() - s0);
         run_at(NULL, 0.3f, 1);
         CHECK(was_done(p), "after the suspension: not over");
+    }
+
+    // 28 different Vorbis sounds over and over: their decoders are kept, not opened again
+    {
+        wwplay_stats a, b;
+        wwplay_get_stats(&a);
+        for (uint32_t k = 0; k < 84; k++) { post(200 + k % 28, 1, &on); run(0.05f); if (k == 27) wwplay_get_stats(&b); }
+        run(0.5f);
+        CHECK(b.decoders_opened - a.decoders_opened >= 27, "28 sounds: %lu decoders opened", b.decoders_opened - a.decoders_opened);
+        wwplay_get_stats(&a);
+        CHECK(a.decoders_opened == b.decoders_opened, "the same 28 sounds again: %lu more decoders opened", a.decoders_opened - b.decoders_opened);
+        CHECK(voices() == 0, "the 28 sounds over: %d voices", voices());
     }
 
     // a render as the offline tool does: the sum must not be NaN

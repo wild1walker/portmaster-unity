@@ -1102,8 +1102,9 @@ static int dec_pcm(voice_t *v, const media_t *m, int at, int want)
 }
 
 // Ogg Vorbis decoders of ended voices, kept to play the same media again without reading its setup
-// header (codebooks) once more
-#define VPOOL 8
+// header (codebooks) once more: that is the work of decoding some 8000 frames, on the output's thread. A decoder
+// is 160 - 190 KB; a storm of 25 sounds a second opened 7.6 of them anew with 8 kept, 1.2 with 32
+#define VPOOL 32
 static struct { int media; stb_vorbis *vb; uint32_t at; } g_vpool[VPOOL];
 static uint32_t g_vpool_clock;
 
@@ -1137,7 +1138,7 @@ static int dec_vorbis(voice_t *v, const media_t *m, int at, int want)
     if (!v->vb) {
         int err = 0;
         v->vb = vpool_get(v->media);
-        if (!v->vb) v->vb = stb_vorbis_open_memory(m->p, (int)m->len, &err, NULL);
+        if (!v->vb) { v->vb = stb_vorbis_open_memory(m->p, (int)m->len, &err, NULL); g_st.decoders_opened++; }
         if (!v->vb) return -1;
         if (v->next && !stb_vorbis_seek(v->vb, v->next)) return -1;
     }
