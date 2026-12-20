@@ -85,7 +85,7 @@ own assemblies. On the Android player:
 | legacy `UnityEngine.Input`: axes and buttons | Unity's Android joystick input: the game's Input Manager axes apply, joystick buttons are numbered the way the Android player numbers them (not necessarily as the desktop build's own platform did) | usually nothing; a game whose bindings are off needs its own remapping (its settings, or a port patch) |
 | `Input.GetKey` (keyboard) | only from keyboard KeyEvents | `UA_KEYMAP` (below): pad buttons press keys |
 | mouse (`GetMouseButton*`, `mousePosition`, `OnMouse*`, UI pointer events) | Android mouse MotionEvents | pointer mode, `UA_POINTER=1` (below) |
-| touch (`Input.touches`) | Android touch MotionEvents | `UA_POINTER=touch` |
+| touch (`Input.touches`) | Android touch MotionEvents | `UA_TOUCH=1` on a touchscreen or `UA_POINTER=touch` with a pad |
 | [Rewired](https://guavaman.com/projects/rewired/) | decides its platform from the desktop build's compile-time symbols, so it looks for the desktop's input APIs (Linux: libudev) and leaves the Android pad unused | `asmpatch` `rewired-android` (via `pmu android-data --asmpatch`): Rewired runs as on Android, reading pads through Unity's input. android-data always adds the `Joy<j>Axis<a>` axes it reads (`--rewired-joysticks`). Its UI input module (`RewiredStandaloneInputModule`) needs nothing: it reads Unity's mouse and touches as Unity's own module does (below) |
 | InControl | chooses device profiles at run time from the running platform: Android profiles, matched by the pad's name (below) | `UA_PAD_NAME` that one of its Android profiles knows (`asmpatch --survey` lists them), e.g. `Microsoft X-Box 360 pad` |
 | Input System package (`Unity.InputSystem.dll`) | the engine's Android backend reports keyboards, mice and touchscreens in the package's common formats (they work as they are) and pads as Android game controllers, for which the package has layouts only in Android builds: a desktop build's copy has its own platform's (Linux: SDL) | `asmpatch` `inputsystem-android` (below): the pad is a `Gamepad`. The player setting "Active Input Handling" decides whether the legacy stack runs too |
@@ -216,6 +216,20 @@ keyboard is open (KeyEvents from a `Hardware Keyboard` device, `SOURCE_KEYBOARD`
 modifier keys' meta state): `Input.GetKey`, the Input System's `Keyboard`. Off by default, so a
 handheld whose buttons appear as keyboard keys does not press them twice. (With Mali fbdev,
 `UA_DISPLAY=fbdev`, there are no SDL key events.)
+
+## Touchscreen
+
+Set `UA_TOUCH=1` in the port's runtime environment to pass SDL finger events to the Android
+player. This is off by default. The game keeps receiving pad input. A game with a touch joystick
+can use it directly. The host does not draw a joystick or turn touches into pad buttons.
+
+SDL must expose the touchscreen and the game view must fill the window. The host maps the
+whole window to Android view pixels. It tracks up to ten contacts and cancels a gesture when
+the window loses focus or the host's on-screen keyboard opens. If the port also sets
+`UA_POINTER=touch`, the pad cursor takes precedence to keep the two gesture streams separate.
+
+Tested taps and dragging on an RG Rotate running PlorpOS with SDL Wayland. Multiple contacts
+were tested with synthetic SDL events.
 
 ## Pointer mode
 

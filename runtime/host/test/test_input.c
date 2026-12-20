@@ -28,7 +28,8 @@ unsigned long frames_presented(void) { return F; }
 double frames_t_start(void) { return 0; }
 void osk_init(int w, int h) { (void)w; (void)h; }
 int osk_tick(void) { return 0; }
-int osk_typing(void) { return 0; }
+static int typing;
+int osk_typing(void) { return typing; }
 int osk_key(int k, int d) { (void)k; (void)d; return 0; }
 void osk_axes(int s, float *v) { (void)s; (void)v; }
 void osk_hw_key(int k, int d) { (void)k; (void)d; }
@@ -63,6 +64,63 @@ int up_inject_axes(int id, int src, int n, const int *axes, const float *v)
     return 1;
 }
 
+static int touches, action, count, first, last;
+static float px, py;
+int up_inject_touch(int a, int n, const int *ids, const float *x, const float *y)
+{
+    touches++; action = a; count = n;
+    first = ids[0]; last = ids[n-1]; px = x[0]; py = y[0];
+    return 1;
+}
+
+static void finger(Uint32 type, SDL_TouchID device, SDL_FingerID id, float x, float y)
+{
+    SDL_Event e = {0};
+    e.type = type; e.tfinger.touchId = device; e.tfinger.fingerId = id;
+    e.tfinger.x = x; e.tfinger.y = y;
+    CHECK(SDL_PushEvent(&e) == 1);
+    input_poll();
+}
+
+static void touchscreen(int enabled)
+{
+    finger(SDL_FINGERDOWN, 1, 42, .5f, .25f);
+    if (!enabled) { CHECK(touches == 0); return; }
+    CHECK(touches == 1 && action == UP_ACTION_DOWN && count == 1 && first == 0);
+    CHECK(px == 320 && py == 120);
+    finger(SDL_FINGERDOWN, 1, 42, 0, 0);
+    finger(SDL_FINGERUP, 1, 99, 0, 0);
+    CHECK(touches == 1);
+    finger(SDL_FINGERDOWN, 2, 42, 0, 0);
+    CHECK(action == (UP_ACTION_POINTER_DOWN | (1 << 8)) && count == 2 && last == 1);
+    finger(SDL_FINGERMOTION, 1, 42, 1, -.1f);
+    CHECK(action == UP_ACTION_MOVE && px == 639 && py == 0);
+    finger(SDL_FINGERUP, 1, 42, 0, 0);
+    CHECK(action == UP_ACTION_POINTER_UP && count == 2 && first == 0);
+    finger(SDL_FINGERDOWN, 1, 43, 0, 0);
+    CHECK(first == 1 && last == 0);
+    finger(SDL_FINGERUP, 1, 43, 0, 0);
+    CHECK(action == (UP_ACTION_POINTER_UP | (1 << 8)));
+    finger(SDL_FINGERUP, 2, 42, 0, 0);
+    CHECK(action == UP_ACTION_UP && count == 1 && first == 1);
+    for (int i = 0; i < 11; i++) finger(SDL_FINGERDOWN, 1, i, 0, 0);
+    CHECK(count == 10 && touches == 17);
+    SDL_Event e = {0};
+    e.type = SDL_WINDOWEVENT; e.window.event = SDL_WINDOWEVENT_FOCUS_LOST;
+    CHECK(SDL_PushEvent(&e) == 1);
+    input_poll();
+    CHECK(action == UP_ACTION_CANCEL && count == 10);
+    finger(SDL_FINGERUP, 1, 0, 0, 0);
+    CHECK(touches == 18);
+    finger(SDL_FINGERDOWN, 1, 7, .5f, .5f);
+    typing = 1;
+    input_poll();
+    CHECK(action == UP_ACTION_CANCEL && count == 1);
+    finger(SDL_FINGERDOWN, 1, 8, 0, 0);
+    CHECK(touches == 20);
+    typing = 0;
+}
+
 static SDL_Joystick *J;
 static void dpad(int button, int down) { SDL_JoystickSetVirtualButton(J, button, (Uint8)down); }
 static void poll(void) { SDL_Delay(5); input_poll(); }
@@ -72,6 +130,12 @@ int main(int argc, char **argv)
 {
     int nohold = argc > 1 && !strcmp(argv[1], "nohold"), monkey = argc > 1 && !strcmp(argv[1], "monkey");
     if (monkey) { setenv("UA_INPUT_MONKEY", "7", 1); setenv("UA_INPUT_CLOCK", "frames:60", 1); }
+    int touch = argc > 1 && !strcmp(argv[1], "touch");
+    int conflict = argc > 1 && !strcmp(argv[1], "conflict");
+    if (touch || conflict) setenv("UA_TOUCH", "1", 1);
+    else unsetenv("UA_TOUCH");
+    if (conflict) setenv("UA_POINTER", "touch", 1);
+    else unsetenv("UA_POINTER");
     if (nohold) setenv("UA_DPAD_HOLD", "0", 1);
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
     if (SDL_Init(SDL_INIT_GAMECONTROLLER) != 0) { fprintf(stderr, "SDL: %s\n", SDL_GetError()); return 1; }
@@ -80,6 +144,7 @@ int main(int argc, char **argv)
     if (!J) { fprintf(stderr, "no virtual joystick: %s\n", SDL_GetError()); return 1; }
     CHECK(input_init(640, 480) == 0);
     input_started();
+    if (!monkey) touchscreen(touch);
     poll();
     if (monkey) {
         for (int i = 0; i < 1200; i++) { frame(); input_poll(); }
