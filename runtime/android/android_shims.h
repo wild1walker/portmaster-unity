@@ -47,6 +47,7 @@ extern so_shim android_mediandk_shims[]; // libmediandk.so only (AMEDIAFORMAT_KE
 // NULL stops it.
 typedef void (*android_sles_mix_fn)(float *buf, int frames, int rate, int channels);
 void android_sles_set_mix(android_sles_mix_fn fn, int rate);
+int android_sles_clocked(void);     // the outputs take the sound on a clock (not at android_sles_pace's frames)
 
 // For the loader's dlopen routing: the table for an Android-only library ("liblog.so",
 // "/system/lib/libOpenSLES.so", "libmediandk.so", ...), or NULL when we have no shim for it

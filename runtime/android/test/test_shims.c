@@ -1186,6 +1186,20 @@ static void test_opensles(const char *rawpath)
     free(raw);
 }
 
+// another sound with no player of the game's (android_sles_set_mix): its own output asks for blocks of
+// ANDROID_SLES_SAMPLES frames, as the game's players do (on SDL's dummy driver, which takes the size asked for)
+static volatile int mix_calls, mix_frames;
+static void mix_probe(float *buf, int frames, int rate, int channels) { mix_frames = frames; mix_calls++; }
+static void test_added_mix(void)
+{
+    setenv("ANDROID_SLES_SAMPLES", "1024", 1);
+    android_sles_set_mix(mix_probe, 48000);
+    wait_for(&mix_calls, 2, 5000);
+    android_sles_set_mix(NULL, 0);
+    fprintf(stderr, "opensles: the added mix: blocks of %d frames\n", mix_frames);
+    CHECK(mix_calls >= 2 && mix_frames == 1024);
+}
+
 int main(int argc, char **argv)
 {
     const char *fakeegl = argc > 1 ? argv[1] : "./libfakeegl.so";
@@ -1205,6 +1219,7 @@ int main(int argc, char **argv)
     // the output checked: SDL's disk file, else what ANDROID_SLES_CAPTURE recorded (no device: none)
     if (drv && *drv) test_opensles(!strcmp(drv, "disk") ? getenv("SDL_DISKAUDIOFILE") : getenv("ANDROID_SLES_CAPTURE"));
     else fprintf(stderr, "opensles: skipped (set SDL_AUDIODRIVER=disk SDL_DISKAUDIOFILE=... or =dummy)\n");
+    if (drv && !strcmp(drv, "dummy") && !getenv("ANDROID_SLES_OUTPUT") && !getenv("TEST_SDL_NO_DUMMY")) test_added_mix();
     fprintf(stderr, "%d checks, %d failures\n", checks, failures);
     return failures != 0;
 }

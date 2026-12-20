@@ -54,6 +54,7 @@
 #define STB_VORBIS_HEADER_ONLY
 #define STB_VORBIS_NO_STDIO
 #include "../thirdparty/stb/stb_vorbis.c"
+int wwplay_vorbis_forward(stb_vorbis *f, unsigned n);       // wwplay_vorbis.c
 
 #define DEC_N 512            // frames decoded per refill
 #define MAXCHAIN 16
@@ -825,6 +826,7 @@ typedef struct {
     int glide;                      // frames over which the gain moves to a new target (a state's fade)
     uint32_t step, frac, p, n;      // 16.16 step through buf; buf[c][0] is the frame before buf[c][1..n]
     uint32_t next, end;             // the next source frame to decode, the end of this pass
+    uint32_t skip;                  // source frames to pass over before that (skip_locked)
     stb_vorbis *vb;
     int16_t buf[2][DEC_N + 1];
 } voice_t;
@@ -856,6 +858,7 @@ static int g_rate = 48000, g_suspended;
 static uint32_t g_rng = 0x9e3779b9u;
 static float *g_scratch; static int32_t *g_acc; static int g_scap;     // the mix; its integer sums (mono, then stereo)
 static double g_last_mix_wall, g_stats_wall, g_stats_every = 60;
+static struct { double due, low, until; int rise; } g_out;      // the output's clock (out_lost)
 static wwplay_stats g_st, g_st_last;
 static wwplay_wav g_cap;
 static unsigned long g_cap_frames;
@@ -1191,8 +1194,9 @@ static int dec_pcm(voice_t *v, const media_t *m, int at, int want)
 }
 
 // Ogg Vorbis decoders of ended voices, kept to play the same media again without reading its setup
-// header (codebooks) once more
-#define VPOOL 8
+// header (codebooks) once more: that is the work of decoding some 8000 frames, on the output's thread. A decoder
+// is 160 - 190 KB; a storm of 25 sounds a second opened 7.6 of them anew with 8 kept, 1.2 with 32
+#define VPOOL 32
 static struct { int media; stb_vorbis *vb; uint32_t at; } g_vpool[VPOOL];
 static uint32_t g_vpool_clock;
 
@@ -1226,7 +1230,7 @@ static int dec_vorbis(voice_t *v, const media_t *m, int at, int want)
     if (!v->vb) {
         int err = 0;
         v->vb = vpool_get(v->media);
-        if (!v->vb) v->vb = stb_vorbis_open_memory(m->p, (int)m->len, &err, NULL);
+        if (!v->vb) { v->vb = stb_vorbis_open_memory(m->p, (int)m->len, &err, NULL); g_st.decoders_opened++; }
         if (!v->vb) return -1;
         if (v->next && !stb_vorbis_seek(v->vb, v->next)) return -1;
     }
@@ -1234,6 +1238,13 @@ static int dec_vorbis(voice_t *v, const media_t *m, int at, int want)
     int k = stb_vorbis_get_samples_short(v->vb, m->ch > 1 ? 2 : 1, o, want);
     if (k > 0) v->next += k;
     return k;
+}
+
+// n source frames on (in this pass) without their sound
+static int dec_forward(voice_t *v, uint32_t n)
+{
+    v->next += n;
+    return !v->vb || v->next >= v->end || wwplay_vorbis_forward(v->vb, n);      // at the end: a seek, if anything
 }
 
 static int dec_seek(voice_t *v, uint32_t to)
@@ -1278,6 +1289,16 @@ static int refill(voice_t *v)
             continue;
         }
         if (v->budget == 0) break;
+        if (v->skip) {
+            uint32_t n = v->skip < v->end - v->next ? v->skip : v->end - v->next, a = v->next;
+            if (v->budget > 0 && n > v->budget) n = (uint32_t)v->budget;
+            if (!dec_forward(v, n)) { g_st.decode_errors++; v->loops = 1; break; }
+            if (v->marks) marks_hit(v, m, a, a + n);
+            if (v->budget > 0) v->budget -= n;
+            v->skip -= n;
+            empty = 0;
+            continue;
+        }
         int want = DEC_N - got;
         if ((uint32_t)want > v->end - v->next) want = v->end - v->next;
         if (v->budget > 0 && want > v->budget) want = (int)v->budget;
@@ -1875,6 +1896,7 @@ static int run_action(const act_t *a, uint32_t playing, uint64_t obj, int delay)
 }
 
 // --------------------------------------------------------------------------------------- the mix
+static double g_longest;        // the longest mix call since the last line, wall seconds
 static void stats_log(double now)
 {
     wwplay_stats s = g_st, d;
@@ -1887,13 +1909,17 @@ static void stats_log(double now)
     d.mix_cpu_s = s.mix_cpu_s - g_st_last.mix_cpu_s;
     d.call_cpu_s = s.call_cpu_s - g_st_last.call_cpu_s;
     d.mixed_s = s.mixed_s - g_st_last.mixed_s;
+    d.skipped_s = s.skipped_s - g_st_last.skipped_s;
+    char skipped[48] = "";
+    if (d.skipped_s > 0) snprintf(skipped, sizeof skipped, ", %.1f s lost by the output", d.skipped_s);
     logf_("player, last %.0f s: %lu events (%lu played), %lu voices started, %d now (peak %d, %lu dropped at the cap of %d), "
-          "%d music, mix %.2f %% of a core, calls %.2f %%, %.1f s mixed at %d Hz",
+          "%d music, mix %.2f %% of a core (longest block %.1f ms), calls %.2f %%, %.1f s mixed at %d Hz%s",
           dt, d.posted, d.played, d.voices_started, g_nv, g_vpeak, d.dropped, g_maxv, s.musics,
-          100 * d.mix_cpu_s / dt, 100 * d.call_cpu_s / dt, d.mixed_s, g_rate);
+          100 * d.mix_cpu_s / dt, 1000 * g_longest, 100 * d.call_cpu_s / dt, d.mixed_s, g_rate, skipped);
     g_st_last = s;
     g_stats_wall = now;
     g_vpeak = g_nv;
+    g_longest = 0;
 }
 
 // The master's brick-wall peak limiter (Gungeon's master bus has one in Wwise; a flood of voices
@@ -1987,10 +2013,52 @@ static void mix_locked(float *out, int frames)
     if (g_lim.on) limiter(out, frames);
 }
 
-static void mix(float *buf, int frames, int rate, int channels)
+// `frames` of time pass unheard: every sound goes on to where it would be had they been played
+static void skip_locked(int frames)
+{
+    for (int i = 0; i < g_maxv; i++) {
+        voice_t *v = &g_v[i];
+        if (!v->used || v->paused) continue;
+        int n = frames - v->delay;
+        if (n <= 0) { v->delay -= frames; continue; }
+        v->delay = 0;
+        v->fade += v->fade_rate * n;
+        if (v->fade >= 1) { v->fade = 1; if (v->fade_rate > 0) v->fade_rate = 0; }
+        v->glide = v->glide > n ? v->glide - n : 0;
+        uint64_t to = v->frac + (uint64_t)v->step * n, p = v->p + (to >> 16);
+        v->frac = to & 0xffff;
+        if (p > v->n) { v->skip += (uint32_t)(p - v->n); p = v->n; }     // past what is decoded: refill passes over it
+        v->p = (uint32_t)p;
+        if (v->fade <= 0 && v->fade_rate < 0) voice_free(v);
+    }
+    g_clock += frames;
+    g_st.skipped_s += (double)frames / g_rate;
+}
+
+// How many frames the output has lost, asked before each block, at `now` on its clock. After a gap (a block that
+// came too late, then the output's start anew: some 120 ms with PipeWire's ALSA plugin) the mix would go on where it
+// stopped, its sounds that much later, while the game has run on and starts new ones at its usual pace: the voices
+// pile up, a block takes longer to mix for it, and the output runs dry again, for good. A block is due when the
+// sound before it is played; outputs take blocks in bursts, so what counts is the least lateness in a quarter of a
+// second, when their buffer was at its fullest. Under 20 ms it is the two clocks' drift.
+static int out_lost(double now)
+{
+    double late = now - g_out.due;
+    if (!g_out.due) { late = 0; g_out.due = now; g_out.low = 0; g_out.until = now + 0.25; }
+    if (late < g_out.low) g_out.low = late;
+    if (now < g_out.until) return 0;
+    double low = g_out.low;
+    g_out.due += low;
+    g_out.low = 1e9;
+    g_out.until = now + 0.25;
+    return low > 0.02 ? (int)(low * g_rate) : 0;
+}
+
+// the mix for an output on a clock, now its time (s); 0: not on one (as fast as it is asked for)
+void wwplay_mix_at(double now, float *buf, int frames, int rate, int channels)
 {
     if (frames <= 0 || channels <= 0) return;
-    double c0 = cpu_now();
+    double c0 = cpu_now(), w0 = wall_now();
     static int said;
     if (!said) { said = 1; logf_("player: the output takes the mix: %d Hz, %d channels, %d frames a buffer", rate, channels, frames); }
     pthread_mutex_lock(&L);
@@ -2001,7 +2069,16 @@ static void mix(float *buf, int frames, int rate, int channels)
         g_acc = realloc(g_acc, (size_t)g_scap * 3 * sizeof *g_acc);
     }
     float *m = g_scratch;
+    if (g_suspended) g_out.due = 0;              // the sounds wait: no time passes for them
+    int lost = now > 0 && !g_suspended ? out_lost(now) : 0;
     mix_locked(m, frames);
+    if (g_out.due) g_out.due += (double)frames / g_rate;
+    if (g_out.rise) for (int i = 0; i < frames; i++) { float g = (float)i / frames; m[2 * i] *= g; m[2 * i + 1] *= g; }
+    g_out.rise = lost > 0;
+    if (lost > 0) {                              // down over this block, on, and up over the next: no click
+        for (int i = 0; i < frames; i++) { float g = 1 - (float)i / frames; m[2 * i] *= g; m[2 * i + 1] *= g; }
+        skip_locked(lost);
+    }
     g_last_mix_wall = wall_now();
     if (g_cap.f) {
         wwplay_wav_write(&g_cap, m, frames);
@@ -2014,8 +2091,17 @@ static void mix(float *buf, int frames, int rate, int channels)
     flush_done();
     pthread_mutex_lock(&L);
     g_st.mix_cpu_s += cpu_now() - c0;
+    if (wall_now() - w0 > g_longest) g_longest = wall_now() - w0;
     g_st.mixed_s += (double)frames / g_rate;
     pthread_mutex_unlock(&L);
+}
+
+// the backend's mix: on the output's thread. An output that the host's lockstep checker paces by the game's
+// frames, or no output at all (a program without the OpenSL ES emulation), is on no clock
+extern int android_sles_clocked(void) __attribute__((weak));
+static void mix(float *buf, int frames, int rate, int channels)
+{
+    wwplay_mix_at(android_sles_clocked && android_sles_clocked() ? wall_now() : 0, buf, frames, rate, channels);
 }
 
 // ---------------------------------------------------------------------------------------- backend
@@ -2213,7 +2299,7 @@ static void b_render(void)                      // once a frame, on the game's t
     if (stalled && busy) {
         int frames = (int)((since > 0 && since < 1 ? since : 0.5) * g_rate);
         float *tmp = malloc((size_t)frames * 2 * sizeof *tmp);
-        if (tmp) { memset(tmp, 0, (size_t)frames * 2 * sizeof *tmp); mix(tmp, frames, g_rate, 2); free(tmp); }
+        if (tmp) { memset(tmp, 0, (size_t)frames * 2 * sizeof *tmp); wwplay_mix_at(0, tmp, frames, g_rate, 2); free(tmp); }
     }
     if (g_stats_every > 0 && now - g_stats_wall >= g_stats_every && !pthread_mutex_trylock(&L)) { stats_log(now); pthread_mutex_unlock(&L); }
 }
@@ -2294,6 +2380,7 @@ void wwplay_close(void)
     memset(&g_st, 0, sizeof g_st); memset(&g_st_last, 0, sizeof g_st_last);
     g_clock = 0; g_serial = 0; g_vpeak = 0; g_suspended = 0; g_last_mix_wall = 0; g_rng = 0x9e3779b9u;
     g_qh = g_qt = 0;
+    memset(&g_out, 0, sizeof g_out);
     memset(&g_lim, 0, sizeof g_lim);
     g_lim.need[0] = g_lim.need[1] = g_lim.g = 1;
     pthread_mutex_unlock(&L);

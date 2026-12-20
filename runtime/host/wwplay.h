@@ -11,11 +11,16 @@ const ua_wwise_backend *wwplay_open(const ua_wwise_host *host, const char *dir);
 void wwplay_close(void);
 
 typedef struct {
-    unsigned long posted, played, voices_started, dropped, limited, decode_errors, markers;
+    unsigned long posted, played, voices_started, dropped, limited, decode_errors, markers, decoders_opened;
     int voices, voices_peak, playing, musics;
     double mix_cpu_s, call_cpu_s, mixed_s;      // CPU seconds in mix() and in the game's calls; audio seconds mixed
+    double skipped_s;                           // audio seconds the output lost, passed over
 } wwplay_stats;
 void wwplay_get_stats(wwplay_stats *s);
+
+// the backend's mix for an output on a clock, now its time in seconds (0: not on one): what the output lost, the
+// sounds pass over
+void wwplay_mix_at(double now, float *buf, int frames, int rate, int channels);
 
 // 16-bit PCM WAV writer (the sizes are rewritten every second, so a killed program leaves a valid file)
 typedef struct { FILE *f; int rate, ch; unsigned long frames, since; } wwplay_wav;

@@ -211,6 +211,14 @@ static void mix_in(obj *o, Uint8 *stream, int len)
     }
 }
 
+// frames a block: ANDROID_SLES_SAMPLES, else 512; the output holds two
+static int block_frames(void)
+{
+    const char *e = getenv("ANDROID_SLES_SAMPLES");
+    int n = e ? atoi(e) : 0;
+    return n > 0 ? n : 512;
+}
+
 static SLresult player_realize(obj *o);
 static void Object_Destroy(SLObjectItf self);
 static obj *obj_new(enum kind k);
@@ -252,7 +260,7 @@ void android_sles_set_mix(android_sles_mix_fn fn, int rate)
     o->p.spec.freq = rate > 0 ? rate : 48000;
     o->p.spec.format = AUDIO_S16LSB;
     o->p.spec.channels = 2;
-    o->p.spec.samples = 512;
+    o->p.spec.samples = block_frames();
     o->p.frame_bytes = 4;
     o->p.pipe_fd = -1;
     o->p.play_state = SL_PLAYSTATE_STOPPED;     // no queue: silence, and the mix added
@@ -440,6 +448,7 @@ static int g_paced_hi[PACED_MAX];                // the most buffers the mixer k
 static int g_pacing;
 static pthread_mutex_t g_paced_mu = PTHREAD_MUTEX_INITIALIZER;
 void android_sles_set_paced(int on) { g_pacing = on; }
+int android_sles_clocked(void) { return !g_pacing; }
 static int queued(obj *o) { pthread_mutex_lock(&o->p.lock); int n = o->p.count; pthread_mutex_unlock(&o->p.lock); return n; }
 static int playing(obj *o) { pthread_mutex_lock(&o->p.lock); int n = o->p.play_state == SL_PLAYSTATE_PLAYING; pthread_mutex_unlock(&o->p.lock); return n; }
 static void wait_queued(obj *o, int want, double ms)
@@ -1198,9 +1207,7 @@ static SLresult pcm_to_sdl(const SLDataFormat_PCM *f, SDL_AudioSpec *spec)
     spec->freq = f->samplesPerSec / 1000;
     spec->channels = f->numChannels;
     spec->format = fmt;
-    const char *e = getenv("ANDROID_SLES_SAMPLES");
-    int samples = e ? atoi(e) : 0;
-    spec->samples = samples > 0 ? samples : 512;
+    spec->samples = block_frames();
     return SL_RESULT_SUCCESS;
 }
 
