@@ -62,19 +62,22 @@ pub fn date(s: &str) -> Option<(&str, &str, &str)> {
     }
 }
 
-/// `^\d{4}\.\d+\.\d+[abfpx]\d+$`: a Unity version.
+/// `^(\d{4}|5)\.\d+\.\d+[abfpx]\d+$`: a Unity version.
 pub fn unity_version(s: &str) -> bool {
     version_prefix(dollar(s)).is_some_and(|n| n == dollar(s).len())
 }
 
-/// The length of the Unity version `\d{4}\.\d+\.\d+[abfpx]\d+` at the start of s.
+/// The length of the Unity version `(\d{4}|5)\.\d+\.\d+[abfpx]\d+` at the start of s.
 fn version_prefix(s: &str) -> Option<usize> {
     let b = s.as_bytes();
     let digits = |i: usize| b[i.min(b.len())..].iter().take_while(|c| c.is_ascii_digit()).count();
-    if b.len() < 4 || !b[..4].iter().all(u8::is_ascii_digit) || b.get(4) != Some(&b'.') {
+    let mut i = if b.starts_with(b"5.") {
+        2
+    } else if b.len() > 4 && b[..4].iter().all(u8::is_ascii_digit) && b[4] == b'.' {
+        5
+    } else {
         return None;
-    }
-    let mut i = 5;
+    };
     let n = digits(i);
     if n == 0 || b.get(i + n) != Some(&b'.') {
         return None;

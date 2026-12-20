@@ -806,7 +806,8 @@ fn check_source(ctx: &mut Ctx) -> Result<(), Stop> {
     };
     if let Some(p) = ctx.player_unity.clone() {
         let u = ctx.unity.clone();
-        if p.line() != u.line() && !ctx.args.any_unity_version {
+        let moved = retarget::moves_line(u.line(), p.line());
+        if p.line() != u.line() && !moved && !ctx.args.any_unity_version {
             return Err(uns(format!(
                 "the data is Unity {u}, the Android player Unity {p}: use the Android player of Unity {}.{} (serialized data \
                  has no type trees: the player must read the same layouts)",
@@ -814,7 +815,7 @@ fn check_source(ctx: &mut Ctx) -> Result<(), Stop> {
             )));
         }
         if p.exact && (p.patch, p.build) != (u.patch, u.build) {
-            if ctx.args.data_version == "player" && p.line() == u.line() {
+            if ctx.args.data_version == "player" && (p.line() == u.line() || moved) {
                 let rt = p.to_string();
                 let mut ch: Vec<String> = retarget::changed_classes(&ctx.db, &u.to_string(), &rt)
                     .into_iter()

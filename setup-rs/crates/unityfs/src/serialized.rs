@@ -823,6 +823,22 @@ impl SerializedFile {
         Ok(())
     }
 
+    /// Gives an object another path id (its references elsewhere are not followed).
+    pub fn renumber(&mut self, path_id: i64, to: i64) -> Result<()> {
+        if self.index.contains_key(&to) {
+            return Err(Error::Value(format!("{}: there is an object {to} already", self.name)));
+        }
+        if self.object(path_id).is_some_and(|o| o.data.is_none()) {
+            let same = self.original_bytes(path_id)?; // (so that changed() says so)
+            self.set_raw(path_id, same)?;
+        }
+        self.obj(path_id)?;
+        let i = self.index.remove(&path_id).unwrap();
+        self.objects[i].path_id = to;
+        self.index.insert(to, i);
+        Ok(())
+    }
+
     /// Whether saving the file would change it: an object given new bytes (save_typetree,
     /// set_raw, add_object), or the target platform or Unity version set to another.
     pub fn changed(&self) -> bool {
