@@ -44,7 +44,7 @@ file port-rel/zip/mygame/setup/files/animclips.py 644 28 c7837b3225c94799
 file port-rel/zip/mygame/setup/files/notes.txt 644 12 51a5b9f695844186
 file port-rel/zip/mygame/setup/files/tweaks.json 644 14 844d9da1c11ff9a0
 file port-rel/zip/mygame/setup/hooks/game 644 14 dd39f56741878766
-file port-rel/zip/mygame/setup/patchscript 644 27146 cf077a9752d3a1bf
+file port-rel/zip/mygame/setup/patchscript 644 27270 d00f06a7f1b87ebe
 file port-rel/zip/mygame/setup/questions.lua 644 482 1d2f74d08e849ac0
 file port-rel/zip/mygame/setup/setup.env 644 1239 bd45991bceb7df6d
 file port-rel/zip/mygame/ua_host 755 3064 d920b61413994e50
@@ -67,7 +67,7 @@ file port/mygame/setup/files/animclips.py 644 28 c7837b3225c94799
 file port/mygame/setup/files/notes.txt 644 12 51a5b9f695844186
 file port/mygame/setup/files/tweaks.json 644 14 844d9da1c11ff9a0
 file port/mygame/setup/hooks/game 644 14 dd39f56741878766
-file port/mygame/setup/patchscript 644 27146 cf077a9752d3a1bf
+file port/mygame/setup/patchscript 644 27270 d00f06a7f1b87ebe
 file port/mygame/setup/questions.lua 644 482 1d2f74d08e849ac0
 file port/mygame/setup/setup.env 644 1239 bd45991bceb7df6d
 file port/package.sh 755 1266 0c4794ba0bbacc96
@@ -121,7 +121,7 @@ file port-rel/zip/mygame/setup/files/animclips.py 644 28 c7837b3225c94799
 file port-rel/zip/mygame/setup/files/notes.txt 644 12 51a5b9f695844186
 file port-rel/zip/mygame/setup/files/tweaks.json 644 14 844d9da1c11ff9a0
 file port-rel/zip/mygame/setup/hooks/game 644 14 dd39f56741878766
-file port-rel/zip/mygame/setup/patchscript 644 27146 cf077a9752d3a1bf
+file port-rel/zip/mygame/setup/patchscript 644 27270 d00f06a7f1b87ebe
 file port-rel/zip/mygame/setup/questions.lua 644 482 1d2f74d08e849ac0
 file port-rel/zip/mygame/setup/setup.env 644 1239 bd45991bceb7df6d
 file port-rel/zip/mygame/ua_host 755 3064 d920b61413994e50
@@ -146,7 +146,7 @@ file port/mygame/setup/files/animclips.py 644 28 c7837b3225c94799
 file port/mygame/setup/files/notes.txt 644 12 51a5b9f695844186
 file port/mygame/setup/files/tweaks.json 644 14 844d9da1c11ff9a0
 file port/mygame/setup/hooks/game 644 14 dd39f56741878766
-file port/mygame/setup/patchscript 644 27146 cf077a9752d3a1bf
+file port/mygame/setup/patchscript 644 27270 d00f06a7f1b87ebe
 file port/mygame/setup/questions.lua 644 482 1d2f74d08e849ac0
 file port/mygame/setup/setup.env 644 1239 bd45991bceb7df6d
 file port/package.sh 755 1266 0c4794ba0bbacc96
@@ -198,7 +198,7 @@ command 1: port package port --out port-rel --runtime <BASE>/in/rt --donors <BAS
 file cfg.toml 644 531 0f7fc14ae8a8bfd8
 file port-rel/build/a32 644 3064 869b4522d89f2a0c
 file port-rel/build/x 644 1 af63f54c86021707
-file port-rel/mygame.zip 644 36558 0b64487933fb0d10 zip 78 b7916916f666466d
+file port-rel/mygame.zip 644 36601 6d99cd5c1fefdea2 zip 78 752e9f6fb629a256
 file port-rel/testing_thread.txt 644 868 bc8295a92e9c156f
 file port-rel/zip/My Game.sh 644 10285 376107c204581d29
 file port-rel/zip/mygame/README.md 644 2296 46b985e86ae847cd
@@ -227,7 +227,7 @@ file port-rel/zip/mygame/setup/files/x 644 1 af63f54c86021707
 file port-rel/zip/mygame/setup/mono64/2019.4/libMonoPosixHelper.so 755 3064 d920b61413994e50
 file port-rel/zip/mygame/setup/mono64/2019.4/libil2cpp.so 755 3064 d920b61413994e50
 file port-rel/zip/mygame/setup/mono64/2019.4/libmonobdwgc-2.0.so 755 3064 d920b61413994e50
-file port-rel/zip/mygame/setup/patchscript 644 27146 cf077a9752d3a1bf
+file port-rel/zip/mygame/setup/patchscript 644 27270 d00f06a7f1b87ebe
 file port-rel/zip/mygame/setup/pmu 755 3064 d920b61413994e50
 file port-rel/zip/mygame/setup/setup.env 644 788 f7f2fe1be63992bd
 file port-rel/zip/mygame/tools/helper64 755 3064 d920b61413994e50
@@ -248,7 +248,7 @@ file port/mygame/port.env 644 210 a0b7b42e9a3e07c3
 file port/mygame/port.json 644 935 309645a6ef4a73ff
 file port/mygame/setup.txt 644 265 d7323f2f73dd9d11
 file port/mygame/setup/convert.json 644 119 9b747d9590464036
-file port/mygame/setup/patchscript 644 27146 cf077a9752d3a1bf
+file port/mygame/setup/patchscript 644 27270 d00f06a7f1b87ebe
 file port/mygame/setup/setup.env 644 788 f7f2fe1be63992bd
 file port/package.sh 755 1266 0c4794ba0bbacc96
 file port/port.build.json 644 3273 765e606dd5b0b466
@@ -289,7 +289,7 @@ command 1: port package port --out port-rel --runtime <BASE>/in/rt --donors <BAS
   out:   - no screenshot (<BASE>/work/port/screenshot.png): PortMaster requires one, a real capture of the game on a handheld (4:3, at least 640x480): tools/device/drive.sh (ua_host saves the next frame when the game's folder gets a shot.req)
   out:   - no cover (cover.png): optional, but expected; gameinfo.xml then shows the screenshot
 file cfg.json 644 317 632cfd1940c86ef1
-file port-rel/mygame.zip 644 28907 00a7824239cb0d88 zip 50 7f7b7803ca7c4259
+file port-rel/mygame.zip 644 28906 56827c99c4369551 zip 50 3768a11578ac5b62
 file port-rel/testing_thread.txt 644 937 e2f5ba1e6625a1c3
 file port-rel/zip/Other Title.sh 644 10228 0b8b0c946d520131
 file port-rel/zip/mygame/README.md 644 2283 55a31dee790d2982
@@ -311,7 +311,7 @@ file port-rel/zip/mygame/relayout/0123abcd.txt 644 21 ed0093df0833749a
 file port-rel/zip/mygame/setup.txt 644 269 d991fff745270451
 file port-rel/zip/mygame/setup/asmpatch 755 3064 d920b61413994e50
 file port-rel/zip/mygame/setup/convert.json 644 164 33de0997b2b3b579
-file port-rel/zip/mygame/setup/patchscript 644 24895 fb08efc8fa686d14
+file port-rel/zip/mygame/setup/patchscript 644 24895 cb3067f32246af9a
 file port-rel/zip/mygame/setup/pmhlslcc 755 3064 d920b61413994e50
 file port-rel/zip/mygame/setup/pmu 755 3064 d920b61413994e50
 file port-rel/zip/mygame/setup/setup.env 644 722 a03cf5b3c4fdb7eb
@@ -328,7 +328,7 @@ file port/mygame/port.env 644 188 029b9199574ee3e9
 file port/mygame/port.json 644 1033 8fc3c3bccaf60ce6
 file port/mygame/setup.txt 644 269 d991fff745270451
 file port/mygame/setup/convert.json 644 164 33de0997b2b3b579
-file port/mygame/setup/patchscript 644 24895 fb08efc8fa686d14
+file port/mygame/setup/patchscript 644 24895 cb3067f32246af9a
 file port/mygame/setup/setup.env 644 722 a03cf5b3c4fdb7eb
 file port/package.sh 755 1266 0c4794ba0bbacc96
 file port/port.build.json 644 2866 d7006e74fa491f07
@@ -373,7 +373,7 @@ file port-rel/zip/mygame/port.json 644 897 9d5c3ae6178f00f8
 file port-rel/zip/mygame/relayout/0123abcd.txt 644 21 ed0093df0833749a
 file port-rel/zip/mygame/setup.txt 644 261 174b5f5fac77339b
 file port-rel/zip/mygame/setup/convert.json 644 164 33de0997b2b3b579
-file port-rel/zip/mygame/setup/patchscript 644 27146 cf077a9752d3a1bf
+file port-rel/zip/mygame/setup/patchscript 644 27270 d00f06a7f1b87ebe
 file port-rel/zip/mygame/setup/setup.env 644 754 7feba4d59cdceded
 file port-rel/zip/mygame/ua_host 755 3064 d920b61413994e50
 file port/.gitignore 644 260 b65b22e3a900afb4
@@ -388,7 +388,7 @@ file port/mygame/port.env 644 188 029b9199574ee3e9
 file port/mygame/port.json 644 897 9d5c3ae6178f00f8
 file port/mygame/setup.txt 644 261 174b5f5fac77339b
 file port/mygame/setup/convert.json 644 164 33de0997b2b3b579
-file port/mygame/setup/patchscript 644 27146 cf077a9752d3a1bf
+file port/mygame/setup/patchscript 644 27270 d00f06a7f1b87ebe
 file port/mygame/setup/setup.env 644 754 7feba4d59cdceded
 file port/package.sh 755 1266 0c4794ba0bbacc96
 file port/port.build.json 644 3020 2e359f4348f079c5
@@ -426,7 +426,7 @@ file port/mygame/port.json 644 928 0e70ec240354fbd1
 file port/mygame/setup.txt 644 260 38528cba401d7b52
 file port/mygame/setup/convert.json 644 161 51444e76cd60d60c
 file port/mygame/setup/files/mystep.py 644 11 1cdf32cfeb510d41
-file port/mygame/setup/patchscript 644 27146 cf077a9752d3a1bf
+file port/mygame/setup/patchscript 644 27270 d00f06a7f1b87ebe
 file port/mygame/setup/setup.env 644 790 a4c42a59bc467891
 file port/package.sh 755 1266 0c4794ba0bbacc96
 file port/port.build.json 644 3108 c7d453e197d8394c
@@ -774,7 +774,7 @@ command 1: port package port --out port-rel --runtime <BASE>/in/rt --donors <BAS
   out:   - game.url and port.store are empty: no link to the game's page (the testing thread's URL)
   out:   - no screenshot (<BASE>/work/port/screenshot.png): PortMaster requires one, a real capture of the game on a handheld (4:3, at least 640x480): tools/device/drive.sh (ua_host saves the next frame when the game's folder gets a shot.req)
   out:   - no cover (cover.png): optional, but expected; gameinfo.xml then shows the screenshot
-file port-rel/mono.zip 644 41685 ccc5931c6f10fa8a zip 80 f54a647646bbc9c1
+file port-rel/mono.zip 644 41728 23a1446e0285b2b3 zip 80 60230ef77a330d50
 file port-rel/testing_thread.txt 644 871 a5247d942334d02a
 file port-rel/zip/Mono.sh 644 10271 6fb205a948f6df03
 file port-rel/zip/mono/README.md 644 2300 b15cdd5c49afe68a
@@ -802,7 +802,7 @@ file port-rel/zip/mono/setup/convert.json 644 119 9b747d9590464036
 file port-rel/zip/mono/setup/mono64/2019.4/libMonoPosixHelper.so 755 3064 d920b61413994e50
 file port-rel/zip/mono/setup/mono64/2019.4/libil2cpp.so 755 3064 d920b61413994e50
 file port-rel/zip/mono/setup/mono64/2019.4/libmonobdwgc-2.0.so 755 3064 d920b61413994e50
-file port-rel/zip/mono/setup/patchscript 644 27146 cf077a9752d3a1bf
+file port-rel/zip/mono/setup/patchscript 644 27270 d00f06a7f1b87ebe
 file port-rel/zip/mono/setup/pmu 755 3064 d920b61413994e50
 file port-rel/zip/mono/setup/setup.env 644 871 dd35b5ee1e1ad57e
 file port-rel/zip/mono/ua_host 755 3064 d920b61413994e50
@@ -818,7 +818,7 @@ file port/mono/port.env 644 188 029b9199574ee3e9
 file port/mono/port.json 644 930 0e7b72816d477167
 file port/mono/setup.txt 644 262 df7fac01c19bc9ba
 file port/mono/setup/convert.json 644 119 9b747d9590464036
-file port/mono/setup/patchscript 644 27146 cf077a9752d3a1bf
+file port/mono/setup/patchscript 644 27270 d00f06a7f1b87ebe
 file port/mono/setup/setup.env 644 871 dd35b5ee1e1ad57e
 file port/package.sh 755 1264 9fdf7da98b6ac107
 file port/port.build.json 644 3076 c639d862dac50773
@@ -880,7 +880,7 @@ command 2: port package port --out port-rel --runtime <BASE>/in/rt --donors <BAS
   out:   - the launcher does not start with PortMaster's standard lines (#!/bin/bash, the PORTMASTER line, then the controlfolder block, source control.txt, the firmware's mod_${CFW_NAME}.txt, get_controls)
   out:   - the launcher never calls pm_finish
 file cfg.toml 644 188 c4582cb045462b6c
-file port-rel/mygame.zip 644 32567 6758bf7e49af5435 zip 76 83a0dc4f41d38344
+file port-rel/mygame.zip 644 32610 00bf248be6d1bd76 zip 76 049bdd7ea55fbe51
 file port-rel/testing_thread.txt 644 861 21f9d9f7d2b26bdd
 file port-rel/zip/Old.sh 644 24 0cf0d85f4cc30b5a
 file port-rel/zip/mygame/README.md 644 2282 972e52fc1604ea55
@@ -911,7 +911,7 @@ file port-rel/zip/mygame/setup/mono64/2017.4/etc/mono/config 644 17 d373c18f184d
 file port-rel/zip/mygame/setup/mono64/2017.4/libMonoPosixHelper.so 755 3064 d920b61413994e50
 file port-rel/zip/mygame/setup/mono64/2017.4/libil2cpp.so 755 3064 d920b61413994e50
 file port-rel/zip/mygame/setup/mono64/2017.4/libmonobdwgc-2.0.so 755 3064 d920b61413994e50
-file port-rel/zip/mygame/setup/patchscript 644 27146 cf077a9752d3a1bf
+file port-rel/zip/mygame/setup/patchscript 644 27270 d00f06a7f1b87ebe
 file port-rel/zip/mygame/setup/pmu 755 3064 d920b61413994e50
 file port-rel/zip/mygame/setup/setup.env 644 798 5b077b83934a3fb4
 file port-rel/zip/mygame/ua_host 755 3064 d920b61413994e50
@@ -927,7 +927,7 @@ file port/mygame/port.env 644 188 029b9199574ee3e9
 file port/mygame/port.json 644 920 1a86c3c9acb7877b
 file port/mygame/setup.txt 644 261 162f0642f4aac568
 file port/mygame/setup/convert.json 644 119 9b747d9590464036
-file port/mygame/setup/patchscript 644 27146 cf077a9752d3a1bf
+file port/mygame/setup/patchscript 644 27270 d00f06a7f1b87ebe
 file port/mygame/setup/setup.env 644 798 5b077b83934a3fb4
 file port/package.sh 755 1266 0c4794ba0bbacc96
 file port/port.build.json 644 3097 c86e0ec326408c0f
@@ -969,7 +969,7 @@ command 1: port package port --out port-rel --runtime <BASE>/in/rt --donors <BAS
   out:   - no screenshot (<BASE>/work/port/screenshot.png): PortMaster requires one, a real capture of the game on a handheld (4:3, at least 640x480): tools/device/drive.sh (ua_host saves the next frame when the game's folder gets a shot.req)
   out:   - no cover (cover.png): optional, but expected; gameinfo.xml then shows the screenshot
 file cfg.toml 644 115 45542d6f2cf26d71
-file port-rel/mygame.zip 644 37877 a84aca7a564efeb1 zip 88 9c86bf03f3f62454
+file port-rel/mygame.zip 644 37920 ce0a51378feda99a zip 88 2c5397820d732893
 file port-rel/testing_thread.txt 644 861 21f9d9f7d2b26bdd
 file port-rel/zip/Old.sh 644 10247 c3a0a73b259c5979
 file port-rel/zip/mygame/README.md 644 2282 972e52fc1604ea55
@@ -1006,7 +1006,7 @@ file port-rel/zip/mygame/setup/mono64/2017.4/etc/mono/config 644 17 d373c18f184d
 file port-rel/zip/mygame/setup/mono64/2017.4/libMonoPosixHelper.so 755 3064 d920b61413994e50
 file port-rel/zip/mygame/setup/mono64/2017.4/libil2cpp.so 755 3064 d920b61413994e50
 file port-rel/zip/mygame/setup/mono64/2017.4/libmonobdwgc-2.0.so 755 3064 d920b61413994e50
-file port-rel/zip/mygame/setup/patchscript 644 27146 cf077a9752d3a1bf
+file port-rel/zip/mygame/setup/patchscript 644 27270 d00f06a7f1b87ebe
 file port-rel/zip/mygame/setup/pmu 755 3064 d920b61413994e50
 file port-rel/zip/mygame/setup/setup.env 644 798 5b077b83934a3fb4
 file port-rel/zip/mygame/ua_host 755 3064 d920b61413994e50
@@ -1022,7 +1022,7 @@ file port/mygame/port.env 644 188 029b9199574ee3e9
 file port/mygame/port.json 644 920 1a86c3c9acb7877b
 file port/mygame/setup.txt 644 261 162f0642f4aac568
 file port/mygame/setup/convert.json 644 119 9b747d9590464036
-file port/mygame/setup/patchscript 644 27146 cf077a9752d3a1bf
+file port/mygame/setup/patchscript 644 27270 d00f06a7f1b87ebe
 file port/mygame/setup/setup.env 644 798 5b077b83934a3fb4
 file port/package.sh 755 1266 0c4794ba0bbacc96
 file port/port.build.json 644 3015 77f1ea8fbc8a83b4
@@ -1081,7 +1081,7 @@ file clone/mygame/port.env 644 188 029b9199574ee3e9
 file clone/mygame/port.json 644 911 4155d697c02c3e2b
 file clone/mygame/setup.txt 644 259 e38f1216bdaee9d1
 file clone/mygame/setup/convert.json 644 119 9b747d9590464036
-file clone/mygame/setup/patchscript 644 27146 cf077a9752d3a1bf
+file clone/mygame/setup/patchscript 644 27270 d00f06a7f1b87ebe
 file clone/mygame/setup/setup.env 644 769 798f20a6c69ef8b5
 file clone/package.sh 755 1266 0c4794ba0bbacc96
 file clone/port.build.json 644 2974 f7ed704cecef9c6e
@@ -1100,7 +1100,7 @@ file rel/zip/mygame/port.env 644 188 029b9199574ee3e9
 file rel/zip/mygame/port.json 644 911 4155d697c02c3e2b
 file rel/zip/mygame/setup.txt 644 259 e38f1216bdaee9d1
 file rel/zip/mygame/setup/convert.json 644 119 9b747d9590464036
-file rel/zip/mygame/setup/patchscript 644 27146 cf077a9752d3a1bf
+file rel/zip/mygame/setup/patchscript 644 27270 d00f06a7f1b87ebe
 file rel/zip/mygame/setup/setup.env 644 769 798f20a6c69ef8b5
 == dump_toml apk
   # port.toml: a PortMaster port made with `pmu port new` (docs/porting.md).

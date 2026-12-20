@@ -4,6 +4,10 @@
 //! with the object data moved by a multiple of 16 bytes); objects of classes whose release layout
 //! differs between the two versions (UnityPy's class database) are read with the data's tree and
 //! written with the player's, fields kept by name, new ones zero / false / empty.
+//!
+//! Unity 5.6 data also goes to the 2017.4 player (moves_line: the first line with an arm64 player).
+//! Between those lines fields moved, split or came with a default that is not zero: fix_56 sets what
+//! keeping names cannot know.
 use crate::pyjson::float_repr;
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
@@ -242,6 +246,153 @@ pub fn convert(
     d
 }
 
+// ------------------------------------------------------------------- Unity 5.6 data, 2017.4 player
+
+/// Whether data of line src can be made for the player of another line, dst: 5.6 for 2017.4 only
+/// (both write SerializedFile format 17).
+pub fn moves_line(src: (u32, u32), dst: (u32, u32)) -> bool {
+    src == (5, 6) && dst == (2017, 4)
+}
+
+fn line_of(v: &str) -> Option<(u32, u32)> {
+    let mut it = v.split('.');
+    Some((it.next()?.parse().ok()?, it.next()?.parse().ok()?))
+}
+
+/// The engine's modules of a 2017.4 build in the order its MonoManager lists them, between
+/// UnityEngine.dll and an empty slot: 48 slots, the game's assemblies after them.
+const MODULES_2017_4: [&str; 46] = [
+    "Core", "Accessibility", "ParticleSystem", "Physics", "Vehicles", "Cloth", "AI", "Animation",
+    "TextRendering", "UI", "TerrainPhysics", "IMGUI", "ClusterInput", "ClusterRenderer", "UNET",
+    "Director", "UnityAnalytics", "PerformanceReporting", "UnityConnect", "Web", "AR", "VR",
+    "UIElements", "StyleSheets", "AssetBundle", "Audio", "CrashReporting", "GameCenter", "Grid",
+    "ImageConversion", "Input", "JSONSerialize", "ParticlesLegacy", "Physics2D", "ScreenCapture",
+    "SharedInternals", "SpriteMask", "SpriteShape", "Terrain", "Tilemap", "UnityWebRequest",
+    "UnityWebRequestAudio", "UnityWebRequestTexture", "UnityWebRequestWWW", "Video", "Wind",
+];
+
+/// Sets a field the new layout has (a name it lacks is left out).
+fn put(v: &mut Value, path: &[&str], x: Value) {
+    if let Some(f) = v.path_mut(path) {
+        *f = x;
+    }
+}
+
+fn vec3(x: f32, y: f32, z: f32) -> Value {
+    let mut s = unityfs::Struct::default();
+    for (n, f) in [("x", x), ("y", y), ("z", z)] {
+        s.set(n, Value::F32(f));
+    }
+    Value::Struct(s)
+}
+
+/// A 5.6 object's new fields in 2017.4's layout, where zero is not what 5.6 did.
+fn fix_56(class: &str, old: &Value, new: &mut Value, notes: &mut Vec<String>) {
+    let yes = || Value::Bool(true);
+    match class {
+        // one wrap mode became three
+        "Texture2D" | "RenderTexture" | "Cubemap" | "Texture3D" | "Texture2DArray" => {
+            if let Some(w) = old.path(&["m_TextureSettings", "m_WrapMode"]).cloned() {
+                for k in ["m_WrapU", "m_WrapV", "m_WrapW"] {
+                    put(new, &["m_TextureSettings", k], w.clone());
+                }
+            }
+            put(new, &["m_ForcedFallbackFormat"], Value::I64(4)); // RGBA32, the editor's default
+        }
+        // (zero: a renderer that moves is never culled by occlusion; 5.6 culled them)
+        "MeshRenderer" | "SkinnedMeshRenderer" | "SpriteRenderer" | "ParticleSystemRenderer"
+        | "ParticleRenderer" | "TrailRenderer" | "LineRenderer" => {
+            put(new, &["m_DynamicOccludee"], Value::I64(1));
+        }
+        "Mesh" => {
+            let short = old.get("m_Use16BitIndices").and_then(Value::as_int) != Some(0);
+            put(new, &["m_IndexFormat"], Value::I64(!short as i64));
+        }
+        "Sprite" => {
+            if new.path(&["m_RD", "downscaleMultiplier"]).and_then(Value::as_f64) == Some(0.0) {
+                put(new, &["m_RD", "downscaleMultiplier"], Value::F32(1.0));
+            }
+        }
+        // Physics ran every step and saw a moved transform at once
+        "PhysicsManager" => {
+            put(new, &["m_AutoSimulation"], yes());
+            put(new, &["m_AutoSyncTransforms"], yes());
+            put(new, &["m_WorldBounds", "m_Extent"], vec3(250.0, 250.0, 250.0));
+            put(new, &["m_WorldSubdivisions"], Value::I64(8));
+            let pcm = old.get("m_EnablePCM").and_then(Value::as_bool).unwrap_or(true);
+            put(new, &["m_ContactsGeneration"], Value::I64(pcm as i64));
+        }
+        "Physics2DSettings" => {
+            put(new, &["m_AutoSimulation"], yes());
+            put(new, &["m_AutoSyncTransforms"], yes());
+        }
+        "ParticleSystem" => {
+            let f = |k: &str| old.path(&["ShapeModule", k]).and_then(Value::as_f64).map(|x| x as f32);
+            let kind = old.path(&["ShapeModule", "type"]).and_then(Value::as_int);
+            // a box's size and a mesh's scale moved into the shape's scale
+            let scale = match (kind, f("boxX"), f("boxY"), f("boxZ"), f("m_MeshScale")) {
+                (Some(5 | 15 | 16), Some(x), Some(y), Some(z), _) => vec3(x, y, z),
+                (Some(6 | 13 | 14), _, _, _, Some(s)) if s != 0.0 => vec3(s, s, s),
+                _ => vec3(1.0, 1.0, 1.0),
+            };
+            put(new, &["ShapeModule", "m_Scale"], scale);
+            put(new, &["ShapeModule", "radiusThickness"], Value::F32(1.0));
+            put(new, &["ShapeModule", "donutRadius"], Value::F32(0.2));
+            put(new, &["VelocityModule", "speedModifier", "scalar"], Value::F32(1.0));
+            put(new, &["NoiseModule", "positionAmount", "scalar"], Value::F32(1.0));
+        }
+        "MonoManager" => {
+            let names = match old.get("m_AssemblyNames").and_then(Value::as_array) {
+                Some(n) if n.len() >= 2 => n,
+                _ => return,
+            };
+            // (5.6: UnityEngine.dll and an empty slot, then the game's)
+            let mut out = vec![Value::str("UnityEngine.dll")];
+            out.extend(MODULES_2017_4.iter().map(|m| Value::str(&format!("UnityEngine.{m}Module.dll"))));
+            let mut types = vec![Value::I64(0); out.len()];
+            out.push(Value::str(""));
+            types.push(Value::I64(2));
+            out.extend(names[2..].iter().cloned());
+            types.resize(out.len(), Value::I64(1));
+            put(new, &["m_AssemblyNames"], Value::Array(out));
+            put(new, &["m_AssemblyTypes"], Value::Array(types));
+            notes.push("MonoManager: the engine's modules listed".into());
+        }
+        "PlayerSettings" => {
+            put(new, &["m_ColorGamuts"], Value::Array(vec![Value::I64(0)])); // sRGB: an empty list is refused
+            put(new, &["targetPixelDensity"], Value::I64(30));
+            put(new, &["androidSupportedAspectRatio"], Value::I64(1));
+            put(new, &["androidMaxAspectRatio"], Value::F32(2.1));
+        }
+        "GraphicsSettings" => {
+            for t in ["m_TierSettings_Tier1", "m_TierSettings_Tier2", "m_TierSettings_Tier3"] {
+                put(new, &[t, "enableLPPV"], yes());
+            }
+        }
+        "QualitySettings" => {
+            if let Some(q) = new.get_mut("m_QualitySettings").and_then(Value::as_array_mut) {
+                for q in q {
+                    put(q, &["resolutionScalingFixedDPIFactor"], Value::F32(1.0));
+                }
+            }
+        }
+        // 2017.4 draws sprites with GPU instancing where the material allows it, and 5.6's compiled
+        // sprite shaders declare per-instance arrays it does not fill: the sprites come out undefined
+        "Material" => put(new, &["m_EnableInstancingVariants"], Value::Bool(false)),
+        _ => {}
+    }
+}
+
+/// globalgamemanagers keeps each manager at a fixed path id: 5.6's RuntimeInitializeOnLoadManager
+/// is at 20, the 2017.4 player looks for it at 19.
+fn manager_ids_56(sf: &mut SerializedFile, notes: &mut Vec<String>) -> unityfs::Result<()> {
+    if sf.object(20).is_some_and(|o| o.class_id == 300) && sf.object(19).is_none() {
+        sf.renumber(20, 19)?;
+        notes.push("RuntimeInitializeOnLoadManager: path id 20 -> 19".into());
+    }
+    Ok(())
+}
+
 /// Objects of sf (data of Unity src) whose class layout differs in dst, rewritten in dst's
 /// layout (an object saved before is converted from its saved bytes). Returns notes.
 pub fn migrate(sf: &mut SerializedFile, src: &str, dst: &str) -> unityfs::Result<Vec<String>> {
@@ -249,6 +400,10 @@ pub fn migrate(sf: &mut SerializedFile, src: &str, dst: &str) -> unityfs::Result
         return Ok(Vec::new());
     };
     let mut notes = Vec::new();
+    let from_56 = matches!((line_of(src), line_of(dst)), (Some(a), Some(b)) if moves_line(a, b));
+    if from_56 {
+        manager_ids_56(sf, &mut notes)?;
+    }
     let objs: Vec<(i64, i32, bool)> = sf
         .objects
         .iter()
@@ -265,7 +420,10 @@ pub fn migrate(sf: &mut SerializedFile, src: &str, dst: &str) -> unityfs::Result
             sf.read_typetree_with(pid, &a)?
         };
         let n0 = notes.len();
-        let new = convert(&tree, &a, 0, &b, 0, b.class_name(), &mut notes);
+        let mut new = convert(&tree, &a, 0, &b, 0, b.class_name(), &mut notes);
+        if from_56 {
+            fix_56(b.class_name(), &tree, &mut new, &mut notes);
+        }
         sf.save_typetree_with(pid, &new, &b)?;
         if notes.len() == n0 {
             notes.push(format!("{}: layout of {dst} written", b.class_name()));
@@ -492,6 +650,55 @@ mod tests {
         );
         let bytes = unityfs::value::write(&b, &v, false, None).unwrap();
         assert_eq!(bytes, [1, 0, 0, 0, 2, 0, 0, 0]);
+    }
+
+    #[test]
+    fn from_5_6() {
+        assert!(moves_line((5, 6), (2017, 4)));
+        assert!(!moves_line((2017, 4), (2017, 4)) && !moves_line((5, 6), (2018, 4)));
+        let st = |f: &[(&str, Value)]| {
+            let mut s = unityfs::Struct::default();
+            f.iter().for_each(|(n, v)| s.set(n, v.clone()));
+            Value::Struct(s)
+        };
+        let mut notes = Vec::new();
+        // MonoManager: 48 slots of the engine's, then the game's assemblies
+        let old = st(&[("m_AssemblyNames", Value::Array(["UnityEngine.dll", "", "Game.dll"].map(Value::str).to_vec()))]);
+        let mut new = st(&[("m_AssemblyNames", Value::Array(vec![])), ("m_AssemblyTypes", Value::Array(vec![]))]);
+        fix_56("MonoManager", &old, &mut new, &mut notes);
+        let names = new.get("m_AssemblyNames").unwrap().as_array().unwrap();
+        assert_eq!(names.len(), crate::ggm::BUILTIN_ASSEMBLY_SLOTS + 1);
+        assert_eq!(names[48].as_str(), Some("Game.dll"));
+        let types = new.get("m_AssemblyTypes").unwrap().as_array().unwrap();
+        assert_eq!([0, 46, 47, 48].map(|i| types[i].as_i64().unwrap()), [0, 0, 2, 1]);
+        // one wrap mode became three; a name the layout lacks is not added
+        let old = st(&[("m_TextureSettings", st(&[("m_WrapMode", Value::I32(1))]))]);
+        let mut new = st(&[("m_TextureSettings", st(&[("m_WrapU", Value::I64(0)), ("m_WrapV", Value::I64(0))]))]);
+        fix_56("Texture2D", &old, &mut new, &mut notes);
+        assert_eq!(new.path(&["m_TextureSettings", "m_WrapV"]).unwrap().as_i64(), Some(1));
+        assert!(new.path(&["m_TextureSettings", "m_WrapW"]).is_none());
+        // a box's size is the shape's scale
+        let old = st(&[("ShapeModule", st(&[("type", Value::I32(5)), ("boxX", Value::F32(2.0)), ("boxY", Value::F32(3.0)), ("boxZ", Value::F32(4.0))]))]);
+        let mut new = st(&[("ShapeModule", st(&[("m_Scale", vec3(0.0, 0.0, 0.0))]))]);
+        fix_56("ParticleSystem", &old, &mut new, &mut notes);
+        assert_eq!(new.path(&["ShapeModule", "m_Scale"]), Some(&vec3(2.0, 3.0, 4.0)));
+    }
+
+    #[test]
+    fn manager_renumbered() {
+        let dir = std::env::temp_dir().join(format!("androiddata-rn-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("globalgamemanagers");
+        std::fs::write(&p, no_tree_file("5.6.2p4", &[(1, b"abcd"), (20, b"efgh")], 0)).unwrap();
+        let mut sf = parse_metadata(&p, None).unwrap();
+        assert!(sf.renumber(20, 1).is_err());
+        sf.renumber(20, 19).unwrap();
+        std::fs::write(&p, sf.save().unwrap()).unwrap();
+        let back = parse_metadata(&p, None).unwrap();
+        assert!(back.object(20).is_none());
+        assert_eq!(back.original_bytes(19).unwrap(), b"efgh");
+        assert_eq!(back.original_bytes(1).unwrap(), b"abcd");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A format 17 serialized file without type trees: objects (path id, bytes), the data at

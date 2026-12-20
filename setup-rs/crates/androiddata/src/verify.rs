@@ -176,7 +176,7 @@ pub fn verify(ctx: &mut Ctx, items: &[Item]) -> Result<Json, Stop> {
                 Path::new(&py::join(&mdir, a)).exists()
             }
         };
-        let (game, engine) = ggm::split_assemblies(&names, Some(&ctx.unity));
+        let (game, engine) = ggm::split_assemblies(&names, Some(ctx.written_unity()));
         let miss: Vec<String> = game.iter().filter(|a| !have(a)).cloned().collect();
         if !miss.is_empty() {
             bad.push(("Managed".into(), format!("missing {}", list_repr(&miss))));

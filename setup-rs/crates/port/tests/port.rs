@@ -1047,6 +1047,22 @@ fn mono_arm64_net35() {
 }
 
 #[test]
+fn player_of_another_line() {
+    // player.unity: a 5.6 game on 2017.4's player: the donors, the setup and the Mono line follow the player
+    let t = tmp("otherline");
+    let over = |u: &str, r: &str| format!("[port]\nroute = '{r}'\n[game]\nunity_versions = ['5.6.2p4']\n[player]\nunity = '{u}'\n");
+    let out = make(&t.0, &over("2017.4.40f1", "mono-arm64"));
+    let env = read(&out.join("mygame/setup/setup.env"));
+    assert!(env.contains("UNITY_VERSIONS=5.6.2p4") || env.contains("UNITY_VERSIONS='5.6.2p4'"), "{env}");
+    assert!(env.contains("PLAYER_UNITY="), "{env}");
+    assert!(env.contains("donor-2017.4.40f1-il2cpp-arm64.apk") && !env.contains("donor-5.6"), "{env}");
+    assert_eq!(text::mono64_lines(&build_cfg(&out)), ["2017.4"]);
+    for (u, r) in [("2017.4", "mono-arm64"), ("2017.4.40f1", "apk")] {
+        assert!(err_text(validate(&cfg_of("mygame", &over(u, r)))).contains("player.unity"), "{u} {r}");
+    }
+}
+
+#[test]
 fn files_own() {
     let t = tmp("own");
     let out = make(&t.0, "");

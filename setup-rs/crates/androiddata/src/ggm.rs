@@ -121,11 +121,98 @@ fn pybool(b: bool) -> &'static str {
     }
 }
 
+/// The PlayerSettings a port's player needs. `moved`: the data was retargeted to another line first
+/// (retarget.rs), the object read as that line has it: its own settings would not outlive the move.
+fn player_settings(
+    ctx: &Ctx,
+    sf: &mut unityfs::SerializedFile,
+    pid: i64,
+    moved: bool,
+    notes: &mut Vec<String>,
+) -> Result<(), Stop> {
+    let a = &ctx.args;
+    let edits = [
+        "m_MTRendering",
+        "mobileMTRenderingBaked",
+        "androidBlitType",
+        "androidUseSwappy",
+        "playerMinOpenGLESVersion",
+    ];
+    let (mut t, node) = if moved {
+        (sf.current_typetree(pid)?, None)
+    } else {
+        typetrees::read(sf, pid, &edits)?
+    };
+    if node.is_some() {
+        notes.push("PlayerSettings read with a fixed type tree (typetrees.py)".into());
+    }
+    let mut changed = false;
+    let mt = |t: &Value| {
+        t.get("m_MTRendering")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    };
+    if a.mt_rendering != "keep" {
+        t.set("m_MTRendering", Value::Bool(a.mt_rendering == "on"))?;
+        notes.push(format!("PlayerSettings.m_MTRendering = {}", pybool(mt(&t))));
+        changed = true;
+    }
+    if let Some(b) = t.get("mobileMTRenderingBaked").and_then(Value::as_bool) {
+        if t.get("m_MTRendering").and_then(Value::as_bool) != Some(b) {
+            let m = mt(&t);
+            t.set("mobileMTRenderingBaked", Value::Bool(m))?;
+            notes.push(format!(
+                "PlayerSettings.mobileMTRenderingBaked = m_MTRendering ({})",
+                pybool(m)
+            ));
+            changed = true;
+        }
+    }
+    let have = t.get("playerMinOpenGLESVersion").and_then(Value::as_i64);
+    if let Some(level) = min_gles_level(&a.min_gles, have) {
+        if have != Some(level) {
+            t.set("playerMinOpenGLESVersion", Value::I64(level))?;
+            let name = GLES_LEVELS.iter().find(|(k, _)| *k == level).unwrap().1;
+            notes.push(format!(
+                "PlayerSettings.playerMinOpenGLESVersion = {level} (OpenGL ES {name})"
+            ));
+            changed = true;
+        }
+    }
+    if a.blit != "keep" {
+        let v = match a.blit.as_str() {
+            "always" => 0,
+            "never" => 1,
+            _ => 2,
+        };
+        t.set("androidBlitType", Value::I64(v))?;
+        notes.push(format!("PlayerSettings.androidBlitType = {v}"));
+        changed = true;
+    }
+    if a.swappy != "keep" {
+        if t.get("androidUseSwappy").is_some() {
+            t.set("androidUseSwappy", Value::Bool(a.swappy == "on"))?;
+            notes.push(format!(
+                "PlayerSettings.androidUseSwappy = {}",
+                pybool(a.swappy == "on")
+            ));
+            changed = true;
+        } else if ctx.unity.line() >= SWAPPY_FROM {
+            notes.push("PlayerSettings: no androidUseSwappy, --swappy ignored".into());
+        }
+    }
+    if changed {
+        typetrees::save(sf, pid, &t, node.as_ref())?;
+    }
+    Ok(())
+}
+
 /// edit_globalgamemanagers: the file's new bytes and the notes.
 pub fn edit(src: &Path, ctx: &mut Ctx) -> Result<(Vec<u8>, Vec<String>), Stop> {
     let a = ctx.args.clone();
     let mut f = DataFile::open(src, &ctx.opts())?;
     let mut notes: Vec<String> = Vec::new();
+    let moved = ctx.written_unity().line() != ctx.unity.line();
     let objs: Vec<(i64, String)> =
         f.sf.objects
             .iter()
@@ -332,77 +419,8 @@ pub fn edit(src: &Path, ctx: &mut Ctx) -> Result<(Vec<u8>, Vec<String>), Stop> {
                 // Hidden/VideoDecodeAndroid (video.rs)
                 crate::video::map_shader(sf, ctx.video_shader_pid.unwrap(), &mut notes)?;
             }
-            "PlayerSettings" => {
-                let edits = [
-                    "m_MTRendering",
-                    "mobileMTRenderingBaked",
-                    "androidBlitType",
-                    "androidUseSwappy",
-                    "playerMinOpenGLESVersion",
-                ];
-                let (mut t, node) = typetrees::read(sf, pid, &edits)?;
-                if node.is_some() {
-                    notes.push("PlayerSettings read with a fixed type tree (typetrees.py)".into());
-                }
-                let mut changed = false;
-                let mt = |t: &Value| {
-                    t.get("m_MTRendering")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false)
-                };
-                if a.mt_rendering != "keep" {
-                    t.set("m_MTRendering", Value::Bool(a.mt_rendering == "on"))?;
-                    notes.push(format!("PlayerSettings.m_MTRendering = {}", pybool(mt(&t))));
-                    changed = true;
-                }
-                if let Some(b) = t.get("mobileMTRenderingBaked").and_then(Value::as_bool) {
-                    if t.get("m_MTRendering").and_then(Value::as_bool) != Some(b) {
-                        let m = mt(&t);
-                        t.set("mobileMTRenderingBaked", Value::Bool(m))?;
-                        notes.push(format!(
-                            "PlayerSettings.mobileMTRenderingBaked = m_MTRendering ({})",
-                            pybool(m)
-                        ));
-                        changed = true;
-                    }
-                }
-                let have = t.get("playerMinOpenGLESVersion").and_then(Value::as_i64);
-                if let Some(level) = min_gles_level(&a.min_gles, have) {
-                    if have != Some(level) {
-                        t.set("playerMinOpenGLESVersion", Value::I64(level))?;
-                        let name = GLES_LEVELS.iter().find(|(k, _)| *k == level).unwrap().1;
-                        notes.push(format!(
-                            "PlayerSettings.playerMinOpenGLESVersion = {level} (OpenGL ES {name})"
-                        ));
-                        changed = true;
-                    }
-                }
-                if a.blit != "keep" {
-                    let v = match a.blit.as_str() {
-                        "always" => 0,
-                        "never" => 1,
-                        _ => 2,
-                    };
-                    t.set("androidBlitType", Value::I64(v))?;
-                    notes.push(format!("PlayerSettings.androidBlitType = {v}"));
-                    changed = true;
-                }
-                if a.swappy != "keep" {
-                    if t.get("androidUseSwappy").is_some() {
-                        t.set("androidUseSwappy", Value::Bool(a.swappy == "on"))?;
-                        notes.push(format!(
-                            "PlayerSettings.androidUseSwappy = {}",
-                            pybool(a.swappy == "on")
-                        ));
-                        changed = true;
-                    } else if ctx.unity.line() >= SWAPPY_FROM {
-                        notes.push("PlayerSettings: no androidUseSwappy, --swappy ignored".into());
-                    }
-                }
-                if changed {
-                    typetrees::save(sf, pid, &t, node.as_ref())?;
-                }
-            }
+            // (a game moved to another line: below, once it has that line's settings)
+            "PlayerSettings" if !moved => player_settings(ctx, sf, pid, false, &mut notes)?,
             _ => {}
         }
     }
@@ -410,6 +428,18 @@ pub fn edit(src: &Path, ctx: &mut Ctx) -> Result<(Vec<u8>, Vec<String>), Stop> {
     f.sf.target_platform = ANDROID as i32;
     notes.push(format!("target platform {old} -> {ANDROID}"));
     notes.extend(ctx.retarget_sf(&mut f.sf)?);
+    if moved {
+        let ids: Vec<i64> = f
+            .sf
+            .objects
+            .iter()
+            .filter(|o| f.sf.class_name(o) == "PlayerSettings")
+            .map(|o| o.path_id)
+            .collect();
+        for pid in ids {
+            player_settings(ctx, &mut f.sf, pid, true, &mut notes)?;
+        }
+    }
     let data = f.sf.save()?;
     ctx.log(&format!("globalgamemanagers: {}", notes.join("; ")));
     Ok((data, notes))

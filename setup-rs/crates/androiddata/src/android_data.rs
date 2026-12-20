@@ -171,6 +171,14 @@ impl Ctx {
         }
     }
 
+    /// The Unity version the written data is of: the game's, or the player's where the data moved to its line.
+    pub fn written_unity(&self) -> &Version {
+        match &self.player_unity {
+            Some(p) if retarget::moves_line(self.unity.line(), p.line()) => p,
+            _ => &self.unity,
+        }
+    }
+
     /// _retarget: a serialized file about to be saved, for the player of another release of the
     /// line (objects of changed layouts converted, the player's version). Returns notes.
     pub fn retarget_sf(&self, sf: &mut unityfs::SerializedFile) -> Result<Vec<String>, Stop> {
@@ -183,6 +191,10 @@ impl Ctx {
         let src = String::from_utf8_lossy(&sf.unity_version).into_owned();
         let mut notes = retarget::migrate(sf, &src, &rt)?;
         notes.push(format!("version {src} -> {rt}"));
+        // (what is read from here on are the migrated objects: the layouts of the new version)
+        if let Some(v) = unityfs::UnityVersion::parse(&rt) {
+            sf.version = v;
+        }
         sf.unity_version = rt.into_bytes();
         Ok(notes)
     }
@@ -806,7 +818,8 @@ fn check_source(ctx: &mut Ctx) -> Result<(), Stop> {
     };
     if let Some(p) = ctx.player_unity.clone() {
         let u = ctx.unity.clone();
-        if p.line() != u.line() && !ctx.args.any_unity_version {
+        let moved = retarget::moves_line(u.line(), p.line());
+        if p.line() != u.line() && !moved && !ctx.args.any_unity_version {
             return Err(uns(format!(
                 "the data is Unity {u}, the Android player Unity {p}: use the Android player of Unity {}.{} (serialized data \
                  has no type trees: the player must read the same layouts)",
@@ -814,7 +827,7 @@ fn check_source(ctx: &mut Ctx) -> Result<(), Stop> {
             )));
         }
         if p.exact && (p.patch, p.build) != (u.patch, u.build) {
-            if ctx.args.data_version == "player" && p.line() == u.line() {
+            if ctx.args.data_version == "player" && (p.line() == u.line() || moved) {
                 let rt = p.to_string();
                 let mut ch: Vec<String> = retarget::changed_classes(&ctx.db, &u.to_string(), &rt)
                     .into_iter()
@@ -900,7 +913,8 @@ fn check_source(ctx: &mut Ctx) -> Result<(), Stop> {
     }
     ctx.loose_assets = match &ctx.args.loose_assets {
         Some(l) => l.clone(),
-        None if survey.fmod.is_some() => vec!["*.bank".into()],
+        // (loose: every bank path is in Game_Data/StreamingAssets/ already, asmpatch's streaming-assets-all)
+        None if survey.fmod.is_some() && ctx.args.streaming_assets != "loose" => vec!["*.bank".into()],
         None => Vec::new(),
     };
     ctx.plugins = Some(survey);

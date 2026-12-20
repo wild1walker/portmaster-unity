@@ -149,6 +149,9 @@ pub fn setup_env(cfg: &Dict, extra: &[String], sections: Option<&[Val]>) -> Stri
     if pl.truthy("il2cpp") {
         lines.push("PLAYER_IL2CPP=1".into());
     }
+    if pl.truthy("unity") {
+        lines.push(format!("PLAYER_UNITY={}", qv(pl.get("unity"))));
+    }
     if pl.truthy("mono64_classlibs") {
         lines.push("MONO64_CLASSLIBS=1".into());
     }
@@ -838,7 +841,7 @@ pub fn wants(part: &str, cfg: &Dict) -> bool {
 /// The Unity lines ("2019.4") whose Mono runtime a mono-arm64 release ships.
 pub fn mono64_lines(cfg: &Dict) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    for v in cfg.dict("game").list("unity_versions") {
+    for v in crate::routes::player_versions(cfg) {
         if let Some(l) = rx::line(&v.py_str()) {
             if !out.iter().any(|x| x == l) {
                 out.push(l.to_string());

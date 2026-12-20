@@ -132,12 +132,21 @@ pub fn route_donors(route: &Dict, versions: &[Val], backend: &str, abi: &str) ->
     out
 }
 
-/// The donors a port's release ships: its route's for each of game.unity_versions, and those
+/// The Unity versions of the players a port's setup unpacks: player.unity (the data of another line
+/// made for that player: 5.6 for 2017.4's), else the game's.
+pub fn player_versions(cfg: &Dict) -> Vec<Val> {
+    match cfg.dict("player").get("unity").filter(|v| v.truthy()) {
+        Some(v) => vec![v.clone()],
+        None => cfg.dict("game").list("unity_versions").to_vec(),
+    }
+}
+
+/// The donors a port's release ships: its route's for each of player_versions, and those
 /// player.donors names besides.
 pub fn port_donors(cfg: &Dict, route: &Dict) -> Vec<Val> {
     let pl = cfg.dict("player");
     let get = |k: &str, d: &str| pl.get(k).map_or(d.to_string(), Val::py_str);
-    let need = route_donors(route, cfg.dict("game").list("unity_versions"), &get("backend", "mono"), &get("abi", "armeabi-v7a"));
+    let need = route_donors(route, &player_versions(cfg), &get("backend", "mono"), &get("abi", "armeabi-v7a"));
     let mut out: Vec<Val> = need.iter().map(|n| Val::s(n)).collect();
     for n in pl.list("donors") {
         if !need.iter().any(|m| n.eq(&Val::s(m))) {

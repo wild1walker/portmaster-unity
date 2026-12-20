@@ -2,7 +2,7 @@
 //! validate_metadata, dump_toml): port.toml (or .json) over the defaults, resolved; port.toml
 //! written back with each section explained.
 use crate::dict;
-use crate::routes::route_donors;
+use crate::routes::{player_versions, route_donors};
 use crate::rx;
 use crate::val::{Dict, Val};
 use crate::{exit, pyjson};
@@ -510,6 +510,15 @@ pub fn validate(cfg: &Dict) -> Result<()> {
             ));
         }
     }
+    if let Some(u) = pl.get("unity").filter(|u| u.truthy()) {
+        if p.str("route") != "mono-arm64" || !u.as_str().is_some_and(rx::unity_version) {
+            errs.push(format!(
+                "player.unity {}: for the mono-arm64 route, the Unity version of the player where it is not the game's \
+                 (a 5.6 game on 2017.4's, e.g. \"2017.4.40f1\")",
+                u.repr()
+            ));
+        }
+    }
     if pl.truthy("il2cpp")
         && (p.str("route") != "apk" || !pl.get("backend").is_some_and(|b| b.eq(&Val::s("mono"))))
     {
@@ -786,7 +795,7 @@ pub fn dump_toml(cfg: &Dict, route: &Dict, drafted: &[&str]) -> Result<String> {
             if sec == "player" && k == "donors" {
                 let pl = cfg.dict("player");
                 let opt_str = |k: &str| pl.get(k).map_or("None".to_string(), Val::py_str);
-                let made = route_donors(route, cfg.dict("game").list("unity_versions"), &opt_str("backend"), &opt_str("abi"));
+                let made = route_donors(route, &player_versions(cfg), &opt_str("backend"), &opt_str("abi"));
                 if !made.is_empty() {
                     out.push(format!("# donors port new ships for the route and game.unity_versions: {}", made.join(", ")));
                 }
