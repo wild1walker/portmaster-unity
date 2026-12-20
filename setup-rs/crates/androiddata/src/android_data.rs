@@ -171,6 +171,14 @@ impl Ctx {
         }
     }
 
+    /// The Unity version the written data is of: the game's, or the player's where the data moved to its line.
+    pub fn written_unity(&self) -> &Version {
+        match &self.player_unity {
+            Some(p) if retarget::moves_line(self.unity.line(), p.line()) => p,
+            _ => &self.unity,
+        }
+    }
+
     /// _retarget: a serialized file about to be saved, for the player of another release of the
     /// line (objects of changed layouts converted, the player's version). Returns notes.
     pub fn retarget_sf(&self, sf: &mut unityfs::SerializedFile) -> Result<Vec<String>, Stop> {
@@ -183,6 +191,10 @@ impl Ctx {
         let src = String::from_utf8_lossy(&sf.unity_version).into_owned();
         let mut notes = retarget::migrate(sf, &src, &rt)?;
         notes.push(format!("version {src} -> {rt}"));
+        // (what is read from here on are the migrated objects: the layouts of the new version)
+        if let Some(v) = unityfs::UnityVersion::parse(&rt) {
+            sf.version = v;
+        }
         sf.unity_version = rt.into_bytes();
         Ok(notes)
     }
