@@ -140,6 +140,8 @@ layout differs from glibc armhf (st_size etc.), so stat/fstat/lstat need convert
     BT.601 software conversion, H.264/HEVC → BT.709 as Unity's NV12 pass), logged as
     `video: clips {...}: BT.601 conversion`;
   - `--no-video-shader` leaves it out (then no frame shows).
+  - `--video-zero-copy` (port.toml `android_data.video_zero_copy = true`, off by default) lets `ua_host`
+    give hardware-decoded pictures to that shader without a copy ([runtime.md](runtime.md#hardware-pictures-without-a-copy-um_zerocopy)).
 
 ## 3. Managed assemblies
 

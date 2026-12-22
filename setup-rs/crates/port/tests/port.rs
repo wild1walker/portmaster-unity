@@ -370,6 +370,11 @@ fn lowmem_env() {
     validate(&cfg).unwrap();
     assert!(text::setup_env(&cfg, &[], None).replace('\'', "").contains("ASMPATCH=auto,hk-blur"));
     assert!(text::setup_env(&cfg, &[], None).replace('\'', "").contains("WWISE_BANKS=\n"));
+    // zero-copy video is opt-in: a default config packs without it
+    assert!(text::setup_env(&cfg, &[], None).contains("VIDEO_ZERO_COPY=0\n"));
+    let mut zc = cfg.clone();
+    zc.table("android_data").set("video_zero_copy", Val::Bool(true));
+    assert!(text::setup_env(&zc, &[], None).contains("VIDEO_ZERO_COPY=1\n"));
     cfg.table("wwise").set("banks", Val::s("StreamingAssets/Audio/GeneratedSoundBanks/Linux"));
     validate(&cfg).unwrap();
     assert!(text::setup_env(&cfg, &[], None).contains("WWISE_BANKS=StreamingAssets/Audio/GeneratedSoundBanks/Linux\n"));

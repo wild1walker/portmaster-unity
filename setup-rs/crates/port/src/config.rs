@@ -61,7 +61,7 @@ pub fn defaults() -> Dict {
             "settings" => Val::Dict(dict! { "graphics_apis" => Val::List(vec![Val::Int(11)]) }),
         }),
         "android_data" => Val::Dict(dict! {
-            "asmpatch" => s("off"), "video_shader" => Val::Bool(true), "swappy" => s("off"),
+            "asmpatch" => s("off"), "video_shader" => Val::Bool(true), "video_zero_copy" => Val::Bool(false), "swappy" => s("off"),
             "streaming_assets" => s("obb"), "data_path" => Val::Bool(false), "winbcl" => s("auto"),
             "name" => s(""), "package" => s(""), "args" => list(),
         }),

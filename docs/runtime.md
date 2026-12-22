@@ -406,8 +406,10 @@ decodes a clip as fast as it goes and prints the cost per frame.
 Where pmhwdec decodes on the video engine, the pictures can go to the GPU without the CPU copying them:
 each linear NV12 picture is lent as a dma-buf, `um_surface` imports it with
 `EGL_EXT_image_dma_buf_import` onto the clip's external texture, and an EGL fence returns it once
-the GPU has drawn it. `"video_zero_copy": 1` in `android_package.json` makes `ua_host` set
-`UM_ZEROCOPY=1`; `UM_ZEROCOPY_MAX` (default 3) is how many pictures may be out at once. Blasphemous
+the GPU has drawn it. It is a port option, off by default: `video_zero_copy = true` under
+`[android_data]` in port.toml (android-data `--video-zero-copy`) writes `"video_zero_copy": 1` into
+`android_package.json`, which makes `ua_host` set `UM_ZEROCOPY=1` (`UM_ZEROCOPY=1` or `0` in the
+environment wins, for tests); `UM_ZEROCOPY_MAX` (default 3) is how many pictures may be out at once. Blasphemous
 on muOS with its 1080p clips at full size: 53-76 % of the pictures shown against 0.2-40 % with
 the copy, game fps 46-49 during a clip against about 52, same picture (SSIM 0.992-1.0). Halving the
 clips at setup (`video.on_hardware = "smaller"`) still shows more (about 90 %), so Blasphemous keeps it.

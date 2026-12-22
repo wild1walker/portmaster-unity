@@ -76,6 +76,7 @@ const OPTS: &[Opt] = &[
     ),
     o("--no-inline-textures", "inline_textures", Kind::False, ""),
     o("--no-video-shader", "video_shader", Kind::False, ""),
+    o("--video-zero-copy", "video_zero_copy", Kind::True, ""),
     o(
         "--rewired-joysticks",
         "rewired_joysticks",
@@ -167,6 +168,8 @@ pub struct Args {
     pub async_upload_buffer: i64,
     pub inline_textures: bool,
     pub video_shader: bool,
+    /// ua_host may hand hardware-decoded pictures to the video shader without a copy (off by default)
+    pub video_zero_copy: bool,
     pub rewired_joysticks: i64,
     pub managed_file: Vec<String>,
     pub assembly_patch: Vec<(String, String)>,
@@ -205,7 +208,7 @@ pub const USAGE: &str =
                              [--swappy {keep,off,on}] [--any-unity-version]
                              [--data-version {player,keep}]
                              [--async-upload-buffer ASYNC_UPLOAD_BUFFER]
-                             [--no-inline-textures] [--no-video-shader]
+                             [--no-inline-textures] [--no-video-shader] [--video-zero-copy]
                              [--rewired-joysticks REWIRED_JOYSTICKS]
                              [--managed-file DLL] [--assembly-patch NAME COMMAND]
                              [--drop-missing-assembly DLL]
@@ -380,6 +383,7 @@ pub fn parse(argv: &[String]) -> Result<Option<Args>, String> {
         async_upload_buffer: int("async_upload_buffer", 0),
         inline_textures: !flag("inline_textures"),
         video_shader: !flag("video_shader"),
+        video_zero_copy: flag("video_zero_copy"),
         rewired_joysticks: int("rewired_joysticks", 4),
         managed_file: list("managed_file"),
         assembly_patch: vals
@@ -461,6 +465,12 @@ mod tests {
             (2, "all", 4)
         );
         assert!(a.loose_assets.is_none() && a.beside.is_none());
+    }
+
+    #[test]
+    fn video_zero_copy_is_opt_in() {
+        assert!(!parse(&v(&["--src", "x"])).unwrap().unwrap().video_zero_copy);
+        assert!(parse(&v(&["--src", "x", "--video-zero-copy"])).unwrap().unwrap().video_zero_copy);
     }
 
     #[test]

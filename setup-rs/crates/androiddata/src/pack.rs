@@ -645,8 +645,8 @@ pub fn pack(ctx: &mut Ctx, survey: &Survey) -> Result<Json, Stop> {
             "pack: compute work groups of up to {group} invocations (ua_host reports them as the driver's limits; the converted kernels run them in groups of 128)"
         ));
     }
-    if ctx.video_shader_pid.is_some() {
-        // this version's Hidden/VideoDecodeAndroid samples zero-copy pictures too (video_decode_android.shader)
+    if ctx.args.video_zero_copy && ctx.video_shader_pid.is_some() {
+        // opt-in (android_data.video_zero_copy): this version's Hidden/VideoDecodeAndroid samples zero-copy pictures too (video_decode_android.shader)
         res.set("video_zero_copy", 1i64.into());
         ctx.log("pack: video_zero_copy (ua_host may give hardware-decoded pictures to the video shader without copying them)");
     }

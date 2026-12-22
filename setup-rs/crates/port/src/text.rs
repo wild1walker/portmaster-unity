@@ -166,6 +166,7 @@ pub fn setup_env(cfg: &Dict, extra: &[String], sections: Option<&[Val]>) -> Stri
             format!("PACKAGE={}", qv(ad.get("package"))),
             format!("ASMPATCH={}", q(&asm)),
             format!("VIDEO_SHADER={}", if ad.get("video_shader").is_none_or(Val::truthy) { 1 } else { 0 }),
+            format!("VIDEO_ZERO_COPY={}", if ad.truthy("video_zero_copy") { 1 } else { 0 }),
             format!("SWAPPY={}", q(&or("swappy", "off"))),
             format!("STREAMING_ASSETS={}", q(&or("streaming_assets", "obb"))),
             format!("DATA_PATH={}", if ad.truthy("data_path") { 1 } else { 0 }),

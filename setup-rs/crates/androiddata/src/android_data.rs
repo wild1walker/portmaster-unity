@@ -1347,6 +1347,9 @@ fn opts_key(ctx: &Ctx) -> Json {
     if !a.video_shader {
         k.push("no-video-shader".into());
     }
+    if a.video_zero_copy {
+        k.push("video-zero-copy".into());
+    }
     if let Some(il) = &a.il2cpp {
         k.push(format!("il2cpp={il}").into());
     }
