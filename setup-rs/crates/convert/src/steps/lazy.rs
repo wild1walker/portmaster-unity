@@ -18,6 +18,10 @@
 //!           those ranges into its file cache, so the first use in play does not wait for the card. Objects that more
 //!           than a quarter of the lists named are left out (every room lists them: fonts, the player's own). A hint
 //!           only: a wrong or missing range costs a read, never changes what the game loads.
+//!   ahead_only  {"<scene name>": "<m_Name>|...", ...}: of a scene that lists more than it uses (one list for every boss
+//!           an arena can hold), read ahead only these
+//!   ahead_max_mb  64: a scene with more than this left is not read ahead (it would take longer than the scene's own
+//!           load, and memory a 1 GB handheld does not have); the log names it
 use super::{edits, int, objects, opt, section};
 use crate::error::Result;
 use crate::job::Job;
@@ -259,6 +263,37 @@ fn text_of(m: &Lists) -> String {
     s
 }
 
+/// The names of the game's scenes in build order (BuildSettings, in globalgamemanagers): scene N's own objects are in
+/// sharedassetsN.assets.
+fn scenes_of(f: &unityfs::DataFile) -> Vec<String> {
+    let Some(o) = f.sf.objects.iter().find(|o| o.class_id == 141) else {
+        return Vec::new();
+    };
+    let Ok(t) = f.sf.read_typetree(o.path_id) else {
+        return Vec::new();
+    };
+    let a = t.get("scenes").or_else(|| t.get("levels"));
+    let Some(a) = a.and_then(|v| v.as_array().map(|x| x.to_vec())) else {
+        return Vec::new();
+    };
+    a.iter()
+        .map(|v| {
+            let p = v.as_str().unwrap_or_default();
+            let p = p.rsplit('/').next().unwrap_or(p);
+            p.strip_suffix(".unity").unwrap_or(p).to_string()
+        })
+        .collect()
+}
+
+/// The scene a file belongs to: sharedassetsN.assets or levelN is scene N's.
+fn scene_index(base: &str) -> Option<usize> {
+    let n = base
+        .strip_prefix("sharedassets")
+        .and_then(|b| b.strip_suffix(".assets"))
+        .or_else(|| base.strip_prefix("level"))?;
+    n.parse().ok()
+}
+
 /// Without the ranges that more than a quarter of the scenes name (8 scenes or more).
 fn uncommon(m: &Lists) -> Lists {
     let mut n: BTreeMap<&Range, usize> = BTreeMap::new();
@@ -275,8 +310,17 @@ pub fn run(job: &mut Job) -> Result<()> {
     let c = section(
         &job.cfg,
         STEP,
-        &[("names", Json::Str(String::new())), ("ahead", Json::Bool(false))],
+        &[
+            ("names", Json::Str(String::new())),
+            ("ahead", Json::Bool(false)),
+            ("ahead_only", Json::Null),
+            ("ahead_max_mb", Json::Int(64)),
+        ],
     )?;
+    let only = |scene: &str| -> Option<BTreeSet<Vec<u8>>> {
+        let v = opt(&c, "ahead_only").get(scene)?.as_str()?;
+        Some(v.split('|').map(|n| n.trim().as_bytes().to_vec()).collect())
+    };
     let ahead = opt(&c, "ahead").truthy() && !job.is_done(STEP, OUT);
     let names = names_of(&c);
     if names.is_empty() {
@@ -294,6 +338,8 @@ pub fn run(job: &mut Job) -> Result<()> {
     let mut drop: BTreeSet<Key> = BTreeSet::new();
     let mut found: BTreeSet<Vec<u8>> = BTreeSet::new();
     let mut ranges: BTreeMap<Key, Range> = BTreeMap::new();
+    let mut range_names: BTreeMap<Range, Vec<u8>> = BTreeMap::new();
+    let mut scenes: Vec<String> = Vec::new();
     let mut names_files: Vec<Option<Option<Vec<String>>>> = Vec::with_capacity(files.len());
     for rel in &files {
         let f = match job.open(&job.path_in(rel), Default::default()) {
@@ -305,8 +351,12 @@ pub fn run(job: &mut Job) -> Result<()> {
         };
         let (keys, names_found) = survey(&f, rel, &names);
         if ahead {
-            for k in &keys {
+            if scenes.is_empty() {
+                scenes = scenes_of(&f);
+            }
+            for (k, n) in keys.iter().zip(&names_found) {
                 if let Some(r) = range_of(&f, rel, k.1) {
+                    range_names.insert(r.clone(), n.clone());
                     ranges.insert(k.clone(), r);
                 }
             }
@@ -376,7 +426,22 @@ pub fn run(job: &mut Job) -> Result<()> {
         names.len()
     ));
     if ahead {
-        let u = uncommon(&lists);
+        let mut u = uncommon(&lists);
+        let max = opt(&c, "ahead_max_mb").as_int().unwrap_or(64).max(0) as u64 * 1_000_000;
+        for (base, rs) in u.iter_mut() {
+            let name = scene_index(base).and_then(|i| scenes.get(i)).cloned().unwrap_or_default();
+            if let Some(o) = only(&name) {
+                rs.retain(|r| range_names.get(r).is_some_and(|n| o.contains(n)));
+            }
+            let b: u64 = rs.iter().map(|r| r.2).sum();
+            if b > max {
+                job.log(&format!(
+                    "{STEP}: {base} ({name}): {} MB is too much to read ahead (ahead_max_mb): left out",
+                    b / 1_000_000
+                ));
+                rs.clear();
+            }
+        }
         job.write(OUT, text_of(&u).as_bytes())?;
         let (scenes, bytes) = u.values().filter(|r| !r.is_empty()).fold((0, 0), |a, r| {
             (a.0 + 1, a.1.max(r.iter().map(|x| x.2).sum::<u64>()))

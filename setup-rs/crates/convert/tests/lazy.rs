@@ -232,3 +232,52 @@ fn ahead_lists_the_ranges() {
     assert_eq!(read(), want);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `ahead_only` keeps the named objects of the scene of that name (BuildSettings' list, by the file's number), and
+/// `ahead_max_mb` leaves out a scene with more than that; a scene without a rule keeps all of its own.
+#[test]
+fn ahead_rules_by_scene() {
+    let Some(db) = madeup::db() else {
+        eprintln!("PMU_TPK not set: skipped");
+        return;
+    };
+    let dir = temp("rules");
+    let data = dir.join("Data");
+    let big = vec![7u8; 100 * 100 * 4];
+    let huge = vec![7u8; 600 * 600 * 4];
+    let s = madeup::serialized(
+        &db,
+        &[
+            o(28, 1, madeup::texture(&db, "red", (100, 100), 4, &big, None)),
+            o(28, 2, madeup::texture(&db, "blue", (100, 100), 4, &big, None)),
+            o(28, 3, madeup::texture(&db, "huge", (600, 600), 4, &huge, None)),
+        ],
+        &[],
+        true,
+    );
+    write(&data, "resources.assets", &s);
+    let mut bs = madeup::object(&db, 141);
+    let names = ["Assets/A.unity", "Assets/x/RED.unity", "Assets/ALL.unity", "Assets/BIG.unity"];
+    madeup::set(&mut bs, &["scenes"], Value::Array(names.iter().map(|n| Value::str(n)).collect()));
+    write(&data, "globalgamemanagers", &madeup::serialized(&db, &[o(141, 1, bs)], &[], false));
+    for (n, l) in [(1, vec![(1, 1), (1, 2)]), (2, vec![(1, 1), (1, 2)]), (3, vec![(1, 1), (1, 3)])] {
+        let v = [o(150, 2, madeup::preload_data(&db, &l))];
+        let b = madeup::serialized(&db, &v, &["resources.assets"], false);
+        write(&data, &format!("sharedassets{n}.assets"), &b);
+    }
+    let mut c = cli(&dir, "red|blue|huge");
+    std::fs::write(
+        dir.join("lazy.json"),
+        r#"{"steps": ["lazy"], "lazy": {"ahead": true, "ahead_max_mb": 1, "ahead_only": {"RED": "red|none"}}}"#,
+    )
+    .unwrap();
+    c.sets = vec!["lazy.names=red|blue|huge".into()];
+    cli::run(&c).unwrap();
+    let t = std::fs::read_to_string(data.join("lazysheets.txt")).unwrap();
+    let n: Vec<(&str, usize)> = t
+        .lines()
+        .map(|l| (l.split('\t').next().unwrap(), l.split('\t').count() - 1))
+        .collect();
+    assert_eq!(n, [("sharedassets1.assets", 1), ("sharedassets2.assets", 2)]);
+    let _ = std::fs::remove_dir_all(&dir);
+}

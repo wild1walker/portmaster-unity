@@ -516,7 +516,10 @@ Unity loads such an asset when something uses it (a reference dereferenced), and
 (runtime.md) gives back what the first scenes loaded ([profiling.md](profiling.md#where-a-games-memory-goes-on-a-1-gb-handheld-hollow-knight-2026-11-12)).
 `ahead = true` also writes `lazysheets.txt` into the data folder: for each scene file whose preload list lost objects, one
 line of `<file>:<offset>:<size>` (the objects' own bytes, or the `.resS` range a texture streams from), without those more
-than a quarter of the scenes name. ua_host's `UA_LAZY_AHEAD` reads those ranges while the scene loads (docs/runtime.md).
+than a quarter of the scenes name. A scene whose list holds more than it uses (one arena, one list for each of its bosses)
+gets the names it does use: `[convert.lazy.ahead_only]`, `<scene name> = "<name>|<name>"`; one with more than
+`ahead_max_mb` (64) is left out and named in the log. Look at the sizes in the setup's log before a release: Blasphemous's
+ten Amanecida rooms each listed the same 162 sheets, 184 MB, of which a fight uses 31 - 50. ua_host's `UA_LAZY_AHEAD` reads those ranges while the scene loads (docs/runtime.md).
 
 `cargo test -p convert --test lazy` (with `PMU_TPK`): made-up files, the lists' entries replaced, the files' sizes
 the same, a second run without changes.
