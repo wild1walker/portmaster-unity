@@ -97,9 +97,20 @@ impl Binding {
         }
         Some(if self.packed {
             self.extra[1] >> 1
+        } else if self.byte_packed() {
+            self.extra[0] & 0xff
         } else {
             self.extra[0]
         })
+    }
+
+    /// An unpacked texture whose first int holds the dimension in its low byte and the sampler
+    /// slot above it (`dim | sampler << 8`, the second int 0): the 201708220 serializer as Unity
+    /// 2017.4.12f1's Direct3D 11 compiler writes it (The Messenger: TextMeshPro's `_MainTex` 514 =
+    /// 2D with sampler 2, Sprites/Default's `_AlphaTex` 258 = 2D with sampler 1). A dimension is
+    /// at most 6 (TextureDimension), so a first int outside 0..=255 cannot be a plain one.
+    fn byte_packed(&self) -> bool {
+        !self.packed && self.kind == KIND_TEXTURE && !(0..=0xff).contains(&self.extra[0]) && self.extra[1] == 0
     }
 
     /// A texture's sampler index (-1: an inline sampler state).
@@ -109,6 +120,8 @@ impl Binding {
         }
         Some(if self.packed {
             self.extra[0]
+        } else if self.byte_packed() {
+            self.extra[0] >> 8
         } else {
             self.extra[1]
         })
@@ -1149,6 +1162,24 @@ mod tests {
             .0
             .contains("vector _MainTex_ST of 2 rows"));
     }
+    #[test]
+    fn texture_dim_and_sampler_in_one_int_2017_4_12() {
+        let t = |e0: i32, e1: i32| Binding {
+            name: "_MainTex".into(),
+            kind: KIND_TEXTURE,
+            index: 0,
+            extra: vec![e0, e1],
+            packed: false,
+            enc: None,
+        };
+        // 2017.4.12f1's D3D11 entries: dim | sampler << 8
+        assert_eq!((t(514, 0).dim(), t(514, 0).sampler()), (Some(2), Some(2)));
+        assert_eq!((t(258, 0).dim(), t(258, 0).sampler()), (Some(2), Some(1)));
+        // sampler 0, and the two-int layout, read as before
+        assert_eq!((t(2, 0).dim(), t(2, 0).sampler()), (Some(2), Some(0)));
+        assert_eq!((t(3, 1).dim(), t(3, 1).sampler()), (Some(3), Some(1)));
+    }
+
 
     #[test]
     fn gl_bindings_typed() {
