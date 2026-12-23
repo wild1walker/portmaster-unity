@@ -30,6 +30,17 @@ void unityforeach_frame(void) {}
 void unityanim_on_load(uintptr_t base, size_t size) { (void)base; (void)size; }
 void unityanim_on_load_patch(uintptr_t base, size_t size) { (void)base; (void)size; }
 void unityanim_frame(void) {}
+void unitychanges_frame(void) {}
+void unitychanges_on_load(uintptr_t b, size_t s) { (void)b; (void)s; }
+void unitychanges_on_load_patch(uintptr_t b, size_t s) { (void)b; (void)s; }
+void unityrays_frame(void) {}
+void unityrays_on_load(uintptr_t b, size_t s) { (void)b; (void)s; }
+void unityrays_on_load_patch(uintptr_t b, size_t s) { (void)b; (void)s; }
+void unitypolys_frame(void) {}
+void unitypolys_on_load(uintptr_t b, size_t s) { (void)b; (void)s; }
+void unitypolys_on_load_patch(uintptr_t b, size_t s) { (void)b; (void)s; }
+void unityreverb_frame(void) {}
+void unityreverb_on_load(uintptr_t b, size_t s) { (void)b; (void)s; }
 const char *so_name(so_module *m) { (void)m; return NULL; }
 uintptr_t so_base(so_module *m) { (void)m; return 0; }
 size_t so_size(so_module *m) { (void)m; return 0; }

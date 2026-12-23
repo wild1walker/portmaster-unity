@@ -4333,6 +4333,48 @@ Scripted tests through the console, lessons (2026-11-24, the 64-bit build on muO
 - `execution y` turns on the game's debug executions, but the enemy must still be stunned in reach: the one room with
   enemies near the start that was tried (D01Z01S03) has shield soldiers on ledges a scripted walk does not reach.
 
+## Blasphemous's slowest rooms: three pieces of Unity's 2D physics (2026-12-23)
+
+Three exact replacements in ua_host for Unity 2017.4.40f1 arm64-v8a, measured together on the BattleXP G350, started
+from EmulationStation, same build, order off / on / on / off, boss rush fights with their timer shown:
+
+| fps | off | on | on | off |
+|---|---|---|---|---|
+| Mother of Mothers, D04Z02S11 | 34.9 | 38.8 | 38.0 | 35.3 |
+| Sierpes' arena, D20Z02S08 | 34.9 | 38.1 | 37.8 | 34.5 |
+| Amanecida, D22Z01S14 | 45.9 | 45.7 | 48.0 | 45.5 |
+| Amanecida, D22Z01S12 | 42.6 | 44.5 | 43.7 | 42.9 |
+| Amanecida, D22Z01S13 | 44.8 | 48.2 | 48.3 | 44.3 |
+
+So 3 - 4 fps in the two slow rooms and 1 - 4 in the fights (S14's first pair shows nothing: the fights aren't the same
+twice). None of these places reaches 60 fps with them. Memory is level (132 - 139 MB available at the least).
+
+### Blasphemous: which transforms moved, asked before every ray
+
+`autoSyncTransforms` makes every 2D query ask `TransformChangeDispatch` which transforms changed. Unity answers with jobs:
+a block, a job for each range, the workers woken, all waited for, for a hierarchy or two. `UA_CHANGES` does the same walk
+as one range on the calling thread when at most 1024 transforms are to be looked through. `verify` in the game: 217,506
+lists, 0 different.
+
+### Blasphemous: a ray walks the collider tree twice
+
+`Raycast2DQuery::RunQuery` looks for the colliders the ray starts in (one walk), then casts the ray (a second walk of the
+same tree), and cuts each fixture with the ray before it looks at the layer. `UA_RAYS` carries both questions in one walk
+and looks at the layer first. D04Z02S11 casts 220 rays a frame (3.9 of 28.5 ms). `verify` in the game: 1,729,797 rays, 0
+different.
+
+**A check that compared nothing passes.** The first `verify` run said "0 different" with no ray compared: every ray of the
+old API carries a depth filter of -FLT_MAX to FLT_MAX, and rays with a depth filter were left to Unity. Print how many
+were compared beside how many differ, and fail the run when the first is 0.
+
+### Blasphemous: a moving polygon collider is cut into shapes again
+
+A `PolygonCollider2D` whose Transform moves is made again at the next sync, and its outline cut into convex shapes by
+libtess2, though in its body's space it is the same outline. Sierpes' arena does this 16 times a frame, each time with
+the same input (1.9 of 29.6 ms). `UA_POLYS` keeps the shapes of the last 512 outlines. `verify` in the game: 46,373 cuts, 0
+different. A `b2PolygonShape` has 8 vertex slots and Unity sets only the first `count`: the rest hold what was in memory
+before, and comparing them gives false differences.
+
 ## UnityMain's memory waits on the G350 (Enter the Gungeon, Bullet Hell, 2026-12-01)
 
 What UnityMain's cycles wait for, counted (`hwcount` on UnityMain, the render thread and ua_host's GL thread, 20 s)

@@ -68,6 +68,9 @@
 #include "enginerw.h"
 #include "unityphys2d.h"
 #include "unityforeach.h"
+#include "unitychanges.h"
+#include "unityrays.h"
+#include "unitypolys.h"
 #include "unityanim.h"
 #include "unityreverb.h"
 #include "unitylayers.h"
@@ -414,6 +417,9 @@ void unityhooks_frame(void)
     enginerw_frame();                           // UA_ENGINE_COUNT and the engine rewrites (enginerw.c)
     unityphys2d_frame();                        // UA_PHYS2D
     unityforeach_frame();                       // UA_JOB_BATCH
+    unitychanges_frame();                       // UA_CHANGES
+    unityrays_frame();                          // UA_RAYS
+    unitypolys_frame();
     unityanim_frame();                          // UA_ANIM_MOTIONX
     unityreverb_frame();                        // UA_FMOD_REVERB
     if (!g_psync_set || ++frames != 2) return;       // (the device made, the game's own start-up settings applied)
@@ -430,6 +436,9 @@ void unityhooks_on_load(so_module *m)
     size_t size = so_size(m);
     enginerw_on_load_match(base, size);         // enginerw.c: its rows checked before any hook changes libunity
     unityphys2d_on_load(base, size);            // UA_PHYS2D (unityphys2d.c): its rows checked likewise
+    unitychanges_on_load(base, size);           // UA_CHANGES (unitychanges.c): rows checked likewise
+    unityrays_on_load(base, size);              // UA_RAYS (unityrays.c): rows checked likewise
+    unitypolys_on_load(base, size);
     unityforeach_on_load(base, size);           // UA_JOB_BATCH (unityforeach.c)
     unityanim_on_load(base, size);              // UA_ANIM_MOTIONX (unityanim.c): rows checked likewise
     unitylayers_on_load(base, size);            // UaHost::LayersInScene (unitylayers.c): rows only checked
@@ -444,6 +453,9 @@ void unityhooks_on_load(so_module *m)
     unityprefetch_on_load(base, size);          // UA_PREFETCH (unityprefetch.c)
     enginerw_on_load_patch(base, size);         // UA_ENGINE_COUNT and the engine rewrites (enginerw.c)
     unityphys2d_on_load_patch(base, size);      // UA_PHYS2D (unityphys2d.c)
+    unitychanges_on_load_patch(base, size);     // UA_CHANGES (unitychanges.c)
+    unityrays_on_load_patch(base, size);        // UA_RAYS (unityrays.c)
+    unitypolys_on_load_patch(base, size);
     unityanim_on_load_patch(base, size);        // UA_ANIM_MOTIONX (unityanim.c)
     unityreverb_on_load(base, size);            // UA_FMOD_REVERB (unityreverb.c)
     if (!unityhooks_gfx_jobs()) return;
