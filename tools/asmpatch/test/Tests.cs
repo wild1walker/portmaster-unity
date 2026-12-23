@@ -43,6 +43,7 @@ static partial class TestMain
             StandardBloomTests();
             UnionTests();
             InlineTests();
+            RegexOnceTests();
             BlasphemousTests();
             BlasphemousCatalogsTests();
             BlasphemousScanTests();
