@@ -4360,7 +4360,7 @@ lists, 0 different.
 
 `Raycast2DQuery::RunQuery` looks for the colliders the ray starts in (one walk), then casts the ray (a second walk of the
 same tree), and cuts each fixture with the ray before it looks at the layer. `UA_RAYS` carries both questions in one walk
-and looks at the layer first. D04Z02S11 casts 220 rays a frame (3.9 of 28.5 ms). `verify` in the game: 1,729,797 rays, 0
+and looks at the layer first. D04Z02S11 casts 220 rays a frame (3.9 of 28.5 ms). `verify` in the game: 1,729,577 rays, 0
 different.
 
 **A check that compared nothing passes.** The first `verify` run said "0 different" with no ray compared: every ray of the
