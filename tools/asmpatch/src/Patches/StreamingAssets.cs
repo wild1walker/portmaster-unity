@@ -52,10 +52,11 @@ abstract class FolderPatch : Patch
 
     public override Result Run(Game game, bool apply)
     {
-        var flow = PathFlow.For(game);
-        var reads = flow.Sites.Where(s => s.Source == Source && !s.Patched).ToList();
+        // (every read: where its value goes changes nothing, so no path is followed)
+        var sites = EveryRead ? PathFlow.Reads(game, Source) : PathFlow.For(game).Sites;
+        var reads = sites.Where(s => s.Source == Source && !s.Patched).ToList();
         var pick = reads.Where(s => EveryRead || s.ReachesFiles).ToList();
-        var patched = flow.Sites.Where(s => s.Source == Source && s.Patched).ToList();
+        var patched = sites.Where(s => s.Source == Source && s.Patched).ToList();
         if (pick.Count == 0 && patched.Count > 0)
         {
             var done = new Result { Outcome = Outcome.AlreadyApplied };
@@ -74,7 +75,7 @@ abstract class FolderPatch : Patch
             var file = game.FileOf(asm);
             foreach (var s in g)
                 r.Details.Add($"{file}: {PathFlow.Where(s.Method)}: {Getter} -> {Folder}/ beside the APK" +
-                              (s.Sinks.Count > 0 ? $" ({string.Join(", ", s.Sinks.Take(6))}{(s.Sinks.Count > 6 ? ", ..." : "")})" : " (no sink found)"));
+                              (s.Sinks.Count > 0 ? $" ({string.Join(", ", s.Sinks.Take(6))}{(s.Sinks.Count > 6 ? ", ..." : "")})" : EveryRead ? "" : " (no sink found)"));
             if (!apply) continue;
             var helper = Helper(asm.MainModule, g.First().Ins.Operand as MethodReference);
             foreach (var s in g)
@@ -265,8 +266,63 @@ sealed class PathFlow
     static readonly Dictionary<Game, PathFlow> cache = new();
     public static PathFlow For(Game g)
     {
-        if (!cache.TryGetValue(g, out var f)) cache[g] = f = new PathFlow(g);
+        if (!cache.TryGetValue(g, out var f))
+            cache[g] = f = PathList.For(g) is { } sites ? new PathFlow(sites) : new PathFlow(g);
         return f;
+    }
+    /// <summary>Every read of one folder, found by its call alone: only the methods of assemblies that name the getter
+    /// (or have the helper of an earlier run) are looked at.</summary>
+    public static List<Site> Reads(Game game, Src source)
+    {
+        var res = new List<Site>();
+        foreach (var asm in game.Names.Where(Analysed).Select(game.Load).Where(a => a != null).ToList())
+        {
+            var mod = asm.MainModule;
+            if (mod.GetType("", FolderPatch.HelperType) == null &&
+                !mod.GetMemberReferences().Any(r => Sources.Any(s => s.src == source && s.member == r.Name && s.type == r.DeclaringType?.FullName)))
+                continue;
+            bool keep = game.Changed.Contains(asm);
+            foreach (var t in Cecil.AllTypes(mod))
+            {
+                if (t.Name == FolderPatch.HelperType) continue;
+                foreach (var m in t.Methods)
+                {
+                    if (!m.HasBody) continue;
+                    int n = res.Count;
+                    foreach (var i in m.Body.Instructions)
+                        if (SourceOf(i, out bool patched) == source)
+                            res.Add(new Site { Id = res.Count, Source = source, Asm = asm, Method = m, Ins = i, Patched = patched });
+                    if (res.Count == n && !keep) m.Body = null;      // (read again from the file if asked for)
+                }
+            }
+        }
+        return res;
+    }
+
+    /// <summary>The analysis itself, a path list or not.</summary>
+    public static PathFlow Analyse(Game g) => new(g);
+
+    PathFlow(List<Site> listed)
+    {
+        Sites = listed;
+        HelperSites = listed.Count(s => s.Patched);
+    }
+
+    /// <summary>The folder an instruction reads: a call of one of the getters, or of an earlier run's helper (patched).</summary>
+    public static Src? SourceOf(Instruction i, out bool patched)
+    {
+        patched = false;
+        if (i.OpCode.Code is not (Code.Call or Code.Callvirt) || i.Operand is not MethodReference mr) return null;
+        var dt = mr.DeclaringType.GetElementType().FullName;
+        if (dt == FolderPatch.HelperType)
+        {
+            patched = true;
+            return mr.Name == DataPathPatch.HelperMethod ? Src.DataPath : Src.StreamingAssets;
+        }
+        if (mr.Parameters.Count == 0)
+            foreach (var s in Sources)
+                if (s.type == dt && s.member == mr.Name) return s.src;
+        return null;
     }
 
     static (string type, string member, Src src)[] Sources =
@@ -293,72 +349,117 @@ sealed class PathFlow
     {
         public HashSet<int>[] Args, Locals;
         public HashSet<int> Ret;
+        public List<TargetSet> In;                              // the target sets this method is in
     }
 
-    readonly Dictionary<string, List<MethodDefinition>> byKey = new(StringComparer.Ordinal);       // name/arity keys
-    readonly Dictionary<string, List<MethodDefinition>> virtualsByName = new(StringComparer.Ordinal);
-    readonly Dictionary<string, HashSet<int>> fields = new(StringComparer.Ordinal);
-    readonly Dictionary<string, List<MethodDefinition>> fieldReaders = new(StringComparer.Ordinal);
-    readonly Dictionary<string, List<MethodDefinition>> callers = new(StringComparer.Ordinal);
+    /// <summary>The methods a call can run, with what all its calls gave them (Args) and what any of them
+    /// returns (Ret): a call of a method with thousands of overrides looks here, not at each of them.</summary>
+    sealed class TargetSet
+    {
+        public readonly List<MethodDefinition> Methods = new();
+        public HashSet<int>[] Args = Array.Empty<HashSet<int>>();
+        public HashSet<int> Ret;
+    }
+
+    readonly Dictionary<Key, Uniq<MethodDefinition>> byKey = new();       // name/arity keys
+    readonly Dictionary<Key, Uniq<MethodDefinition>> virtualsByName = new();
+    readonly Dictionary<Key, HashSet<int>> fields = new();
+    readonly Dictionary<Key, Uniq<MethodDefinition>> fieldReaders = new();
+    readonly Dictionary<Key, Uniq<MethodDefinition>> callers = new();
     readonly Dictionary<MethodDefinition, MState> states = new();
     readonly Dictionary<MethodDefinition, AssemblyDefinition> asmOf = new();
     readonly Dictionary<Instruction, Site> siteAt = new();
-    readonly Dictionary<TypeDefinition, HashSet<string>> supers = new();
-    readonly Dictionary<(string, bool), List<MethodDefinition>> targetCache = new();
+    readonly Dictionary<TypeDefinition, HashSet<int>> supers = new();
+    readonly Dictionary<(Key, bool), TargetSet> targetCache = new();
     readonly Queue<MethodDefinition> work = new();
     readonly HashSet<MethodDefinition> queued = new();
 
-    public static string MKey(MethodReference m) => m.DeclaringType.GetElementType().FullName + "::" + m.Name + "/" + m.Parameters.Count;
-    static string FKey(FieldReference f) => f.DeclaringType.GetElementType().FullName + "::" + f.Name;
+    /// <summary>A method's or field's name in the tables: its type's number, its own name, its parameter count
+    /// (-1: a field). Small and made from the reference each time: a big game has a million references, and
+    /// Cecil makes many of them anew with every reading of a body.</summary>
+    readonly record struct Key(int Type, string Name, int Arity);
+    readonly Dictionary<string, int> typeIds = new(StringComparer.Ordinal);
+    int TypeId(TypeReference t)
+    {
+        var n = t.GetElementType().FullName;
+        if (!typeIds.TryGetValue(n, out var id)) typeIds[n] = id = typeIds.Count + 1;    // (0: no type)
+        return id;
+    }
+    Key KeyOf(MethodReference m) => new(TypeId(m.DeclaringType), m.Name, m.Parameters.Count);
+    Key KeyOf(FieldReference f) => new(TypeId(f.DeclaringType), f.Name, -1);
     public static string Where(MethodDefinition m) => m.DeclaringType.FullName + "." + m.Name;
+
+    // Methods whose body stays: patched already by an earlier patch, or with a site (its instruction is changed later)
+    readonly HashSet<MethodDefinition> keepBody = new();
+    readonly HashSet<AssemblyDefinition> keepAsm;
+
+    /// <summary>Lets go of a method's instructions: Cecil reads them again from the file when they are asked for
+    /// (all bodies of a big game at once are over 1 GB).</summary>
+    void Release(MethodDefinition m)
+    {
+        if (!keepBody.Contains(m) && !keepAsm.Contains(asmOf[m])) m.Body = null;
+    }
 
     PathFlow(Game game)
     {
-        foreach (var asm in game.Assemblies.Where(a => Analysed(a.Name.Name)))
+        keepAsm = new(game.Changed);
+        foreach (var asm in game.Names.Where(Analysed).Select(game.Load).Where(a => a != null).ToList())
             foreach (var t in Cecil.AllTypes(asm.MainModule))
                 foreach (var m in t.Methods)
                 {
                     asmOf[m] = asm;
-                    Add(byKey, MKey(m), m);
-                    if (m.IsVirtual && !m.IsStatic) Add(virtualsByName, m.Name + "/" + m.Parameters.Count, m);
+                    Add(byKey, KeyOf(m), m);
+                    if (m.IsVirtual && !m.IsStatic) Add(virtualsByName, new Key(0, m.Name, m.Parameters.Count), m);
                     if (!m.HasBody) continue;
                     foreach (var i in m.Body.Instructions)
                     {
                         if (i.Operand is FieldReference f && (i.OpCode.Code is Code.Ldfld or Code.Ldsfld or Code.Ldflda or Code.Ldsflda))
-                            Add(fieldReaders, FKey(f), m);
+                            Add(fieldReaders, KeyOf(f), m);
                         else if (i.Operand is MethodReference mr)
                         {
-                            Add(callers, MKey(mr), m);
-                            var dt = mr.DeclaringType.GetElementType().FullName;
-                            var src = Sources.FirstOrDefault(s => s.type == dt && s.member == mr.Name && mr.Parameters.Count == 0);
-                            bool helper = dt == FolderPatch.HelperType;
+                            Add(callers, KeyOf(mr), m);
                             if (t.Name == FolderPatch.HelperType) continue;              // (the helper's own reads)
-                            if ((src.type != null || helper) && i.OpCode.Code is Code.Call or Code.Callvirt)
+                            var src = SourceOf(i, out bool helper);
+                            if (src != null)
                             {
-                                var hs = mr.Name == DataPathPatch.HelperMethod ? Src.DataPath : Src.StreamingAssets;
-                                var site = new Site { Id = Sites.Count, Source = helper ? hs : src.src, Asm = asm, Method = m, Ins = i, Patched = helper };
+                                var site = new Site { Id = Sites.Count, Source = src.Value, Asm = asm, Method = m, Ins = i, Patched = helper };
                                 Sites.Add(site);
                                 siteAt[i] = site;
+                                keepBody.Add(m);
                                 Enqueue(m);
                             }
                             if (helper) HelperSites++;
                         }
                     }
+                    Release(m);
                 }
         while (work.Count > 0)
         {
             var m = work.Dequeue();
             queued.Remove(m);
             Analyse(m);
+            Release(m);
         }
         foreach (var s in Sites)
             s.ReachesFiles = s.Sinks.Any(x => !x.StartsWith("Unity:"));
     }
 
-    static void Add<T>(Dictionary<string, List<T>> d, string k, T v)
+    static void Add<T>(Dictionary<Key, Uniq<T>> d, Key k, T v)
     {
-        if (!d.TryGetValue(k, out var l)) d[k] = l = new List<T>();
-        if (!l.Contains(v)) l.Add(v);
+        if (!d.TryGetValue(k, out var l)) d[k] = l = new Uniq<T> { Capacity = 1 };     // (most have one)
+        l.Add(v);
+    }
+
+    /// <summary>A list without duplicates, in the order added. A long one keeps a set beside it: a big game's
+    /// ToString or Dispose has tens of thousands of callers, and a virtual call adds its caller to every override's.</summary>
+    sealed class Uniq<T> : List<T>
+    {
+        HashSet<T> seen;
+        public new void Add(T v)
+        {
+            if (seen == null && Count >= 16) seen = new HashSet<T>(this);
+            if (seen != null ? seen.Add(v) : !Contains(v)) base.Add(v);
+        }
     }
 
     void Enqueue(MethodDefinition m) { if (m.HasBody && queued.Add(m)) work.Enqueue(m); }
@@ -370,7 +471,6 @@ sealed class PathFlow
             states[m] = s = new MState
             {
                 Args = new HashSet<int>[m.Parameters.Count + (m.HasThis ? 1 : 0)],
-                Locals = new HashSet<int>[m.HasBody ? m.Body.Variables.Count : 0],
             };
         return s;
     }
@@ -405,7 +505,7 @@ sealed class PathFlow
     sealed class Val
     {
         public HashSet<int> T;
-        public string Field; public int Local = -1, Arg = -1;
+        public Key Field; public int Local = -1, Arg = -1;
         public Val(HashSet<int> t) { T = t; }
     }
 
@@ -414,6 +514,7 @@ sealed class PathFlow
     {
         var st = State(m);
         var body = m.Body;
+        st.Locals ??= new HashSet<int>[body.Variables.Count];     // (here: State is asked for every override of a call)
         var ins = body.Instructions;
         var entry = new Dictionary<Instruction, List<Val>>();
         if (ins.Count == 0) return;
@@ -477,7 +578,7 @@ sealed class PathFlow
         bool ch = false;
         if (v.Local >= 0 && v.Local < st.Locals.Length) ch |= UnionInto(ref st.Locals[v.Local], t);
         if (v.Arg >= 0 && v.Arg < st.Args.Length) ch |= UnionInto(ref st.Args[v.Arg], t);
-        if (v.Field != null)
+        if (v.Field.Type != 0)
         {
             fields.TryGetValue(v.Field, out var f);
             if (UnionInto(ref f, t)) { fields[v.Field] = f; fieldReaders.TryGetValue(v.Field, out var rd); EnqueueAll(rd); }
@@ -539,7 +640,7 @@ sealed class PathFlow
             case Code.Ldfld: case Code.Ldflda: case Code.Ldsfld: case Code.Ldsflda:
             {
                 if (c is Code.Ldfld or Code.Ldflda) Pop(s);
-                var k = FKey((FieldReference)i.Operand);
+                var k = KeyOf((FieldReference)i.Operand);
                 fields.TryGetValue(k, out var t);
                 s.Add(new Val(t) { Field = k });
                 return false;
@@ -548,7 +649,7 @@ sealed class PathFlow
             {
                 var v = Pop(s);
                 if (c == Code.Stfld) Pop(s);
-                var k = FKey((FieldReference)i.Operand);
+                var k = KeyOf((FieldReference)i.Operand);
                 fields.TryGetValue(k, out var t);
                 if (UnionInto(ref t, v.T)) { fields[k] = t; fieldReaders.TryGetValue(k, out var rd); EnqueueAll(rd); }
                 return false;
@@ -578,7 +679,11 @@ sealed class PathFlow
                 if (m.ReturnType.MetadataType != MetadataType.Void && s.Count > 0)
                 {
                     var v = Pop(s);
-                    if (UnionInto(ref st.Ret, v.T)) RetChanged(m);
+                    if (UnionInto(ref st.Ret, v.T))
+                    {
+                        if (st.In != null) foreach (var g in st.In) UnionInto(ref g.Ret, v.T);
+                        RetChanged(m);
+                    }
                 }
                 return false;
             case Code.Call: case Code.Callvirt: case Code.Newobj:
@@ -623,10 +728,10 @@ sealed class PathFlow
     /// a base class or an interface (a virtual call names the method it overrides).</summary>
     void RetChanged(MethodDefinition m)
     {
-        callers.TryGetValue(MKey(m), out var cl); EnqueueAll(cl);
+        callers.TryGetValue(KeyOf(m), out var cl); EnqueueAll(cl);
         if (!m.IsVirtual) return;
         foreach (var s in Supers(m.DeclaringType))
-            if (callers.TryGetValue(s + "::" + m.Name + "/" + m.Parameters.Count, out var bl)) EnqueueAll(bl);
+            if (callers.TryGetValue(new Key(s, m.Name, m.Parameters.Count), out var bl)) EnqueueAll(bl);
     }
 
     // ---- calls ---------------------------------------------------------------------------
@@ -651,7 +756,7 @@ sealed class PathFlow
             i.Previous != null && i.Previous.OpCode.Code is Code.Ldftn or Code.Ldvirtftn && i.Previous.Operand is MethodReference fn)
         {
             HashSet<int> t = null;
-            foreach (var tm in Targets(fn, false)) { t = U(t, State(tm).Ret); Add(callers, MKey(fn), m); }
+            foreach (var tm in Targets(fn, false).Methods) { t = U(t, State(tm).Ret); Add(callers, KeyOf(fn), m); }
             s.Add(new Val(t));
             return false;
         }
@@ -660,19 +765,20 @@ sealed class PathFlow
         if (labelled) Sink(m, mr, dt, args, all, newobj);
         // (dispatching a virtual call only matters when labels can flow in or out)
         var targets = Targets(mr, i.OpCode.Code == Code.Callvirt && (labelled || Carries(mr.ReturnType)));
-        if (targets.Count > 0)
+        if (targets.Methods.Count > 0)
         {
-            HashSet<int> ret = null;
-            foreach (var tm in targets)
-            {
-                Add(callers, MKey(tm), m);             // (its return labels come back here)
-                var ts = State(tm);
-                int off = newobj ? 1 : 0;              // a constructor's argument 0 is the new object
-                for (int k = 0; k < n; k++)
-                    if (k + off < ts.Args.Length && UnionInto(ref ts.Args[k + off], args[k].T)) Enqueue(tm);
-                ret = U(ret, ts.Ret);
-            }
-            if (hasRet) s.Add(new Val(newobj ? null : ret));
+            // (their return labels come back here: the scan noted m as a caller of the called name, and
+            // RetChanged looks that up for the target's own name and for every type it derives from)
+            int off = newobj ? 1 : 0;                  // a constructor's argument 0 is the new object
+            if (targets.Args.Length < n) Array.Resize(ref targets.Args, n);
+            for (int k = 0; k < n; k++)
+                if (UnionInto(ref targets.Args[k], args[k].T))
+                    foreach (var tm in targets.Methods)
+                    {
+                        var ts = State(tm);
+                        if (k + off < ts.Args.Length && UnionInto(ref ts.Args[k + off], args[k].T)) Enqueue(tm);
+                    }
+            if (hasRet) s.Add(new Val(newobj ? null : targets.Ret));
             return changed;
         }
         // outside the analysed code: a string, path or collection result carries its arguments' labels
@@ -695,33 +801,41 @@ sealed class PathFlow
     /// <summary>The analysed methods a call can run: the method itself, or for a virtual call
     /// (and a call of a method without a body here) the overrides and implementations in types
     /// that derive from the called one's type.</summary>
-    List<MethodDefinition> Targets(MethodReference mr, bool virt)
+    TargetSet Targets(MethodReference mr, bool virt)
     {
-        var key = MKey(mr);
-        if (targetCache.TryGetValue((key, virt), out var res)) return res;
-        res = new List<MethodDefinition>();
+        var key = KeyOf(mr);
+        if (targetCache.TryGetValue((key, virt), out var set)) return set;
+        set = new TargetSet();
+        var res = set.Methods;
+        var have = new HashSet<MethodDefinition>();
         bool isVirtual = true;
         if (byKey.TryGetValue(key, out var l))
         {
-            foreach (var x in l) if (x.HasBody) res.Add(x);
+            foreach (var x in l) if (x.HasBody && have.Add(x)) res.Add(x);
             isVirtual = l.Any(x => x.IsVirtual || x.IsAbstract);
         }
-        var want = mr.DeclaringType.GetElementType().FullName;
-        if (virt && isVirtual && want != "System.Object" && virtualsByName.TryGetValue(mr.Name + "/" + mr.Parameters.Count, out var vs))
+        var want = TypeId(mr.DeclaringType);
+        if (virt && isVirtual && mr.DeclaringType.GetElementType().FullName != "System.Object" && virtualsByName.TryGetValue(new Key(0, mr.Name, mr.Parameters.Count), out var vs))
             foreach (var x in vs)
-                if (x.HasBody && !res.Contains(x) && Supers(x.DeclaringType).Contains(want)) res.Add(x);
-        targetCache[(key, virt)] = res;
-        return res;
+                if (x.HasBody && !have.Contains(x) && Supers(x.DeclaringType).Contains(want)) { have.Add(x); res.Add(x); }
+        foreach (var x in res)
+        {
+            var st = State(x);
+            (st.In ??= new()).Add(set);
+            UnionInto(ref set.Ret, st.Ret);
+        }
+        targetCache[(key, virt)] = set;
+        return set;
     }
 
-    HashSet<string> Supers(TypeDefinition t)
+    HashSet<int> Supers(TypeDefinition t)
     {
         if (supers.TryGetValue(t, out var s)) return s;
-        supers[t] = s = new HashSet<string>(StringComparer.Ordinal);
+        supers[t] = s = new HashSet<int>();
         foreach (var x in Cecil.Hierarchy(t))
         {
-            s.Add(x.FullName);
-            foreach (var itf in x.Interfaces) s.Add(itf.InterfaceType.GetElementType().FullName);
+            s.Add(TypeId(x));
+            foreach (var itf in x.Interfaces) s.Add(TypeId(itf.InterfaceType));
         }
         return s;
     }
@@ -812,7 +926,7 @@ sealed class PathFlow
     /// <summary>The file-access section of asmpatch --survey.</summary>
     public static void Print(Game game)
     {
-        var f = For(game);
+        var f = Analyse(game);
         Console.WriteLine();
         Console.WriteLine("file access (paths the code reads and where they reach):");
         bool any = false;
