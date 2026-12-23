@@ -178,3 +178,57 @@ fn lazy_on_made_up_data() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `ahead`: lazysheets.txt names, for each scene file, where the data of what its list lost lies (a texture's own
+/// bytes; one too small to matter and not streamed is left out); an object of the resource table's lists only is
+/// in no scene's line, and the list survives a second run.
+#[test]
+fn ahead_lists_the_ranges() {
+    let Some(db) = madeup::db() else {
+        eprintln!("PMU_TPK not set: skipped");
+        return;
+    };
+    let dir = temp("ahead");
+    let data = dir.join("Data");
+    let big = vec![7u8; 100 * 100 * 4];
+    let s0 = madeup::serialized(
+        &db,
+        &[
+            o(28, 1, madeup::texture(&db, "stays", (8, 8), 1, &[0; 64], None)),
+            o(28, 2, madeup::texture(&db, "sheet", (100, 100), 4, &big, None)),
+            o(28, 3, madeup::texture(&db, "small", (8, 8), 1, &[0; 64], None)),
+        ],
+        &[],
+        true,
+    );
+    write(&data, "resources.assets", &s0);
+    write(&data, "globalgamemanagers", &madeup::serialized(&db, &[], &[], false));
+    for (n, l) in [(1, vec![(1, 1), (1, 2), (1, 3)]), (2, vec![(1, 1), (1, 3)]), (3, vec![(1, 1)])] {
+        let s = madeup::serialized(
+            &db,
+            &[o(150, 2, madeup::preload_data(&db, &l))],
+            &["resources.assets"],
+            false,
+        );
+        write(&data, &format!("sharedassets{n}.assets"), &s);
+    }
+    let mut c = cli(&dir, "sheet|small");
+    c.sets.push("lazy.ahead=true".into());
+    cli::run(&c).unwrap();
+    let opts = Options {
+        db: Some(db.clone()),
+        ..Default::default()
+    };
+    let f = DataFile::open(data.join("resources.assets"), &opts).unwrap();
+    let t = f.sf.objects.iter().find(|x| x.path_id == 2).unwrap();
+    let want = format!(
+        "sharedassets1.assets\tresources.assets:{}:{}\n",
+        t.byte_start, t.byte_size
+    );
+    assert!(t.byte_size as usize > big.len());
+    let read = || std::fs::read_to_string(data.join("lazysheets.txt")).unwrap();
+    assert_eq!(read(), want);
+    cli::run(&c).unwrap();
+    assert_eq!(read(), want);
+    let _ = std::fs::remove_dir_all(&dir);
+}

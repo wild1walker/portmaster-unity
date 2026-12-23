@@ -4622,3 +4622,11 @@ bar (10 % of a core with an exact cut), so nothing was built. One clock step (4 
 real work gone at the same clock, and the frame's real lever stays UnityMain's clock-independent memory stalls
 (above). A cheap check left: Gungeon with `UA_FUTEX_SPIN` unset on the G350 (a setting, no build; Blasphemous there:
 58.64 -> 58.29 fps with 50).
+
+### A test helper that never ran (2026-12-22)
+
+An A/B of a read-ahead helper on the G350 showed no difference, twice, because its script was empty on the handheld:
+`devlock.py <who> -- ssh ... "cat > f" < f` gives the input to the lock's own checks, and the copy gets none. Open the
+input inside the held command (`-- bash -c '... "cat > f" < f'`), compare checksums after every copy, and make the
+summary fail when the helper's own line is missing from the log. With the helper really running, the main thread's waits
+for the card in five boss fights fell from 24 and 23 a run to 13 and 12.

@@ -64,6 +64,7 @@ void up_media_init(void);                  /* ../jni/up_media.c */
 #include "monodump.h"
 #include "memledger.h"
 #include "monoimage.h"
+#include "lazyahead.h"
 
 #include <dirent.h>
 #include <pthread.h>
@@ -642,6 +643,7 @@ int main(int argc, char **argv)
     so_add_shims(lockstep_shims());            // UA_PIC, UA_LOCKSTEP: the players' rand/srand on a state of their own (lockstep.c)
     so_add_shims(futex_table());               // UA_FUTEX_STATS, UA_FUTEX_SPIN: Baselib's futex calls
     so_add_shims(memledger_table());           // UA_MEM_LEDGER: who mapped what (the census reports it)
+    so_add_shims(lazyahead_table());           // UA_LAZY_AHEAD: a scene's lazy sheets read ahead (lazyahead.c)
     so_set_load_hook(on_load);                 // libunity (unityhooks.c), libmono (monoinvoke.c)
     // GL wrappers, each calling the next: the player -> glmemo.c (off while UA_GL_REC or UA_GL_RENAME is
     // on) -> glrec.c (UA_GL_REC: it calls glspec.c's layer
@@ -735,6 +737,7 @@ int main(int argc, char **argv)
     cfg.package_name = pkg;
     cfg.apk_path = apk;
     monoimage_set_apk(apk);                     // UA_MONO_IMAGE_MAP (monoimage.c)
+    lazyahead_start(apk);                       // UA_LAZY_AHEAD (lazyahead.c)
     android_set_asset_apk(apk);                 // AAssetManager: what assets/ beside it lacks, from the APK
     cfg.native_lib_dir = libdir;
     cfg.data_dir = data;

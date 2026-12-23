@@ -514,6 +514,10 @@ also what was given back since. Hollow Knight keeps every language's TextMeshPro
 reached from every text object: about 87 MB in every language and loaded again with every room. Out of the lists,
 Unity loads such an asset when something uses it (a reference dereferenced), and ua_host's `UA_UNLOAD_ASSETS`
 (runtime.md) gives back what the first scenes loaded ([profiling.md](profiling.md#where-a-games-memory-goes-on-a-1-gb-handheld-hollow-knight-2026-11-12)).
+`ahead = true` also writes `lazysheets.txt` into the data folder: for each scene file whose preload list lost objects, one
+line of `<file>:<offset>:<size>` (the objects' own bytes, or the `.resS` range a texture streams from), without those more
+than a quarter of the scenes name. ua_host's `UA_LAZY_AHEAD` reads those ranges while the scene loads (docs/runtime.md).
+
 `cargo test -p convert --test lazy` (with `PMU_TPK`): made-up files, the lists' entries replaced, the files' sizes
 the same, a second run without changes.
 

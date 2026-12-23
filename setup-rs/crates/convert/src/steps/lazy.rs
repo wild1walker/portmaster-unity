@@ -11,14 +11,24 @@
 //! resource's dependencies the resource itself), so no list, object or file changes length.
 //!
 //!   names   "<m_Name>|<m_Name>..." the objects' exact names; Texture2D, Font and TextAsset objects are looked up
+//!   ahead   true: also write lazysheets.txt (OUT) into the data folder: for each scene file (sharedassetsN.assets)
+//!           whose preload list lost objects, where their data lies, one line
+//!             <scene file>\t<file>:<offset>:<size>\t<file>:<offset>:<size>...
+//!           ua_host's UA_LAZY_AHEAD reads it: when Unity opens that scene file, a thread asks the kernel to read
+//!           those ranges into its file cache, so the first use in play does not wait for the card. Objects that more
+//!           than a quarter of the lists named are left out (every room lists them: fonts, the player's own). A hint
+//!           only: a wrong or missing range costs a read, never changes what the game loads.
 use super::{edits, int, objects, opt, section};
 use crate::error::Result;
 use crate::job::Job;
 use crate::pyjson::Json;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use unityfs::Value;
 
 pub const STEP: &str = "lazy";
+
+/// The list UA_LAZY_AHEAD reads (`ahead`), in the data folder.
+pub const OUT: &str = "lazysheets.txt";
 
 /// The classes whose objects can be named: Texture2D, Font, TextAsset.
 const NAMED: [i32; 3] = [28, 128, 49];
@@ -56,6 +66,7 @@ fn filter(
     rel: &str,
     drop: &BTreeSet<Key>,
     instead: Option<&Value>,
+    left_out: &mut BTreeSet<Key>,
 ) -> Result<usize> {
     let Some(items) = list.as_array_mut() else {
         return Ok(0);
@@ -64,7 +75,9 @@ fn filter(
     for p in items.iter() {
         let fid = int(p, "m_FileID")?;
         let pid = int(p, "m_PathID")? as i64;
-        hit.push(file_of(ext, rel, fid).is_some_and(|f| drop.contains(&(f, pid))));
+        let key = file_of(ext, rel, fid).map(|f| (f, pid)).filter(|k| drop.contains(k));
+        hit.push(key.is_some());
+        left_out.extend(key);
     }
     let n = hit.iter().filter(|h| **h).count();
     if n == 0 {
@@ -139,6 +152,16 @@ pub fn list_files(f: &unityfs::DataFile, rel: &str) -> Option<Vec<String>> {
 /// A file's PreloadData and ResourceManager lists without the objects in `drop` (saved in `f`, the same length):
 /// the number of entries left out.
 pub fn edit(f: &mut unityfs::DataFile, rel: &str, drop: &BTreeSet<Key>) -> Result<usize> {
+    edit_keys(f, rel, drop, &mut BTreeSet::new())
+}
+
+/// `edit`, with the objects left out of the file's PreloadData lists (a scene's) added to `scene`.
+pub fn edit_keys(
+    f: &mut unityfs::DataFile,
+    rel: &str,
+    drop: &BTreeSet<Key>,
+    scene: &mut BTreeSet<Key>,
+) -> Result<usize> {
     let ext: Vec<String> =
         f.sf.externals
             .iter()
@@ -153,7 +176,7 @@ pub fn edit(f: &mut unityfs::DataFile, rel: &str, drop: &BTreeSet<Key>) -> Resul
             "PreloadData" => {
                 let mut t = f.sf.read_typetree(pid)?;
                 let k = match t.get_mut("m_Assets") {
-                    Some(list) => filter(list, &ext, rel, drop, None)?,
+                    Some(list) => filter(list, &ext, rel, drop, None, scene)?,
                     None => 0,
                 };
                 if k > 0 {
@@ -168,7 +191,7 @@ pub fn edit(f: &mut unityfs::DataFile, rel: &str, drop: &BTreeSet<Key>) -> Resul
                     for d in deps.iter_mut() {
                         let own = d.get("m_Object").cloned();
                         if let Some(list) = d.get_mut("m_Dependencies") {
-                            k += filter(list, &ext, rel, drop, own.as_ref())?;
+                            k += filter(list, &ext, rel, drop, own.as_ref(), &mut BTreeSet::new())?;
                         }
                     }
                 }
@@ -183,8 +206,78 @@ pub fn edit(f: &mut unityfs::DataFile, rel: &str, drop: &BTreeSet<Key>) -> Resul
     Ok(n)
 }
 
+/// Where an object's data lies: (file, offset, size). Its own bytes, or the .resS range a Texture2D streams from.
+type Range = (String, u64, u64);
+
+/// An object smaller than this has no picture in it (its data is streamed, or there is nothing worth reading ahead).
+const INLINE_MIN: u64 = 16384;
+
+fn range_of(f: &unityfs::DataFile, rel: &str, pid: i64) -> Option<Range> {
+    let o = f.sf.objects.iter().find(|o| o.path_id == pid)?;
+    if o.byte_size as u64 >= INLINE_MIN {
+        let base = rel.rsplit('/').next().unwrap_or(rel).to_string();
+        return Some((base, o.byte_start as u64, o.byte_size as u64));
+    }
+    let t = f.sf.read_typetree(pid).ok()?;
+    let d = t.get("m_StreamData")?;
+    let path = d.get("path")?.as_str()?.rsplit('/').next()?.to_string();
+    let (off, size) = (int(d, "offset").ok()?, int(d, "size").ok()?);
+    (!path.is_empty() && size > 0 && off >= 0).then_some((path, off as u64, size as u64))
+}
+
+type Lists = BTreeMap<String, BTreeSet<Range>>;
+
+fn read_lists(text: &str) -> Lists {
+    let mut m = Lists::new();
+    for l in text.lines() {
+        let mut p = l.split('\t');
+        let Some(scene) = p.next().filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let e = m.entry(scene.to_string()).or_default();
+        for r in p {
+            let mut q = r.rsplitn(3, ':');
+            let size = q.next().and_then(|v| v.parse().ok());
+            let off = q.next().and_then(|v| v.parse().ok());
+            if let (Some(size), Some(off), Some(file)) = (size, off, q.next()) {
+                e.insert((file.to_string(), off, size));
+            }
+        }
+    }
+    m
+}
+
+fn text_of(m: &Lists) -> String {
+    let mut s = String::new();
+    for (scene, rs) in m.iter().filter(|(_, r)| !r.is_empty()) {
+        s.push_str(scene);
+        for (f, o, n) in rs {
+            s.push_str(&format!("\t{f}:{o}:{n}"));
+        }
+        s.push('\n');
+    }
+    s
+}
+
+/// Without the ranges that more than a quarter of the scenes name (8 scenes or more).
+fn uncommon(m: &Lists) -> Lists {
+    let mut n: BTreeMap<&Range, usize> = BTreeMap::new();
+    for r in m.values().flatten() {
+        *n.entry(r).or_default() += 1;
+    }
+    let most = (m.len() / 4).max(8);
+    m.iter()
+        .map(|(k, v)| (k.clone(), v.iter().filter(|r| n[r] <= most).cloned().collect()))
+        .collect()
+}
+
 pub fn run(job: &mut Job) -> Result<()> {
-    let c = section(&job.cfg, STEP, &[("names", Json::Str(String::new()))])?;
+    let c = section(
+        &job.cfg,
+        STEP,
+        &[("names", Json::Str(String::new())), ("ahead", Json::Bool(false))],
+    )?;
+    let ahead = opt(&c, "ahead").truthy() && !job.is_done(STEP, OUT);
     let names = names_of(&c);
     if names.is_empty() {
         job.log(&format!(
@@ -200,6 +293,7 @@ pub fn run(job: &mut Job) -> Result<()> {
     // has no list, or the step cannot read it)
     let mut drop: BTreeSet<Key> = BTreeSet::new();
     let mut found: BTreeSet<Vec<u8>> = BTreeSet::new();
+    let mut ranges: BTreeMap<Key, Range> = BTreeMap::new();
     let mut names_files: Vec<Option<Option<Vec<String>>>> = Vec::with_capacity(files.len());
     for rel in &files {
         let f = match job.open(&job.path_in(rel), Default::default()) {
@@ -210,6 +304,13 @@ pub fn run(job: &mut Job) -> Result<()> {
             }
         };
         let (keys, names_found) = survey(&f, rel, &names);
+        if ahead {
+            for k in &keys {
+                if let Some(r) = range_of(&f, rel, k.1) {
+                    ranges.insert(k.clone(), r);
+                }
+            }
+        }
         drop.extend(keys);
         found.extend(names_found);
         names_files.push(Some(list_files(&f, rel)));
@@ -226,6 +327,11 @@ pub fn run(job: &mut Job) -> Result<()> {
     // every PreloadData and the ResourceManager's dependencies without them
     let holders: BTreeSet<String> = drop.iter().map(|k| k.0.clone()).collect();
     let (mut total, mut nfiles) = (0usize, 0usize);
+    // (a run that goes on after a stop starts from the lists the stopped one wrote: an edited file names them no more)
+    let mut lists = match ahead {
+        true => read_lists(&std::fs::read_to_string(job.out.join(OUT)).unwrap_or_default()),
+        false => Lists::new(),
+    };
     for (rel, can) in files.iter().zip(&names_files) {
         if job.is_done(STEP, rel) {
             continue;
@@ -244,8 +350,15 @@ pub fn run(job: &mut Job) -> Result<()> {
             Ok(f) => f,
             Err(_) => continue,
         };
-        let n = edit(&mut f, rel, &drop)?;
+        let mut scene = BTreeSet::new();
+        let n = edit_keys(&mut f, rel, &drop, &mut scene)?;
         if n > 0 {
+            if ahead && !scene.is_empty() {
+                let base = rel.rsplit('/').next().unwrap_or(rel).to_string();
+                let rs = scene.iter().filter_map(|k| ranges.get(k).cloned());
+                lists.entry(base).or_default().extend(rs);
+                job.write(OUT, text_of(&lists).as_bytes())?;
+            }
             // (put in place with its batch: write_deferred)
             job.write_deferred(STEP, rel, |tmp| Ok(f.write_to(tmp, false)?))?;
             nfiles += 1;
@@ -262,5 +375,40 @@ pub fn run(job: &mut Job) -> Result<()> {
         found.len(),
         names.len()
     ));
+    if ahead {
+        let u = uncommon(&lists);
+        job.write(OUT, text_of(&u).as_bytes())?;
+        let (scenes, bytes) = u.values().filter(|r| !r.is_empty()).fold((0, 0), |a, r| {
+            (a.0 + 1, a.1.max(r.iter().map(|x| x.2).sum::<u64>()))
+        });
+        job.log(&format!(
+            "{STEP}: {OUT}: what {scenes} scene(s) use of them, to read ahead (at most {} MB a scene)",
+            bytes >> 20
+        ));
+        job.mark_done(STEP, OUT)?;
+    }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lists_read_back_and_common_ranges_left_out() {
+        let mut m = Lists::new();
+        for i in 0..40 {
+            let e = m.entry(format!("sharedassets{i}.assets")).or_default();
+            e.insert(("resources.assets".to_string(), 5, 100)); // (every scene's)
+            e.insert(("a:b.resS".to_string(), 10 * i, 1 << 33));
+            if i < 10 {
+                e.insert(("resources.assets".to_string(), 200, 7)); // (a quarter's)
+            }
+        }
+        assert_eq!(read_lists(&text_of(&m)), m);
+        let u = uncommon(&m);
+        assert_eq!(u["sharedassets3.assets"].len(), 2);
+        assert_eq!(u["sharedassets30.assets"].len(), 1);
+        assert_eq!(read_lists("\nx\ty\tz:1\tf:2:3\n")["x"].len(), 1);
+    }
 }
