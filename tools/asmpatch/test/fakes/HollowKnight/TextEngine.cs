@@ -5,7 +5,7 @@
 // Bounds.min and max.
 namespace UnityEngine
 {
-    public class Object
+    public partial class Object
     {
         public string name { get; set; } = "";
         public static bool operator ==(Object a, Object b) => ReferenceEquals(a, b);
@@ -22,7 +22,7 @@ namespace UnityEngine
         public GameObject gameObject => go ??= new GameObject();
     }
 
-    public class GameObject : Object
+    public partial class GameObject : Object
     {
         public int layer { get; set; }
     }

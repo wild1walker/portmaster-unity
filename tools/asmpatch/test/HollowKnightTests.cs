@@ -148,6 +148,7 @@ static partial class TestMain
         HollowKnightFadeTests();
         HollowKnightPadLettersTests();
         HollowKnightUnloadTests();
+        HollowKnightGetItemTests();
         HollowKnightTextTests();
     }
 
@@ -644,5 +645,85 @@ static partial class TestMain
         (st, outp) = Patch(none, Path.Combine(tmp, "hku-none-out"), with: new[] { "hk-unload" });
         Check(st == 0 && outp.Contains("n/a  hk-unload: no Hollow Knight"), "hk-unload: a GameManager without IsUnloadAssetsRequired: not applicable");
     }
-}
 
+    // ---- hk-getitem ----------------------------------------------------------------------------
+    /// <summary>The stand-in's CreateUIMsgGetItem with a prefab (or none): after Awake (the room's load) the messages
+    /// made so far, whether one is stored and shown; after OnEnter (the pickup) the same, whether the action finished;
+    /// then a second OnEnter's total (the state entered again).</summary>
+    static (int awakeMade, bool awakeStored, bool awakeShown, int enterMade, bool enterStored, bool enterShown, bool finished, int againMade)
+        GetItem(string dir, bool prefab)
+    {
+        var ctx = new AssemblyLoadContext("hkg" + Guid.NewGuid(), isCollectible: true);
+        ctx.Resolving += (c, n) => n.Name == "Assembly-CSharp-firstpass" ? c.LoadFromStream(new MemoryStream(File.ReadAllBytes(Path.Combine(dir, n.Name + ".dll")))) : null;
+        try
+        {
+            Assembly a = ctx.LoadFromStream(new MemoryStream(File.ReadAllBytes(Path.Combine(dir, "Assembly-CSharp.dll"))));
+            var engine = ctx.LoadFromAssemblyName(new AssemblyName("Assembly-CSharp-firstpass"));
+            var objT = engine.GetType("UnityEngine.Object", true);
+            var goT = engine.GetType("UnityEngine.GameObject", true);
+            var count = objT.GetField("Instantiated");
+            count.SetValue(null, 0);
+            var t = a.GetType(HollowKnightGetItem.TypeName, true);
+            var action = Activator.CreateInstance(t);
+            var src = t.GetField("gameObject").GetValue(action);
+            var stored = t.GetField("storeObject").GetValue(action);
+            var value = stored.GetType().GetProperty("Value");
+            if (prefab) value.SetValue(src, Activator.CreateInstance(goT));
+            object Stored() => value.GetValue(stored);
+            bool Shown() => Stored() is object o && (bool)goT.GetProperty("activeSelf").GetValue(o);
+            t.GetMethod("Awake").Invoke(action, null);
+            var r1 = ((int)count.GetValue(null), Stored() != null, Shown());
+            t.GetMethod("OnEnter").Invoke(action, null);
+            var r2 = ((int)count.GetValue(null), Stored() != null, Shown(), (bool)t.GetField("Finished").GetValue(action));
+            t.GetMethod("OnEnter").Invoke(action, null);
+            return (r1.Item1, r1.Item2, r1.Item3, r2.Item1, r2.Item2, r2.Item3, r2.Item4, (int)count.GetValue(null));
+        }
+        finally { ctx.Unload(); }
+    }
+
+    static void HollowKnightGetItemTests()
+    {
+        if (!File.Exists(FakeHollowKnightFirstpass)) { Check(false, $"Hollow Knight firstpass stand-in at {FakeHollowKnightFirstpass} (build.sh test builds it)"); return; }
+        var d = Dir("hkg");
+        File.Copy(FakeHollowKnight, Path.Combine(d, "Assembly-CSharp.dll"));
+        File.Copy(FakeHollowKnightFirstpass, Path.Combine(d, "Assembly-CSharp-firstpass.dll"));
+        var (st, outp) = Patch(d, Path.Combine(tmp, "hkg-default"));
+        Check(st == 0 && outp.Contains("skip hk-getitem (opt-in: --with=hk-getitem)"), "hk-getitem: opt-in, not run by default");
+        var o = Path.Combine(tmp, "hkg-out");
+        (st, outp) = Patch(d, o, with: new[] { "hk-getitem" });
+        Check(st == 0 && outp.Contains("ok   hk-getitem: Assembly-CSharp.dll: " + HollowKnightGetItem.TypeName + ".Awake: returns at once") &&
+              File.Exists(Path.Combine(o, "Assembly-CSharp.dll")), "hk-getitem: applied when named");
+        if (!File.Exists(Path.Combine(o, "Assembly-CSharp.dll"))) return;
+        File.Copy(FakeHollowKnightFirstpass, Path.Combine(o, "Assembly-CSharp-firstpass.dll"), true);
+        // the game: the message made at the room's load, hidden, shown at the pickup; patched: made at the pickup, shown
+        Check(GetItem(d, true) == (1, true, false, 1, true, true, true, 1), $"hk-getitem: unpatched, the message made at Awake, hidden, shown by OnEnter ({GetItem(d, true)})");
+        Check(GetItem(o, true) == (0, false, false, 1, true, true, true, 1), $"hk-getitem: patched, nothing made at Awake, the message made and shown by OnEnter, once ({GetItem(o, true)})");
+        foreach (var dir in new[] { d, o })
+            Check(GetItem(dir, false) == (0, false, false, 0, false, false, true, 0), $"hk-getitem: {(dir == d ? "unpatched" : "patched")}, no prefab: nothing made, the action finishes");
+        (st, outp) = Patch(o, Path.Combine(tmp, "hkg-again"), with: new[] { "hk-getitem" });
+        Check(st == 0 && outp.Contains("done hk-getitem") && NoDlls(Path.Combine(tmp, "hkg-again")), "hk-getitem: a second run finds it applied");
+        // an action whose OnEnter has no fallback of its own: the patch would lose the message, so it fails and writes nothing
+        var bad = Dir("hkg-bad");
+        var m = NewModule("Assembly-CSharp");
+        var ns = HollowKnightGetItem.TypeName.Substring(0, HollowKnightGetItem.TypeName.LastIndexOf('.'));
+        var t = new Mono.Cecil.TypeDefinition(ns, "CreateUIMsgGetItem", Mono.Cecil.TypeAttributes.Public, m.TypeSystem.Object);
+        t.Fields.Add(new Mono.Cecil.FieldDefinition("storeObject", Mono.Cecil.FieldAttributes.Public, m.TypeSystem.Object));
+        foreach (var name in new[] { "Awake", "OnEnter" })
+        {
+            var md = new Mono.Cecil.MethodDefinition(name, Mono.Cecil.MethodAttributes.Public | Mono.Cecil.MethodAttributes.Virtual, m.TypeSystem.Void);
+            md.Body.GetILProcessor().Append(Mono.Cecil.Cil.Instruction.Create(Mono.Cecil.Cil.OpCodes.Ret));
+            t.Methods.Add(md);
+        }
+        m.Types.Add(t);
+        m.Write(Path.Combine(bad, "Assembly-CSharp.dll"));
+        (st, outp) = Patch(bad, Path.Combine(tmp, "hkg-bad-out"), with: new[] { "hk-getitem" });
+        Check(st == 1 && outp.Contains("FAIL hk-getitem") && outp.Contains("OnEnter has no Instantiate") && NoDlls(Path.Combine(tmp, "hkg-bad-out")),
+              "hk-getitem: an OnEnter without the game's fallback: fails, nothing written");
+        var none = Dir("hkg-none");
+        var plain = NewModule("Assembly-CSharp");
+        plain.Types.Add(new Mono.Cecil.TypeDefinition("", "GameManager", Mono.Cecil.TypeAttributes.Public, plain.TypeSystem.Object));
+        plain.Write(Path.Combine(none, "Assembly-CSharp.dll"));
+        (st, outp) = Patch(none, Path.Combine(tmp, "hkg-none-out"), with: new[] { "hk-getitem" });
+        Check(st == 0 && outp.Contains("n/a  hk-getitem: no Hollow Knight"), "hk-getitem: another game: not applicable");
+    }
+}
