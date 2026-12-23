@@ -62,7 +62,13 @@ pub const VERTEX_TYPES: [i64; 2] = [15, 16];
 pub const PIXEL_TYPES: [i64; 2] = [17, 18];
 pub const OTHER_STAGE_TYPES: [i64; 4] = [19, 20, 21, 22];
 const HEADER_SIZES: [usize; 2] = [6, 38];
-pub const SERIALIZERS: [i32; 4] = [201708220, 201802150, 201806140, 202012090];
+pub const SERIALIZERS: [i32; 5] = [
+    crate::bindings::SERIALIZER_5_6,
+    201708220,
+    201802150,
+    201806140,
+    202012090,
+];
 
 const HLSLCC_FLAG_DISABLE_GLOBALS_STRUCT: u32 = 0x800;
 const HLSLCC_FLAG_TRANSLATE_MATRICES: u32 = 0x20000;
@@ -926,6 +932,7 @@ pub fn gl_program(vs: &str, ps: &str, tidy_up: bool) -> String {
 /// (major, minor) of the oldest Unity version that writes a serializer's entries.
 pub fn unity_line(serializer: Option<i32>) -> (u64, u64) {
     match serializer {
+        Some(crate::bindings::SERIALIZER_5_6) => (5, 6),
         Some(201708220) => (2017, 3),
         Some(201802150) => (2018, 2),
         Some(201806140) => (2019, 1),
