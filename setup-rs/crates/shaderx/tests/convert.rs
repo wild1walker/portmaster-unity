@@ -79,6 +79,7 @@ fn opts() -> Options {
         replace: false,
         optimize: Optimize::ALL,
         glcore4x: false,
+        programs: Default::default(),
     }
 }
 
@@ -325,4 +326,53 @@ fn segmented_blob_with_parameter_entries() {
         panic!()
     };
     assert_eq!(d.len(), 2);
+}
+
+/// `shaders.programs`: a program with a geometry stage gets the port's text, and no GLES geometry
+/// subprogram; without an entry for the shader's name the SubShader is left out as before.
+#[test]
+fn geometry_stage_programs() {
+    let gs = "#ifdef GEOMETRY\n#version 410\nlayout(triangles) in;\nvoid main()\n{\n    return;\n}\n\n#endif\n";
+    let code = format!(
+        "{VS}{}{gs}",
+        fs("    SV_Target0 = texture(_MainTex, vec2(0.5));\n    return;\n")
+    );
+    let e4 = |c: &str| {
+        let mut slot = entry(c, &[], None);
+        if let Some(Slot::Program(e)) = &mut slot {
+            e.gpu_type = 7;
+        }
+        slot
+    };
+    let mut s = shader(
+        vec![e4(&code), e4("")],
+        vec![sp(0, 7, &[])],
+        vec![sp(1, 7, &[])],
+        None,
+    );
+    let geometry = s.sub_shaders[0][0].programs[1].clone();
+    s.sub_shaders[0][0].programs[2] = geometry;
+    let mut o = opts();
+    o.glcore4x = true;
+    let left_out = convert::add_gles3(&s, &o, &mut Translations::new()).unwrap();
+    assert_eq!(left_out.report.status, Status::Skipped);
+    assert!(left_out.report.why.contains("GEOMETRY stage"));
+
+    let own = "#ifdef VERTEX\n#version 300 es\nvoid main() {}\n#endif\n#ifdef FRAGMENT\n#version 300 es\nvoid main() {}\n#endif\n";
+    o.programs.insert("Test/Shader".into(), own.into());
+    let oc = convert::add_gles3(&s, &o, &mut Translations::new()).unwrap();
+    let r = &oc.report;
+    assert_eq!(
+        (r.status, r.replaced, r.twins, r.why.as_str()),
+        (Status::Converted, 1, 2, "")
+    );
+    let edit = oc.edit.unwrap();
+    // (progVertex and progFragment only)
+    let stages: Vec<usize> = edit.lists.iter().map(|l| l.at.stage).collect();
+    assert_eq!(stages, vec![0, 1]);
+    let es = gles3_entries(&convert::apply(&s, &edit));
+    let Some(Slot::Program(e)) = &es[0] else {
+        panic!()
+    };
+    assert_eq!((e.gpu_type, e.code.as_slice()), (4, own.as_bytes()));
 }
