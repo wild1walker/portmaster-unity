@@ -1,6 +1,7 @@
 // The game's managed assemblies (every .NET .dll of its Managed folder), loaded once with a resolver
 // that hands out these same objects, so a patch that follows a reference into another assembly
 // (a base class in a library, an enum's constants) sees, and may change, the one copy that is written.
+using System.IO.MemoryMappedFiles;
 using Mono.Cecil;
 
 namespace AsmPatch;
@@ -11,6 +12,7 @@ sealed class Game : IAssemblyResolver
     readonly Dictionary<string, string> files = new(StringComparer.OrdinalIgnoreCase);   // simple name -> path
     readonly Dictionary<string, AssemblyDefinition> loaded = new(StringComparer.OrdinalIgnoreCase);
     readonly HashSet<string> bad = new(StringComparer.OrdinalIgnoreCase);                // not .NET images
+    readonly List<MemoryMappedFile> maps = new();
     readonly HashSet<AssemblyDefinition> changed = new();
     readonly Dictionary<AssemblyDefinition, string[]> refsBefore = new();
 
@@ -29,12 +31,15 @@ sealed class Game : IAssemblyResolver
         if (bad.Contains(name) || !files.TryGetValue(name, out var path)) return null;
         try
         {
-            a = AssemblyDefinition.ReadAssembly(path, new ReaderParameters
+            // mapped, not read into memory: the system can drop the pages again (a big game has 80 MB of assemblies)
+            var map = MemoryMappedFile.CreateFromFile(path, FileMode.Open, null, 0, MemoryMappedFileAccess.Read);
+            maps.Add(map);
+            a = AssemblyDefinition.ReadAssembly(map.CreateViewStream(0, new FileInfo(path).Length, MemoryMappedFileAccess.Read), new ReaderParameters
             {
-                AssemblyResolver = this, ReadingMode = ReadingMode.Deferred, ReadSymbols = false, InMemory = true,
+                AssemblyResolver = this, ReadingMode = ReadingMode.Deferred, ReadSymbols = false,
             });
         }
-        catch (BadImageFormatException) { bad.Add(name); return null; }
+        catch (Exception e) when (e is BadImageFormatException || new FileInfo(path).Length == 0) { bad.Add(name); return null; }
         loaded[name] = a;
         refsBefore[a] = a.MainModule.AssemblyReferences.Select(r => r.Name).ToArray();
         return a;
@@ -53,6 +58,7 @@ sealed class Game : IAssemblyResolver
 
     public void MarkChanged(AssemblyDefinition a) => changed.Add(a);
     public IReadOnlyCollection<AssemblyDefinition> Changed => changed;
+    public string PathOf(string name) => files[name];
     public string FileOf(AssemblyDefinition a) => Path.GetFileName(files[a.Name.Name]);
 
     /// <summary>References a patch added to an assembly that the game's Mono cannot load: the
@@ -74,5 +80,7 @@ sealed class Game : IAssemblyResolver
     {
         foreach (var a in loaded.Values) a.Dispose();
         loaded.Clear();
+        foreach (var m in maps) m.Dispose();
+        maps.Clear();
     }
 }

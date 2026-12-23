@@ -37,6 +37,7 @@ static partial class TestMain
             InControlBindingsTests();
             SurveyTests();
             StreamingAssets();
+            PathLists();
             PlayMakerTests();
             PlayMakerLoadLockTests();
             HollowKnightTests();

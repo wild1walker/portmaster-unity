@@ -17,8 +17,9 @@ The patches come in these kinds, each with its own rule (`--list` groups them):
 | fix ([Fixes](#fixes)) | nothing the game does: a race between its threads made impossible, every result as when they take turns | only by name (`--with`) |
 
 ```sh
-asmpatch [--only=a,b] [--skip=a,b] [--with=c] [--no-optimize] [--inline-list=f] <Managed in> <out dir>   # patch: writes only changed assemblies
+asmpatch [--only=a,b] [--skip=a,b] [--with=c] [--no-optimize] [--inline-list=f] [--path-list=f] <Managed in> <out dir>   # patch: writes only changed assemblies
 asmpatch --list [<Managed in>]                    # the patches; what each would change there
+asmpatch --write-path-list=f <Managed in>         # adds the game to a path list, for a port's setup (below)
 asmpatch --survey <Managed in>                    # the game's input stacks and file access, and what they need
 ```
 
@@ -215,6 +216,28 @@ argument (or a labelled `FileInfo`/`DirectoryInfo`): System.IO's file and direct
 AssetBundle, UnityWebRequest, WWW and VideoPlayer calls are recorded apart. It over-approximates
 (context-insensitive, fields by name), so a read may be redirected where it did not need to be;
 reaching a sink it does not see (reflection, a delegate's arguments) leaves a read on the jar path.
+
+It keeps no method's body longer than it reads it. On this scale it still costs: a game with 77 MB of
+assemblies takes 45 s on a PC and about 700 MB of memory, more than a 1 GB handheld has free.
+
+### The path list
+
+(`streaming-assets-all` changes every read, so it follows no path and needs no list.) The analysis gives
+the same answer for the same assemblies, so a port of a big game does it on a computer and ships the
+answer:
+
+```sh
+asmpatch --write-path-list=paths.txt <Game>_Data/Managed     # once for each version of the game (GOG, Steam, ...)
+```
+
+The setup's asmpatch reads `--path-list=<file>`, else `$ASMPATCH_PATH_LIST`, else `files/paths.txt` beside
+asmpatch (`setup/files/`, as `inline.txt`). The list holds each version's assemblies with their checksums and the
+reads of StreamingAssets and the data folder (assembly, method, which read in it, what it reaches), no game
+code. With a listed version the folder patches write the same bytes as without the list, in seconds. Another version is
+analysed as if there were no list where the memory is there; where it is not, asmpatch fails before it starts,
+names the assemblies that differ and writes nothing. A port with its own patch of an assembly that
+asmpatch also changes has asmpatch run twice (below): add both folders to the list, the game's and a copy
+with the port's assembly in it.
 
 ## --survey
 

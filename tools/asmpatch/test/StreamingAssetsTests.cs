@@ -13,6 +13,51 @@ namespace AsmPatch.Tests;
 
 static partial class TestMain
 {
+    /// <summary>--write-path-list= and --path-list=: the listed reads give the same assemblies as the search for them.</summary>
+    static void PathLists()
+    {
+        var d = Dir("pl");
+        SaGame(d, SaEngine(d));
+        var list = Path.Combine(tmp, "paths.txt");
+        int Write(string dir) { using var g = new Game(dir); return PathList.Write(g, list); }
+        var both = new[] { "streaming-assets", "data-path" };
+        string Dll(string dir) => Path.Combine(dir, "Assembly-CSharp.dll");
+        string o1 = Path.Combine(tmp, "pl-search"), o2 = Path.Combine(tmp, "pl-list"), o3 = Path.Combine(tmp, "pl-other");
+        try
+        {
+            var (st1, out1) = Patch(d, o1, with: both);
+            Check(Write(d) == 0 && File.ReadAllText(list).Contains("\tFile.ReadAllText"), "path list: written");
+            long size = new FileInfo(list).Length;
+            Check(Write(d) == 0 && new FileInfo(list).Length == size, "path list: a version it has is not added again");
+            PathList.ListPath = list;
+            PathList.Free = 1;                             // (a listed version needs no memory for a search)
+            var (st2, out2) = Patch(d, o2, with: both);
+            Check(st1 == 0 && st2 == 0 && out1 == out2 && File.ReadAllBytes(Dll(o1)).SequenceEqual(File.ReadAllBytes(Dll(o2))),
+                  "path list: the same report and the same bytes as the search");
+
+            // another version of the game: searched where there is memory, else a failure that says what to do
+            var d2 = Dir("pl2");
+            foreach (var f in Directory.GetFiles(d)) File.Copy(f, Path.Combine(d2, Path.GetFileName(f)));
+            using (var a = AssemblyDefinition.ReadAssembly(Dll(d2), new ReaderParameters { InMemory = true }))
+            { a.MainModule.Types.Add(new TypeDefinition("", "Newer", Mono.Cecil.TypeAttributes.Class, a.MainModule.TypeSystem.Object)); a.Write(Dll(d2)); }
+            var (st3, out3) = Patch(d2, o3, with: both);
+            Check(st3 == 1 && out3.Contains("not this version of the game (Assembly-CSharp.dll)") && out3.Contains("--write-path-list=") && NoDlls(o3),
+                  "path list: another version and little memory: fails, nothing written");
+            PathList.Free = 1 << 20;
+            (st3, out3) = Patch(d2, o3, with: both);
+            Check(st3 == 0 && out3.Contains("note path list paths.txt: not this version") && Would(out3, "streaming-assets", "Game.ReadConfig", "ok  "),
+                  "path list: another version and enough memory: searched");
+            PathList.Free = 1;
+            Check(Write(d2) == 0 && Patch(d2, o3, with: both).status == 0 && Patch(d, o2, with: both).status == 0, "path list: two versions in one list");
+
+            // a read that is not there
+            File.WriteAllText(list, File.ReadAllText(list).Replace("\tStreamingAssets\t0\t", "\tStreamingAssets\t7\t"));
+            var (st4, out4) = Patch(d, Path.Combine(tmp, "pl-bad"), with: both);
+            Check(st4 == 1 && out4.Contains("has no such read") && NoDlls(Path.Combine(tmp, "pl-bad")), "path list: a wrong read fails, nothing written");
+        }
+        finally { PathList.ListPath = null; PathList.Free = null; }
+    }
+
     static void StreamingAssets()
     {
         var d = Dir("sa");
