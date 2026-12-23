@@ -29,12 +29,15 @@ static long entry(FILE *f, FILE *cd, const char *name, unsigned size, unsigned m
     return data;
 }
 
+static void *so_table(const char *n) { for (const so_shim *t = lazyahead_table(); t->name; t++) if (!strcmp(t->name, n)) return t->fn; return NULL; }
+
 int main(void)
 {
     char apk[] = "/tmp/la_apk_XXXXXX", lst[] = "/tmp/la_lst_XXXXXX";
     FILE *f = fdopen(mkstemp(apk), "wb"), *cd = tmpfile(), *l = fdopen(mkstemp(lst), "w");
     unsigned n = 0;
     fwrite("pad", 1, 3, f);
+    entry(f, cd, "assets/bin/Data/first.assets", 20000, 0, &n);
     long s7 = entry(f, cd, "assets/bin/Data/sharedassets7.assets", 5000, 0, &n);
     long res = entry(f, cd, "assets/bin/Data/resources.assets", 900000, 0, &n);
     entry(f, cd, "assets/bin/Data/packed.assets", 5000, 8, &n);
@@ -55,7 +58,11 @@ int main(void)
     off64_t (*seek)(int, off64_t, int) = (off64_t (*)(int, off64_t, int))lazyahead_table()[0].fn;
     assert(seek(fd, s7 + 1, SEEK_SET) == s7 + 1 && seek(fd, s9, SEEK_SET) == s9 && seek(fd, 0, SEEK_SET) == 0 && seek(-1, s7, SEEK_SET) == -1);
     usleep(200000); assert(g_read == 0);
-    assert(seek(fd, s7 - 5, SEEK_SET) == s7 - 5 && seek(fd, 5, SEEK_CUR) == s7);
+    // (Unity 2017.4 reads through stdio)
+    int (*fsk)(FILE *, long, int) = (int (*)(FILE *, long, int))so_table("fseek");
+    FILE *af = fopen(apk, "rb"); char b4[4];
+    assert(fsk(af, s7 / 8192 * 8192, SEEK_SET) == 0 && fsk(af, 10, SEEK_CUR) == 0); usleep(100000); assert(g_read == 0);
+    assert(fsk(af, s7, SEEK_SET) == 0 && ftell(af) == s7 && fread(b4, 1, 4, af) == 4 && !memcmp(b4, "\0\1\2\3", 4) && fsk(af, -1, SEEK_SET) != 0);
     for (int i = 0; i < 100 && g_read < 370000; i++) usleep(20000);
     assert(g_read == 370000);
     seek(fd, s7, SEEK_SET); usleep(200000); assert(g_read == 370000);

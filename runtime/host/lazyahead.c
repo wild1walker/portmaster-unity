@@ -4,7 +4,7 @@
 // one when something first uses it: on the game's main thread, from the APK. The upload is a few ms; the read is
 // not: 1 - 2.6 MB at the 23 MB/s of the BattleXP G350's card is a 50 - 150 ms stop in the middle of a fight. With
 // `ahead` the step also writes which of them each scene used (<scene file>\t<file>:<offset>:<size>...). When Unity
-// starts to read such a scene file (its lseek to the start of the APK's entry), a thread reads those ranges of the APK
+// starts to read such a scene file (its fseek or lseek to the start of the APK's entry), a thread reads those ranges of the APK
 // once and drops them: they are then in the kernel's file cache, and the main thread's read finds them there. Clean file
 // pages: the kernel takes them back when anything needs the memory. Nothing Unity reads or does changes.
 //   A scene whose ranges do not fit in the memory available (with 48 MB left over) is not read ahead; one read less
@@ -32,6 +32,7 @@ static la_scene *g_sc;                          // by start
 static int g_nsc;
 static int g_fd = -1;
 static volatile int g_on;
+static int g_trace;                             // UA_LAZY_AHEAD_TRACE=1: the fseeks near a listed file
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_cv = PTHREAD_COND_INITIALIZER;
 static int g_want = -1;                         // the scene asked for last
@@ -211,10 +212,16 @@ static void *la_main(void *arg)
 }
 
 // Unity put a file position at `pos`: the start of a listed scene file's data?
-static void at(long long pos)
+//   (Unity 2017.4: at the start it walks every entry's local header with lseek, which never lands on an entry's data;
+//   the files are then read through stdio, fseek and fread)
+static void at(long long pos, int how)
 {
     int lo = 0, hi = g_nsc;
     while (lo < hi) { int m = (lo + hi) / 2; if (g_sc[m].start < pos) lo = m + 1; else hi = m; }
+    if (g_trace && how) {
+        if (lo < g_nsc && g_sc[lo].start - pos < 16384) fprintf(stderr, "[lazyahead] fseek: %lld before %s\n", g_sc[lo].start - pos, g_sc[lo].name);
+        else if (lo && pos - g_sc[lo - 1].start < 16384) fprintf(stderr, "[lazyahead] fseek: %lld into %s\n", pos - g_sc[lo - 1].start, g_sc[lo - 1].name);
+    }
     if (lo == g_nsc || g_sc[lo].start != pos) return;
     double t = la_now();
     pthread_mutex_lock(&g_mu);
@@ -229,7 +236,14 @@ static void at(long long pos)
 static off64_t la_lseek64(int fd, off64_t off, int whence)
 {
     off64_t r = lseek64(fd, off, whence);
-    if (g_on && r > 0) at(r);
+    if (g_on && r > 0) at(r, 0);
+    return r;
+}
+
+static int la_fseek(FILE *f, long off, int whence)
+{
+    int r = fseek(f, off, whence);
+    if (g_on && !r && whence == SEEK_SET && off > 0) at(off, 1);
     return r;
 }
 
@@ -237,6 +251,7 @@ void lazyahead_start(const char *apk)
 {
     const char *e = getenv("UA_LAZY_AHEAD");
     if (!e || !*e || !strcmp(e, "0") || !apk) return;
+    g_trace = getenv("UA_LAZY_AHEAD_TRACE") != NULL;
     g_fd = open(apk, O_RDONLY | O_CLOEXEC);
     if (g_fd < 0) return;
     pthread_t t;
@@ -248,7 +263,8 @@ void lazyahead_start(const char *apk)
 const so_shim *lazyahead_table(void)
 {
     // (64-bit: off_t is off64_t, bionic's and glibc's the same)
-    static const so_shim T[] = { { "lseek64", (void *)la_lseek64 }, { "lseek", (void *)la_lseek64 }, { NULL, NULL } }, none[] = { { NULL, NULL } };
+    static const so_shim T[] = { { "lseek64", (void *)la_lseek64 }, { "lseek", (void *)la_lseek64 },
+                                { "fseek", (void *)la_fseek }, { "fseeko", (void *)la_fseek }, { NULL, NULL } }, none[] = { { NULL, NULL } };
     const char *e = getenv("UA_LAZY_AHEAD");
     return e && *e && strcmp(e, "0") ? T : none;
 }
