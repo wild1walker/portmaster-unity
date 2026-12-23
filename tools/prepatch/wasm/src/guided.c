@@ -19,6 +19,7 @@ int pm_guided(const uint8_t *img, int w, int h, int bw, int bh, int max_err, int
     int bx = (w + bw - 1) / bw, by = (h + bh - 1) / bh;
     memset(blocks, 0, (size_t)bx * by * 16);
     job J;
+    memset(&J, 0, sizeof J);     /* (next NULL: this one call takes rows y0..y1 itself) */
     J.img = img; J.w = w; J.h = h; J.bw = bw; J.bh = bh; J.bx = bx; J.by = by;
     J.max_err = max_err; J.line = line; J.near = near; J.dxt = dxt; J.dxt5 = dxt5;
     J.out = blocks; J.cls = cls; J.err_fit = 0; J.y0 = 0; J.y1 = by;
