@@ -4630,3 +4630,17 @@ An A/B of a read-ahead helper on the G350 showed no difference, twice, because i
 input inside the held command (`-- bash -c '... "cat > f" < f'`), compare checksums after every copy, and make the
 summary fail when the helper's own line is missing from the log. With the helper really running, the main thread's waits
 for the card in five boss fights fell from 24 and 23 a run to 13 and 12.
+
+### Hook the call the engine makes (UA_LAZY_AHEAD, 2026-12-23)
+
+The helper above became ua_host's `UA_LAZY_AHEAD`, with a passing unit test, and did nothing in the first packaged build:
+it waited for `lseek` to a scene file's first byte. Unity 2017.4 uses `lseek` only at the start, over every local header of
+the APK; it reads the files through stdio, `fseek` and `fread`. A seek matched to the 8 KB block instead hit one of those
+header walks, in the wrong scene. What settled it: a trace of the real calls on the device, and a run script that fails
+when the feature's own log line is missing. The BattleXP G350, the same build, five boss fights a run, on / off / off / on:
+8, 27, 24, 9 waits of the main thread for the card (the first run missed one of the fights), room entry and frame rate the same. Compare a new feature with itself
+switched off in the same build before believing it.
+
+Two more traps of the same day: a port's `port.env`, `setup.env` and `convert.json` are written from `port.toml` by `pmu port
+new --force`; packaging does not do it, and a changed `port.toml` alone ships the old settings. And a scene's preload list can
+name far more than the scene uses (`ahead_only`, docs/rust-setup.md).
