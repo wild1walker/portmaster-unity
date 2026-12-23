@@ -1157,6 +1157,34 @@ particles from storage buffers in the vertex stage: they cannot draw on it with 
 work groups of at most **128 invocations** (128 x 128 x 128), 32 KB of shared memory; 8 images and
 8 atomic counters a compute stage.
 
+## Shaders with a geometry stage (`programs`, pmu, opt-in)
+
+GLSL ES 3.00 has no geometry stage, so the converter leaves such a SubShader out ("GEOMETRY stage").
+A shader with no other SubShader then has no GLES3 program: the player logs "Desired shader compiler
+platform 9 is not available in shader blob" and draws its materials pink or not at all. A port can
+give the converter GLES3 programs of its own for them, by shader name:
+
+```json
+"shaders": {"programs": {"Custom/Example": "#ifdef VERTEX\n#version 300 es\n...\n#endif\n#ifdef FRAGMENT\n#version 300 es\n...\n#endif\n"}}
+```
+
+(in `port.toml`: `[convert.shaders.programs]`, the text as a multi-line `'''` string). The text is used
+as it is for every program of that shader that has a geometry stage; its other programs are
+translated as usual. It must keep the names Unity binds: the inputs (`in_POSITION0`, `in_COLOR0`,
+`in_TEXCOORD0`, ...) and the uniforms (`hlslcc_mtx4x4unity_ObjectToWorld`, `_MainTex`, ...) of the
+desktop program. The pass gets no GLES geometry subprogram, `m_ProgramMask` loses the geometry bit,
+and the GLES subprograms ask for `#pragma target 3.0`'s requirements (227): copied from the desktop's,
+`m_ShaderRequirements` has the bit `geometry` (0x1000), for which Unity rejects the SubShader without a
+message (`Shader.isSupported` false).
+
+What a pass-through geometry stage hands to the fragment stage can often be had without one: a
+mapping that is linear over the triangle from `dFdx` / `dFdy`, and the three corners' own values from
+varyings weighted per vertex number (`gl_VertexID & 7`: one weight channel per corner, then weighted
+value / weight).
+
+**Checked** on a 2019.2 macOS game with four such sprite shaders: in the emulator only (Mesa), not yet
+on a handheld. The written programs drew at least 99.5 % of the pixels as the desktop's did.
+
 ## Vertex outputs no fragment stage reads (`dead_varyings`, pmu, opt-in)
 
 ```json
