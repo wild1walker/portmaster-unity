@@ -19,7 +19,8 @@
 //! programs (`from: vulkan`: vulkan.rs with shaderx's vulkan and the setup's pmspirvcross), Metal
 //! programs (`from: metal`, macOS builds without OpenGL Core: metal.rs with shaderx's metal). Not
 //! in the Python: `dead_varyings` (true: vertex outputs the fragment stage never reads made plain
-//! globals, shaderx::glsl::dead_varyings; off by default).
+//! globals, shaderx::glsl::dead_varyings; off by default) and `programs` (a port's own GLES3
+//! programs for shaders with a geometry stage; none by default).
 use super::compute;
 use super::d3d11;
 use super::fusedpost;
@@ -58,6 +59,8 @@ struct Settings {
     optimize: Optimize,
     sources: Vec<String>,
     glcore4x: bool,
+    /// programs: {"<shader name>": "<GLES3 program text>"} for programs with a geometry stage.
+    programs: std::collections::BTreeMap<String, String>,
     compute: bool,
     /// grab_fetch: None (off), Some(false) (true: where Unity reports framebuffer fetch),
     /// Some(true) ("always").
@@ -144,6 +147,25 @@ fn settings(cfg: &Json) -> Result<Settings> {
             glcore4x.repr()
         )));
     }
+    let mut programs = std::collections::BTreeMap::new();
+    match get("programs") {
+        None | Some(Json::Null) => {}
+        Some(Json::Dict(d)) => {
+            for (k, v) in d {
+                match v {
+                    Json::Str(t) if t.contains("#ifdef VERTEX") && t.contains("#ifdef FRAGMENT") => {
+                        programs.insert(k.clone(), t.clone());
+                    }
+                    _ => {
+                        return Err(Error::Value(format!(
+                            "shaders.programs {k:?}: not a program's text (#ifdef VERTEX, #ifdef FRAGMENT)"
+                        )))
+                    }
+                }
+            }
+        }
+        Some(other) => return Err(Error::Value(format!("shaders.programs: {}", other.repr()))),
+    }
     let compute = get("compute").cloned().unwrap_or(Json::Bool(true));
     if !one_of(&compute, &[Json::Bool(true), Json::Bool(false)]) {
         return Err(Error::Value(format!(
@@ -198,6 +220,7 @@ fn settings(cfg: &Json) -> Result<Settings> {
         optimize,
         sources,
         glcore4x: glcore4x.is_null_or_true(),
+        programs,
         compute: compute.truthy(),
         grab_fetch,
         grab_fetch_names,
@@ -538,6 +561,51 @@ pub fn apply(t: &mut Value, edit: &Edit) -> Result<()> {
     Ok(())
 }
 
+/// ShaderRequirements bit `geometry`, and those of `#pragma target 3.0` (what a GLES 3.0 device has).
+const REQ_GEOMETRY: i64 = 0x1000;
+const REQ_TARGET30: i64 = 227;
+
+/// After a pass's geometry-stage program was replaced: m_ProgramMask without the geometry bit, and
+/// the GLES subprograms asking only for what the replacement needs (they are copies of the OpenGL
+/// Core ones, whose requirement of a geometry stage makes Unity reject the SubShader: the material
+/// is then drawn pink or not at all, with no message).
+fn drop_geometry(t: &mut Value) -> Result<()> {
+    let subs = field_mut(field_mut(t, "m_ParsedForm")?, "m_SubShaders")?;
+    for ss in subs.as_array_mut().into_iter().flatten() {
+        for p in field_mut(ss, "m_Passes")?.as_array_mut().into_iter().flatten() {
+            if let Some(m) = p.get("m_ProgramMask").and_then(|m| m.as_i64()) {
+                p.set("m_ProgramMask", Value::I64(m & !8))?;
+            }
+            for stage in ["progVertex", "progFragment"] {
+                let prog = field_mut(p, stage)?;
+                if let Ok(list) = field_mut(prog, "m_SubPrograms") {
+                    ask_for_target30(list)?;
+                }
+                // (2021.2+: a list per hardware tier)
+                if let Ok(tiers) = field_mut(prog, "m_PlayerSubPrograms") {
+                    for list in tiers.as_array_mut().into_iter().flatten() {
+                        ask_for_target30(list)?;
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The GLES subprograms of a list that ask for a geometry stage: target 3.0's requirements instead.
+fn ask_for_target30(list: &mut Value) -> Result<()> {
+    for sp in list.as_array_mut().into_iter().flatten() {
+        let gles =
+            sp.get("m_GpuProgramType").and_then(|v| v.as_i64()) == Some(shaderx::blob::GPU_GLES3);
+        let req = sp.get("m_ShaderRequirements").and_then(|v| v.as_i64());
+        if gles && req.is_some_and(|r| r & REQ_GEOMETRY != 0) {
+            sp.set("m_ShaderRequirements", Value::I64(REQ_TARGET30))?;
+        }
+    }
+    Ok(())
+}
+
 fn pass_mut(t: &mut Value, ss: usize, p: usize) -> Result<&mut Value> {
     let subs = field_mut(field_mut(t, "m_ParsedForm")?, "m_SubShaders")?;
     let passes = field_mut(
@@ -575,6 +643,7 @@ pub fn run(job: &mut Job, _args: &Args) -> Result<()> {
         replace: s.replace,
         optimize: s.optimize,
         glcore4x: s.glcore4x,
+        programs: s.programs.clone(),
     };
     let mut tr = Translations::new();
     let mut results: Vec<convert::Report> = Vec::new();
@@ -646,6 +715,13 @@ pub fn run(job: &mut Job, _args: &Args) -> Result<()> {
                             let changed = out.edit.is_some();
                             if let Some(edit) = &out.edit {
                                 apply(&mut t, edit)?;
+                            }
+                            if out.report.replaced > 0 {
+                                job.log(&format!(
+                                    "shaders: {rel}: {}: {} geometry-stage program(s) replaced by the port's",
+                                    out.report.name, out.report.replaced
+                                ));
+                                drop_geometry(&mut t)?;
                             }
                             (out.report, changed)
                         }

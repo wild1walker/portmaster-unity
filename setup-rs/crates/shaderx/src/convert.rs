@@ -183,6 +183,8 @@ pub struct Report {
     pub dropped_instancing: usize,
     /// D3D11: GPU sprite skinning variants left out (not translatable).
     pub dropped_skinning: usize,
+    /// Programs with a geometry stage given the port's own GLES3 text (`shaders.programs`).
+    pub replaced: usize,
 }
 
 impl Report {
@@ -206,6 +208,7 @@ impl Report {
             source: "glcore",
             dropped_instancing: 0,
             dropped_skinning: 0,
+            replaced: 0,
         }
     }
 }
@@ -247,6 +250,16 @@ pub struct Options {
     pub replace: bool,
     pub optimize: Optimize,
     pub glcore4x: bool,
+    /// `shaders.programs`: a Shader's name -> the whole GLES3 program text (`#ifdef VERTEX` /
+    /// `#ifdef FRAGMENT` stages) used for each of its programs that has a geometry stage, which
+    /// GLSL ES 3.00 lacks; the pass gets no GLES geometry program.
+    pub programs: BTreeMap<String, String>,
+}
+
+/// A program with a geometry stage (a line `#ifdef GEOMETRY` in its text).
+fn has_geometry(code: &[u8]) -> bool {
+    const G: &[u8] = b"#ifdef GEOMETRY";
+    code.windows(G.len()).any(|w| w == G)
 }
 
 type Translated = (Result<Vec<u8>, Unsupported>, Vec<String>);
@@ -651,7 +664,12 @@ pub fn add_gles3(shader: &Shader, opt: &Options, tr: &mut Translations) -> Resul
                 )));
             };
             r.guessed_layout |= e.guessed;
-            if !e.code.is_empty() {
+            let own = opt.programs.get(name).filter(|_| has_geometry(&e.code));
+            if let Some(text) = own {
+                e.code = text.clone().into_bytes();
+                r.programs += 1;
+                r.replaced += 1;
+            } else if !e.code.is_empty() {
                 let mut res = tr.program_to_es(
                     &e.code,
                     &opt.precision,
@@ -745,7 +763,11 @@ pub fn add_gles3(shader: &Shader, opt: &Options, tr: &mut Translations) -> Resul
     }
     r.programs4x = counted.intersection(&keep).count();
 
+    let replaced = r.replaced > 0;
     let twinned = |at: ListRef, t: i64| {
+        if replaced && STAGES[at.stage] == "progGeometry" {
+            return false; // the port's programs have no geometry stage
+        }
         t == blob::GPU_GLCORE32
             || GLCORE4X.contains(&t) && opt.glcore4x && !failed4.contains(&at.sub_shader)
     };

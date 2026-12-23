@@ -215,6 +215,7 @@ fn shaders_as_the_step_converts_them() {
             replace,
             optimize,
             glcore4x: gl4,
+            programs: Default::default(),
         };
         let oc = done
             .entry((hin.to_string(), gl4))
