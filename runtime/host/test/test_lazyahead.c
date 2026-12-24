@@ -1,6 +1,6 @@
 // lazyahead.c check: a small APK (a scene file, a stored .assets with two sheets, a deflated one) and a list: the ranges
 // are found at their places, a seek to the scene file's first byte reads them ahead once (not again within 30 s), any
-// other seek does nothing; entries that are not in the APK or run past their file are left out, and the seek itself
+// other seek does nothing; the sheets are kept (one Unity has read no longer is; one dropped from the file cache is read again); entries that are not in the APK or run past their file are left out, and the seek itself
 // always returns what lseek64 returns. Plain C: cc test/test_lazyahead.c -o /tmp/t -lpthread && /tmp/t
 #define _GNU_SOURCE
 #include <sys/types.h>
@@ -66,6 +66,18 @@ int main(void)
     for (int i = 0; i < 100 && g_read < 370000; i++) usleep(20000);
     assert(g_read == 370000);
     seek(fd, s7, SEEK_SET); usleep(200000); assert(g_read == 370000);
+    // kept: a sheet Unity reads (its block starts before it) is left out from then on; pages that went are read again
+    assert(g_map && g_nact == 1 && !g_sc[0].r[0].done && !g_sc[0].r[1].done);
+    assert(fsk(af, res + 100 - 90, SEEK_SET) == 0 && g_sc[0].r[0].done && !g_sc[0].r[1].done);
+    assert(fsk(af, res + 200000, SEEK_SET) == 0 && !g_sc[0].r[1].done);
+    if (getuid() == 0) { FILE *dc; sync(); madvise((void *)g_map, (size_t)lseek(fd, 0, SEEK_END), MADV_DONTNEED); posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED); dc = fopen("/proc/sys/vm/drop_caches", "w"); if (dc) { fputs("1", dc); fclose(dc); } }
+    usleep(7000000);
+    printf("read again after the cache was dropped: %lld bytes\n", g_read - 370000);
+    if (getuid() == 0) assert(g_read - 370000 >= 300000);
+    assert(g_read - 370000 <= 2 * 300000 && g_sc[0].again == g_read - 370000 && g_nact == 1);
+    assert(fsk(af, res + 500000 + 299999, SEEK_SET) == 0 && g_sc[0].r[1].done);
+    usleep(3500000); assert(g_nact == 0);       // all read: nothing left to keep
+    { unsigned char v[1]; long pg = (res + 500000 + 100000) & ~4095L; assert(!mincore((void *)(g_map + pg), 4096, v)); printf("given back: %s\n", v[0] & 1 ? "no" : "yes"); if (getuid() == 0) assert(!(v[0] & 1)); }
     unlink(apk); unlink(lst);
     printf("lazyahead: ok\n");
     return 0;

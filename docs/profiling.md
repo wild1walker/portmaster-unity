@@ -4714,3 +4714,13 @@ switched off in the same build before believing it.
 Two more traps of the same day: a port's `port.env`, `setup.env` and `convert.json` are written from `port.toml` by `pmu port
 new --force`; packaging does not do it, and a changed `port.toml` alone ships the old settings. And a scene's preload list can
 name far more than the scene uses (`ahead_only`, docs/rust-setup.md).
+
+**Read ahead is not kept.** With the list right and all 44 MB of a boss's sheets read when its room loaded, the main thread
+still went to the card for 20 of the 43 sheets, up to a minute later. Pages read once are the first the kernel gives back. The
+thread now touches them every 3 s until Unity has read each sheet (`UA_LAZY_KEEP`). G350, off / on in four pairs, hitches in
+the Amanecida arena D22Z01S14 after its first 10 s: 18, 12, 20, 8 off, 6, 9, 1, 1 on; the average frame rate is the same.
+
+**Keeping pages costs somebody else theirs.** The first version left the old room's 48 MB to the kernel when the next room
+loaded. They had been touched all along, so the kernel gave up the game's code instead: 9 and 10 long frames of the next fight
+waited for page faults (0 and 1 without). What is no longer kept is now given back at once (`MADV_DONTNEED`, then
+`POSIX_FADV_DONTNEED`: the second does nothing while the pages are mapped).

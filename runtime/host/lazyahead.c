@@ -5,8 +5,13 @@
 // not: 1 - 2.6 MB at the 23 MB/s of the BattleXP G350's card is a 50 - 150 ms stop in the middle of a fight. With
 // `ahead` the step also writes which of them each scene used (<scene file>\t<file>:<offset>:<size>...). When Unity
 // starts to read such a scene file (its fseek or lseek to the start of the APK's entry), a thread reads those ranges of the APK
-// once and drops them: they are then in the kernel's file cache, and the main thread's read finds them there. Clean file
+// once: they are then in the kernel's file cache, and the main thread's read finds them there. Clean file
 // pages: the kernel takes them back when anything needs the memory. Nothing Unity reads or does changes.
+//   Pages read once are the first the kernel gives back, and a boss uses some sheets a minute after its room loaded: in the
+// Blasphemous fight that was traced, 20 of the 43 sheets read ahead had to come from the card again. So the thread
+// keeps them (UA_LAZY_KEEP=0: not): every 3 s it touches a byte of each page (through a mapping of the APK: the pages count as used)
+// and reads again what went, until Unity has read the sheet, 10 minutes passed or newer scenes fill the 64 MB kept;
+// with less than 64 MB available it leaves them to the kernel.
 //   A scene whose ranges do not fit in the memory available (with 48 MB left over) is not read ahead; one read less
 //   than 30 s ago is not read again. "[lazyahead] ..." lines, one a scene.
 #define _GNU_SOURCE
@@ -18,14 +23,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
 
-typedef struct { long long off, size; } la_range;
-typedef struct { long long start; char name[64]; la_range *r; int n; long long total; double last; } la_scene;
+typedef struct { long long off, size; int done; } la_range;     // done: Unity has read it
+typedef struct { long long start; char name[64]; la_range *r; int n; long long total; double last; int told; long long again; } la_scene;
 typedef struct { char *name; long long off, size; } la_ent;
 
 static la_scene *g_sc;                          // by start
@@ -35,7 +41,11 @@ static volatile int g_on;
 static int g_trace;                             // UA_LAZY_AHEAD_TRACE=1: the fseeks near a listed file
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_cv = PTHREAD_COND_INITIALIZER;
-static int g_want = -1;                         // the scene asked for last
+enum { MAXACT = 8 };
+static int g_act[MAXACT], g_nact;               // the scenes whose sheets are read and kept, the newest first (g_mu)
+static int g_gen;                               // counts the scenes asked for
+static const unsigned char *g_map;              // the APK, mapped (UA_LAZY_KEEP), or NULL
+#define KEEP_MAX (64LL << 20)
 
 static unsigned rd16(const unsigned char *p) { return p[0] | p[1] << 8; }
 static unsigned long rd32(const unsigned char *p) { return p[0] | p[1] << 8 | p[2] << 16 | (unsigned long)p[3] << 24; }
@@ -145,7 +155,7 @@ static int load(const char *list, int fd)
             if (last_data < 0 || off < 0 || size <= 0 || off + size > last->size) { lost++; continue; }
             la_range *r = realloc(s.r, (s.n + 1) * sizeof *r);
             if (!r) break;
-            s.r = r; r[s.n].off = last_data + off; r[s.n].size = size; s.n++; s.total += size;
+            s.r = r; r[s.n].off = last_data + off; r[s.n].size = size; r[s.n].done = 0; s.n++; s.total += size;
         }
         if (!s.n) continue;
         qsort(s.r, s.n, sizeof *s.r, by_off);
@@ -173,25 +183,61 @@ static long long available(void)
     return kb < 0 ? -1 : kb << 10;
 }
 
-static void read_scene(la_scene *s, char *buf, size_t cap)
+// One pass over the scene's sheets that Unity has not read yet: what is not in the file cache is read, the rest touched.
+// 0 when another scene was asked for meanwhile (its sheets first; this one goes on after it)
+static int pass(la_scene *s, char *buf, size_t cap, int gen)
 {
     double t = la_now();
-    long long a = available(), done = 0;
-    if (a >= 0 && a < s->total + (48LL << 20)) {
-        fprintf(stderr, "[lazyahead] %s: %lld MB not read ahead (%lld MB available)\n", s->name, s->total >> 20, a >> 20);
-        return;
-    }
+    long long done = 0;
+    unsigned sum = 0;
     for (int i = 0; i < s->n; i++) {
-        long long o = s->r[i].off, left = s->r[i].size;
-        while (left > 0) {
-            ssize_t k = pread(g_fd, buf, left < (long long)cap ? (size_t)left : cap, (off_t)o);
-            if (k <= 0) break;
-            o += k; left -= k; done += k;
+        long long o = s->r[i].off, end = o + s->r[i].size;
+        while (o < end && !__atomic_load_n(&s->r[i].done, __ATOMIC_RELAXED)) {
+            long long k = end - o < (long long)cap ? end - o : (long long)cap, from = o & ~4095LL;
+            int in = 0;
+            if (g_map && s->told) {
+                unsigned char v[(256 << 10) / 4096 + 1];
+                size_t np = (size_t)((o + k - from + 4095) / 4096);
+                in = !mincore((void *)(g_map + from), (size_t)(o + k - from), v);
+                for (size_t x = 0; in && x < np; x++) in = v[x] & 1;
+            }
+            if (!in) {
+                if ((k = pread(g_fd, buf, (size_t)k, (off_t)o)) <= 0) break;
+                done += k;
+            }
+            if (g_map) for (long long q = from; q < o + k; q += 4096) sum += *(volatile const unsigned char *)(g_map + q);
+            o += k;
+            if (__atomic_load_n(&g_gen, __ATOMIC_RELAXED) != gen) return 0;
         }
-        // (another scene started meanwhile: its sheets first)
-        if (__atomic_load_n(&g_want, __ATOMIC_RELAXED) >= 0) break;
     }
-    fprintf(stderr, "[lazyahead] %s: %.1f MB of %.1f in %.1f s\n", s->name, done / 1e6, s->total / 1e6, la_now() - t);
+    (void)sum;
+    if (!s->told) fprintf(stderr, "[lazyahead] %s: %.1f MB of %.1f in %.1f s\n", s->name, done / 1e6, s->total / 1e6, la_now() - t);
+    else s->again += done;
+    s->told = 1;
+    return 1;
+}
+
+static int has(const la_scene *s, const la_range *r)
+{
+    for (int i = 0; i < s->n; i++) if (s->r[i].off == r->off) return 1;
+    return 0;
+}
+
+// A scene that is no longer kept: its sheets that no kept scene (act) has are given back at once. Their pages were
+// touched all along, so the kernel would rather give up the game's code, just when the next room loads
+static void drop(la_scene *s, const int *act, int n)
+{
+    int read = 0;
+    for (int i = 0; g_map && i < s->n; i++) {
+        int in = 0;
+        for (int k = 0; k < n && !in; k++) in = has(&g_sc[act[k]], &s->r[i]);
+        long long a = (s->r[i].off + 4095) & ~4095LL, b = (s->r[i].off + s->r[i].size) & ~4095LL;
+        if (in || b <= a) continue;
+        madvise((void *)(g_map + a), (size_t)(b - a), MADV_DONTNEED);
+        posix_fadvise(g_fd, (off_t)a, (off_t)(b - a), POSIX_FADV_DONTNEED);
+    }
+    for (int i = 0; i < s->n; i++) read += s->r[i].done;
+    if (g_map) fprintf(stderr, "[lazyahead] %s: no longer kept (%d of %d sheets used, %.1f MB read again)\n", s->name, read, s->n, s->again / 1e6);
 }
 
 static void *la_main(void *arg)
@@ -200,15 +246,57 @@ static void *la_main(void *arg)
     pthread_setname_np(pthread_self(), "ua_lazyahead");
     setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 10);
     static char buf[256 << 10];
+    int seen = 0;
     for (;;) {
+        int act[MAXACT], n = 0, gen;
         pthread_mutex_lock(&g_mu);
-        while (g_want < 0) pthread_cond_wait(&g_cv, &g_mu);
-        int k = g_want;
-        __atomic_store_n(&g_want, -1, __ATOMIC_RELAXED);
+        if (seen == g_gen) {
+            if (g_map && g_nact) {
+                struct timespec w;
+                clock_gettime(CLOCK_REALTIME, &w); w.tv_sec += 3;
+                pthread_cond_timedwait(&g_cv, &g_mu, &w);
+            } else while (seen == g_gen) pthread_cond_wait(&g_cv, &g_mu);
+        }
+        gen = seen = g_gen;
+        long long kept = 0, a = available();
+        double t = la_now();
+        for (int i = 0; i < g_nact; i++) {
+            la_scene *s = &g_sc[g_act[i]];
+            long long left = 0;
+            for (int k = 0; k < s->n; k++) if (!s->r[k].done) left += s->r[k].size;
+            int fits = s->told || a < 0 || a >= left + (48LL << 20);
+            if (!fits) fprintf(stderr, "[lazyahead] %s: %lld MB not read ahead (%lld MB available)\n", s->name, left >> 20, a >> 20);
+            else if (left && t - s->last < 600 && (!n || kept + left <= KEEP_MAX)) { act[n] = g_act[i]; n++; kept += left; continue; }
+            else if (s->told) drop(s, act, n);
+        }
+        memcpy(g_act, act, sizeof act[0] * (size_t)n);
+        __atomic_store_n(&g_nact, n, __ATOMIC_RELEASE);
         pthread_mutex_unlock(&g_mu);
-        read_scene(&g_sc[k], buf, sizeof buf);
+        for (int i = 0; i < n; i++) {
+            la_scene *s = &g_sc[act[i]];
+            if (s->told && a >= 0 && a < KEEP_MAX) continue;
+            if (!pass(s, buf, sizeof buf, gen)) break;
+        }
+        if (!g_map) {
+            pthread_mutex_lock(&g_mu);
+            if (gen == g_gen) g_nact = 0;
+            pthread_mutex_unlock(&g_mu);
+        }
     }
     return NULL;
+}
+
+// Unity is about to read at `pos`: a sheet that is kept? It has its own copy then (its reads are of 8 KB blocks: the
+// first starts up to one before the sheet)
+static void used(long long pos)
+{
+    int n = __atomic_load_n(&g_nact, __ATOMIC_ACQUIRE);
+    for (int i = 0; i < n && i < MAXACT; i++) {
+        la_scene *s = &g_sc[__atomic_load_n(&g_act[i], __ATOMIC_RELAXED)];
+        int lo = 0, hi = s->n;
+        while (lo < hi) { int m = (lo + hi) / 2; if (s->r[m].off + s->r[m].size <= pos) lo = m + 1; else hi = m; }
+        if (lo < s->n && pos >= s->r[lo].off - 8192) __atomic_store_n(&s->r[lo].done, 1, __ATOMIC_RELAXED);
+    }
 }
 
 // Unity put a file position at `pos`: the start of a listed scene file's data?
@@ -222,12 +310,18 @@ static void at(long long pos, int how)
         if (lo < g_nsc && g_sc[lo].start - pos < 16384) fprintf(stderr, "[lazyahead] fseek: %lld before %s\n", g_sc[lo].start - pos, g_sc[lo].name);
         else if (lo && pos - g_sc[lo - 1].start < 16384) fprintf(stderr, "[lazyahead] fseek: %lld into %s\n", pos - g_sc[lo - 1].start, g_sc[lo - 1].name);
     }
+    if (g_map && how) used(pos);
     if (lo == g_nsc || g_sc[lo].start != pos) return;
     double t = la_now();
     pthread_mutex_lock(&g_mu);
     if (t - g_sc[lo].last > 30) {
-        g_sc[lo].last = t;
-        __atomic_store_n(&g_want, lo, __ATOMIC_RELAXED);
+        int k = 0, act[MAXACT] = { lo };
+        for (int i = 0; i < g_nact && k < MAXACT - 1; i++) if (g_act[i] != lo) act[++k] = g_act[i];
+        memcpy(g_act, act, sizeof act);
+        __atomic_store_n(&g_nact, k + 1, __ATOMIC_RELEASE);
+        for (int i = 0; i < g_sc[lo].n; i++) g_sc[lo].r[i].done = 0;
+        g_sc[lo].last = t; g_sc[lo].told = 0; g_sc[lo].again = 0;
+        __atomic_add_fetch(&g_gen, 1, __ATOMIC_RELAXED);
         pthread_cond_signal(&g_cv);
     }
     pthread_mutex_unlock(&g_mu);
@@ -254,6 +348,12 @@ void lazyahead_start(const char *apk)
     g_trace = getenv("UA_LAZY_AHEAD_TRACE") != NULL;
     g_fd = open(apk, O_RDONLY | O_CLOEXEC);
     if (g_fd < 0) return;
+    const char *keep = getenv("UA_LAZY_KEEP");
+    struct stat st;
+    if (!(keep && !strcmp(keep, "0")) && !fstat(g_fd, &st)) {
+        void *m = mmap(NULL, (size_t)st.st_size, PROT_READ, MAP_SHARED, g_fd, 0);
+        if (m != MAP_FAILED) { madvise(m, (size_t)st.st_size, MADV_RANDOM); g_map = m; }
+    }
     pthread_t t;
     if (!load(e, g_fd) || pthread_create(&t, NULL, la_main, NULL)) { close(g_fd); g_fd = -1; return; }
     pthread_detach(t);
