@@ -320,7 +320,7 @@ build (ua_host's and the launcher's checksums and the setup's mark: the first la
 after a port update or a setup run again):
 
 - the stamp is written first, so a build is tried once whatever happens (no retry loop at every launch);
-- the game runs with a throwaway data folder (`UA_DATA_DIR`), HOME and `XDG_*` folders under `<port>/.learn`,
+- the game runs with a throwaway data folder (`UA_DATA_DIR`) under `<port>/.learn`, HOME and `XDG_*` below it (set by ua_host),
   `UA_JIT_WARM=learn`, `UA_GL_PROGCACHE=1`, no sound, for `UA_LEARN_SECS` (90) seconds, then quits by itself; nothing
   of the player's is read or written (their saves, PlayerPrefs, files and config folders: `launcher_learns_once` in
   setup-rs hashes them before and after);
@@ -1902,8 +1902,10 @@ Hollow Knight submission (PortsMaster/PortMaster-New#2880) did about it:
   text entry) is not needed.
 - No `# PORTMASTER: <zip>, <script>` on line 2: harbourmaster writes it on the handheld at install,
   so it marks a launcher copied back from one. `cd $GAMEDIR`, as in the templates, not
-  `cd "$GAMEDIR" || exit 1`. The templates (`setup-rs/templates/*/launcher.sh`) still write the line,
-  pass `-c` and leave out `PORT_32BIT`: fix them there before the next submission.
+  `cd "$GAMEDIR" || exit 1`. The templates (`setup-rs/templates/*/launcher.sh`) do the same.
+  They still pass `-c` and leave out `PORT_32BIT`: fix them there before the next submission.
+- No `HOME`, `XDG_CONFIG_HOME` or `SDL_AUDIODRIVER` set by a launcher (pmcheck errors, in the learning run too): ua_host
+  moves HOME itself there, and `ANDROID_SLES_OUTPUT=none` alone opens no sound device.
 - pmcheck also notes two setup scripts that are 91 % alike (`patchscript`, `patchscript64`); Hollow
   Knight's pull request says why they stay two (different donors, players, folders and flags).
 - A message that ends the launch is PortMaster's error card, which stays until it is closed:
