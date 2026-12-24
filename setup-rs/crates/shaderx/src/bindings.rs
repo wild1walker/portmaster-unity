@@ -23,6 +23,9 @@ impl std::fmt::Display for Unsupported {
 
 type R<T> = Result<T, Unsupported>;
 
+/// Unity 5.5 - 2017.2's serializer: a constant buffer has no list of struct members, and a texture
+/// binding one int, `dim | sampler << 8` (sampler -1: an inline sampler state).
+pub const SERIALIZER_5_6: i32 = 201609010;
 /// Serializer from which a texture binding's two ints are (sampler index, dimension << 1 |
 /// multisampled) (Unity 2018.2+); before: (dimension, sampler index).
 pub const PACKED_TEXTURE_FROM: i32 = 201802150;
@@ -321,8 +324,10 @@ fn param_bytes(out: &mut Vec<u8>, p: &Param) {
 }
 
 impl Bindings {
-    /// Bindings.parse (the layouts before 6000.6): serializer, the entry's version.
+    /// Bindings.parse (the layouts before 6000.6): serializer, the entry's version. 5.6's layout
+    /// (SERIALIZER_5_6) is read into 2017.4's: no struct members, a texture's (dimension, sampler).
     pub fn parse(data: &[u8], serializer: Option<i32>) -> R<Bindings> {
+        let old = serializer == Some(SERIALIZER_5_6);
         // (6000.6's typed layout is read only where asked for: TYPED_FROM data as the rest here)
         let packed = serializer.is_some_and(|s| s >= PACKED_TEXTURE_FROM);
         let mut r = Reader { d: data, p: 0 };
@@ -344,7 +349,8 @@ impl Bindings {
                 let size = r.i32().map_err(e)?;
                 let params = r.params().map_err(e)?;
                 let mut structs = Vec::new();
-                for _ in 0..r.count(64).map_err(e)? {
+                let nstructs = if old { 0 } else { r.count(64).map_err(e)? };
+                for _ in 0..nstructs {
                     let name = r.string().map_err(e)?;
                     let (offset, array, size) = (
                         r.i32().map_err(e)?,
@@ -376,10 +382,15 @@ impl Bindings {
                         crate::py::repr(&name)
                     )));
                 };
-                let extra = (0..n)
-                    .map(|_| r.i32())
-                    .collect::<Result<_, _>>()
-                    .map_err(e)?;
+                let extra = if old && kind == KIND_TEXTURE {
+                    let v = r.i32().map_err(e)?;
+                    vec![v & 0xff, v >> 8]
+                } else {
+                    (0..n)
+                        .map(|_| r.i32())
+                        .collect::<Result<_, _>>()
+                        .map_err(e)?
+                };
                 binds.push(Binding {
                     name,
                     kind,
@@ -397,7 +408,12 @@ impl Bindings {
                 typed: false,
             })
         })()?;
-        if r.p != data.len() || parsed.serialize() != data {
+        let back = if old {
+            parsed.serialize_5_6()
+        } else {
+            parsed.serialize()
+        };
+        if r.p != data.len() || back != data {
             return Err(Unsupported(
                 "binding info does not match the known layout (round trip)".into(),
             ));
@@ -644,6 +660,29 @@ impl Bindings {
         out.extend(self.params_bytes());
         out
     }
+
+    /// The bytes in 5.6's layout (SERIALIZER_5_6), as parse read them from it.
+    fn serialize_5_6(&self) -> Vec<u8> {
+        let mut out = self.head();
+        ints(&mut out, &[self.cbuffers.len() as i32]);
+        for cb in &self.cbuffers {
+            wstr(&mut out, &cb.name);
+            ints(&mut out, &[cb.size, cb.params.len() as i32]);
+            for p in &cb.params {
+                param_bytes(&mut out, p);
+            }
+        }
+        ints(&mut out, &[self.bindings.len() as i32]);
+        for b in &self.bindings {
+            wstr(&mut out, &b.name);
+            ints(&mut out, &[b.kind, b.index]);
+            match (b.kind, b.extra.as_slice()) {
+                (KIND_TEXTURE, &[dim, sampler]) => ints(&mut out, &[dim | sampler << 8]),
+                (_, extra) => ints(&mut out, extra),
+            }
+        }
+        out
+    }
 }
 
 /// The Bindings of a blob entry (2021.2+: with its parameter entry's data).
@@ -672,6 +711,16 @@ pub fn entry_bindings_typed(entry: &Entry, param: Option<&[u8]>) -> R<Bindings> 
 pub fn gl_rest(source_map: i32) -> Vec<u8> {
     let mut out = Vec::new();
     ints(&mut out, &[source_map, 0, 1, 0, 0, 0, 0, 0]);
+    out
+}
+
+/// gl_rest as a serializer's own GL entries have it: 5.6's constant buffer has no struct members'
+/// count, so one int less (every GLCore, GLES2 and GLES3 entry of 5.6.1p1's player resources).
+pub fn gl_rest_of(serializer: i32, source_map: i32) -> Vec<u8> {
+    let mut out = gl_rest(source_map);
+    if serializer == SERIALIZER_5_6 {
+        out.truncate(out.len() - 4);
+    }
     out
 }
 
@@ -1162,6 +1211,65 @@ mod tests {
             .0
             .contains("vector _MainTex_ST of 2 rows"));
     }
+
+    /// A made-up D3D11 entry's binding info as Unity 5.6 lays it out.
+    fn data_5_6() -> Vec<u8> {
+        let mut d = Vec::new();
+        ints(&mut d, &[9, 1, 0, 0, 2]); // source map, one channel, two constant buffers
+        wstr(&mut d, "");
+        ints(&mut d, &[0, 0]);
+        wstr(&mut d, "$Globals");
+        ints(&mut d, &[96, 1]);
+        wstr(&mut d, "_Tint");
+        ints(&mut d, &[0, 1, 4, 0, 0, 32]);
+        ints(&mut d, &[4]);
+        for (name, index, v) in [
+            ("_MainTex", 0, 2),
+            ("_Noise", 1, 2 | 2 << 8),
+            ("_Cube", 2, 4 | -1 << 8),
+        ] {
+            wstr(&mut d, name);
+            ints(&mut d, &[KIND_TEXTURE, index, v]);
+        }
+        wstr(&mut d, "$Globals");
+        ints(&mut d, &[KIND_CBUFFER, 0, 0]);
+        d
+    }
+
+    #[test]
+    fn layout_5_6() {
+        let d = data_5_6();
+        let b = Bindings::parse(&d, Some(SERIALIZER_5_6)).unwrap();
+        assert_eq!((b.source_map, b.channels.as_slice()), (9, &[(0, 0)][..]));
+        assert_eq!((b.cbuffers[1].size, b.cbuffers[1].params[0].offset), (96, 32));
+        assert!(b.cbuffers.iter().all(|c| c.structs.is_empty()));
+        let tex: Vec<_> = b.bindings.iter().map(|x| (x.dim(), x.sampler())).collect();
+        assert_eq!(
+            tex,
+            [(Some(2), Some(0)), (Some(2), Some(2)), (Some(4), Some(-1)), (None, None)]
+        );
+        // read into 2017.4's layout: its own bytes give the same
+        assert_eq!(Bindings::parse(&b.serialize(), Some(201708220)).unwrap(), b);
+        // neither layout is taken for the other, and a cut entry is refused
+        assert!(Bindings::parse(&d, Some(201708220)).is_err());
+        assert!(Bindings::parse(&b.serialize(), Some(SERIALIZER_5_6)).is_err());
+        assert!(Bindings::parse(&d[..d.len() - 4], Some(SERIALIZER_5_6)).is_err());
+    }
+
+    #[test]
+    fn gl_entries_of_5_6_and_later() {
+        let ints_of = |d: Vec<u8>| -> Vec<i32> {
+            d.chunks_exact(4).map(|c| i32::from_le_bytes(c.try_into().unwrap())).collect()
+        };
+        assert_eq!(ints_of(gl_rest_of(SERIALIZER_5_6, 9)), [9, 0, 1, 0, 0, 0, 0]);
+        assert_eq!(gl_rest_of(201708220, 9), gl_rest(9));
+        // each is its serializer's binding info: one empty constant buffer
+        for s in [SERIALIZER_5_6, 201708220] {
+            let b = Bindings::parse(&gl_rest_of(s, 9), Some(s)).unwrap();
+            assert_eq!((b.source_map, b.cbuffers.len(), b.bindings.len()), (9, 1, 0));
+        }
+    }
+
     #[test]
     fn texture_dim_and_sampler_in_one_int_2017_4_12() {
         let t = |e0: i32, e1: i32| Binding {

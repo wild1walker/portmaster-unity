@@ -462,8 +462,8 @@ licence for a port with `shaders.from = ["d3d11"]`, and the setup sets `PMHLSLCC
 "Routes"). In the rehearsal container (aarch64, tools/port/rehearse.sh) Tacticsweeper's 45 shaders
 (177 programs) translate in 4 s.
 
-What the path does (`dxbc.py`, `convert.add_gles3_d3d11`), for Unity 2017.3 - 2022.3 (all four
-program serializers):
+What the path does (`dxbc.py`, `convert.add_gles3_d3d11`), for Unity 5.6 and 2017.3 - 2022.3
+(program serializers 201609010 - 202012090; 201609010 checked with 5.6.3f1's programs):
 
 1. **Entries.** One D3D11 blob entry is one stage: Unity's header (6 bytes up to 2019.3: 1, then
    the numbers of texture, constant buffer and sampler slots and two more; 38 bytes from 2019.4),
@@ -472,7 +472,10 @@ program serializers):
    replaces it: the vertex channel source map and inputs, every constant buffer with its used
    members (name, type, rows, columns, matrix, array size, offset) and struct members (GPU
    instancing data), and the bindings (constant buffers and textures by register, textures with
-   their dimension and sampler, inline sampler states). In 2018.2+ a texture binding's two ints
+   their dimension and sampler, inline sampler states). 5.6 (201609010) has no count of struct
+   members after a constant buffer's members, and one int for a texture, `dim | sampler << 8`
+   (sampler -1: an inline sampler state); its GL entries' binding info is one int shorter for the
+   same reason, and is written so. In 2018.2+ a texture binding's two ints
    are the sampler index and `dimension << 1 | multisampled`; from 2021.2 the bindings are a
    parameter entry of their own (`m_ParameterBlobIndices`); from 2020.1 what all the
    subprograms of a program share is stored once, in the parsed form's `m_CommonParameters`, and

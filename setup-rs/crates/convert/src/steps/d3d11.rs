@@ -1232,7 +1232,7 @@ pub(super) fn store(
                     keywords: e.keywords.clone(),
                     local_keywords: e.local_keywords.clone(),
                     code: Vec::new(),
-                    rest: bindings::gl_rest(0),
+                    rest: bindings::gl_rest_of(e.version, 0),
                     guessed: false,
                 })),
                 Some(_) => return Err(bad("AttributeError: an entry without stats")),
@@ -1267,12 +1267,12 @@ pub(super) fn store(
                     let e = entry_of(entries, vi)?.unwrap();
                     let rest = match &td.info {
                         Some(i) => i.serialize(),
-                        None if metal => bindings::gl_rest(source_map(e)),
+                        None if metal => bindings::gl_rest_of(e.version, source_map(e)),
                         None => {
                             let sm = bindings::Bindings::parse(&e.rest, Some(e.version))
                                 .map_err(|u| bad(u.0))?
                                 .source_map;
-                            bindings::gl_rest(sm)
+                            bindings::gl_rest_of(e.version, sm)
                         }
                     };
                     let (kw, lkw) = entry_keywords(Some(e), entry_of(entries, fi)?);

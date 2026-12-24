@@ -11,7 +11,7 @@ system libraries the game opens (GL, X11, audio) as the handheld's own ARM64 lib
 | game code | the game's IL on the Android player's Mono, native ARM | x86_64 machine code (IL2CPP) or Mono's JIT output, translated by box64 |
 | Unity engine | Unity's ARM build | Unity's x86_64 Linux player, translated |
 | frame rate | Cuphead: 55-60 fps on an H700 | Cuphead: about half (about 30 fps in its heavy levels): the main thread is emulation-bound |
-| takes | Mono, 5.6 - 6000.6, OpenGL shaders (or D3D11 for 2017.3 - 2022.3) | any version with a Linux build, IL2CPP too, x86-only plugins |
+| takes | Mono, 5.6 - 6000.6, OpenGL shaders (or D3D11 for 5.6, 2017.3 - 2022.3) | any version with a Linux build, IL2CPP too, x86-only plugins |
 | data | converted (GLES 3 shaders, textures, Android settings) | as it is (desktop GL), or GLES 3 shaders added (GLES mode, below) |
 
 ## When to use it
