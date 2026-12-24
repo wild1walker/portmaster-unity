@@ -71,6 +71,7 @@
 #include "unitychanges.h"
 #include "unityrays.h"
 #include "unitypolys.h"
+#include "unityfind.h"
 #include "unityanim.h"
 #include "unityreverb.h"
 #include "unitylayers.h"
@@ -420,6 +421,7 @@ void unityhooks_frame(void)
     unitychanges_frame();                       // UA_CHANGES
     unityrays_frame();                          // UA_RAYS
     unitypolys_frame();
+    unityfind_frame();
     unityanim_frame();                          // UA_ANIM_MOTIONX
     unityreverb_frame();                        // UA_FMOD_REVERB
     if (!g_psync_set || ++frames != 2) return;       // (the device made, the game's own start-up settings applied)
@@ -439,6 +441,7 @@ void unityhooks_on_load(so_module *m)
     unitychanges_on_load(base, size);           // UA_CHANGES (unitychanges.c): rows checked likewise
     unityrays_on_load(base, size);              // UA_RAYS (unityrays.c): rows checked likewise
     unitypolys_on_load(base, size);
+    unityfind_on_load(base, size);
     unityforeach_on_load(base, size);           // UA_JOB_BATCH (unityforeach.c)
     unityanim_on_load(base, size);              // UA_ANIM_MOTIONX (unityanim.c): rows checked likewise
     unitylayers_on_load(base, size);            // UaHost::LayersInScene (unitylayers.c): rows only checked
@@ -456,6 +459,7 @@ void unityhooks_on_load(so_module *m)
     unitychanges_on_load_patch(base, size);     // UA_CHANGES (unitychanges.c)
     unityrays_on_load_patch(base, size);        // UA_RAYS (unityrays.c)
     unitypolys_on_load_patch(base, size);
+    unityfind_on_load_patch(base, size);
     unityanim_on_load_patch(base, size);        // UA_ANIM_MOTIONX (unityanim.c)
     unityreverb_on_load(base, size);            // UA_FMOD_REVERB (unityreverb.c)
     if (!unityhooks_gfx_jobs()) return;

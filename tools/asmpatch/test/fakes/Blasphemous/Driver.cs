@@ -140,10 +140,24 @@ public static class BlDriver
     // blasphemous-skin-idle: the Extras menu as a run of Blasphemous goes through it, frames between the steps (each
     // frame the preview Animators set the next idle sprite). Each line: the step, the skin page's alpha and, while it is
     // shown (alpha > 0), what it shows: each preview's enabled flag and sprite. The last line: the rebuilds.
+    // the timer's life as Unity calls it: Start once if there is one, then a few Updates
+    public static string RunTimer(bool unused)
+    {
+        var g = new GameObject { name = "timer" };
+        var w = g.AddComponent<Gameplay.UI.Others.UIGameLogic.BossRushTimer>();
+        const BindingFlags F = BindingFlags.NonPublic | BindingFlags.Instance;
+        w.GetType().GetMethod("Start", F)?.Invoke(w, null);
+        for (int i = 0; i < 3; i++) w.GetType().GetMethod("Update", F).Invoke(w, null);
+        int canvases = 0;
+        foreach (var c in g.Components) if (c is Canvas) canvases++;
+        return w.text.text + ", canvases " + canvases;
+    }
+
     public static string RunSkins(bool unused)
     {
         var t = new List<string>();
-        UnityEngine.UI.Image.Rebuilds = 0;
+        UnityEngine.UI.Image.Rebuilds = 0; Animator.Runs = 0;
+        var anims = new List<Animator>();
         var w = new Gameplay.UI.Others.MenuLogic.ExtrasMenuWidget();
         GameObject Root(string name) { var g = new GameObject { name = name }; var cg = new CanvasGroup { gameObject = g }; g.Components.Add(cg); return g; }
         w.ExtrasRoot = Root("extras"); w.AchievementRoot = Root("achievements");
@@ -158,6 +172,8 @@ public static class BlDriver
             var g = new GameObject { name = k };
             var img = new UnityEngine.UI.Image { gameObject = g, sprite = "idle0" };
             g.Components.Add(img); imgs.Add(img);
+            var an = new Animator { gameObject = g, Set = n => img.sprite = "idle" + n };
+            g.Components.Add(an); anims.Add(an);
             var e = Activator.CreateInstance(elT);
             elT.GetField("skinKey").SetValue(e, k); elT.GetField("element").SetValue(e, g);
             list.Add(e);
@@ -171,7 +187,7 @@ public static class BlDriver
             for (int f = 0; f < n; f++)
             {
                 frame++;
-                foreach (var img in imgs) img.sprite = "idle" + frame % 13;
+                foreach (var an in anims) an.Tick();
                 float a = selector.GetComponentInChildren<CanvasGroup>(true).alpha;
                 t.Add($"{step} f{frame}: alpha {a}" + (a > 0 ? ": " + string.Join(" ", imgs.Select(i => i.gameObject.name + "=" +
                       (i.gameObject.active ? (i.enabled ? i.sprite : "off") : "inactive"))) : ""));
@@ -206,6 +222,7 @@ public static class BlDriver
         Do("back", w.GoBack);
         Do("hide", w.GoBack);
         Frames("playing", 10);
+        t.Add("animations " + Animator.Runs);
         t.Add("rebuilds " + UnityEngine.UI.Image.Rebuilds);
         return string.Join("\n", t);
     }

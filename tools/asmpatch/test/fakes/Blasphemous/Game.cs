@@ -251,3 +251,16 @@ namespace Gameplay.UI.Others.MenuLogic
         }
     }
 }
+
+// blasphemous-timer-canvas: the boss rush's timer (its text set every frame)
+namespace Sirenix.OdinInspector { public class SerializedMonoBehaviour : UnityEngine.MonoBehaviour { } }
+namespace Gameplay.UI.Others.UIGameLogic
+{
+    public class TimerText { public string text { get; set; } }
+    public class BossRushTimer : Sirenix.OdinInspector.SerializedMonoBehaviour
+    {
+        public TimerText text = new TimerText();
+        public static int Time;
+        private void Update() { text.text = "00 : 00 : " + ++Time; }
+    }
+}

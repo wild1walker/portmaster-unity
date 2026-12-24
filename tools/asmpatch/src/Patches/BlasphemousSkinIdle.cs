@@ -12,8 +12,10 @@
 //   SkinHide(w):      once (until SkinShow): for each skinSelectorDataElements[i].element,
 //                     img = element.GetComponentInChildren<Image>() (the Image the game's own lookups find; none in an
 //                     inactive element, whose Image rebuilds nothing); was[i] = img.enabled; img.enabled = false
-// The Animators keep running (their state and the sprite they set are the game's); a disabled Image only skips
-// registering its rebuilds. Every read and write of these Images' enabled flags (ShowSkinSelectorValues) and every
+// and the same for each element's Animator (GetComponentInChildren<Animator>()): the 18 were evaluated every frame of
+// every room for sprites nobody sees. Their controller is one looping idle clip that sets Image.sprite (no parameter,
+// transition or event), so all that differs is that the previews' loop starts at its first frame when the page is shown.
+// A disabled Image only skips registering its rebuilds. Every read and write of these Images' enabled flags (ShowSkinSelectorValues) and every
 // write of the selector page's alpha (ShowMenu, ResetMenus) happens inside ShowMenu or ResetMenus or with the page
 // shown (Update -> UpdateInputSkinSelectorOptions, only in the skin selector), so the game's code sees its own
 // values; an Image enabled again rebuilds from its current sprite, the mesh the game's last rebuild made. The page's
@@ -36,7 +38,7 @@ sealed class BlasphemousSkinIdle : Patch
     public override Kind Kind => Kind.Optimize;
     public override bool OptIn => true;
     public override string Summary =>
-        "Blasphemous's hidden skin selector: its animated preview Images disabled while the page is hidden (no mesh rebuilds at alpha 0), their states back before the menu shows it (opt-in)";
+        "Blasphemous's hidden skin selector: its preview Images and their Animators disabled while the page is hidden (no mesh rebuilds at alpha 0, no animation of what isn't seen), their states back before the menu shows it (opt-in)";
 
     public const string Variable = "ASMPATCH_BLASPHEMOUS_SKIN_IDLE", HelperType = "<asmpatch>BlasphemousSkinIdle";
     const string WidgetType = "Gameplay.UI.Others.MenuLogic.ExtrasMenuWidget";
@@ -54,7 +56,7 @@ sealed class BlasphemousSkinIdle : Patch
         var why = Check(w, out var show, out var reset, out var data, out var current, out int skinValue);
         if (why != null) return Result.NotApplicable($"{file}: {why}");
         var r = new Result { Outcome = Outcome.Applied };
-        r.Details.Add($"{file}: ExtrasMenuWidget.ShowMenu/ResetMenus: the skin selector's preview Images disabled while its page is hidden, their states back before ShowMenu");
+        r.Details.Add($"{file}: ExtrasMenuWidget.ShowMenu/ResetMenus: the skin selector's preview Images and Animators disabled while its page is hidden, their states back before ShowMenu");
         if (!apply) return r;
         var h = Helper(game, m, w, data);
         if (h == null) return Result.Failed($"{file}: a class library or engine method the helper calls is missing");
@@ -146,17 +148,20 @@ sealed class BlasphemousSkinIdle : Patch
         var getEn = BlasphemousCatalogs.Lib(game, m, "UnityEngine.Behaviour", "get_enabled");
         var setEn = BlasphemousCatalogs.Lib(game, m, "UnityEngine.Behaviour", "set_enabled", "System.Boolean");
         if (new[] { env, strEq, log, truth, getEn, setEn }.Any(x => x == null)) return null;
-        TypeDefinition image = null, go = null;
+        TypeDefinition image = null, go = null, anim = null;
         foreach (var a in game.Assemblies)
         {
             image ??= a.MainModule.GetType("UnityEngine.UI.Image");
             go ??= a.MainModule.GetType("UnityEngine.GameObject");
+            anim ??= a.MainModule.GetType("UnityEngine.Animator");
         }
         var gcic = go?.Methods.FirstOrDefault(x => x.Name == "GetComponentInChildren" && x.HasGenericParameters && x.GenericParameters.Count == 1 &&
                                                    x.Parameters.Count == 1 && x.Parameters[0].ParameterType.FullName == "System.Boolean");
-        if (image == null || gcic == null) return null;
+        if (image == null || anim == null || gcic == null) return null;
         var imageT = m.ImportReference(image);
         var getImage = new GenericInstanceMethod(m.ImportReference(gcic)); getImage.GenericArguments.Add(imageT);
+        var animT = m.ImportReference(anim);
+        var getAnim = new GenericInstanceMethod(m.ImportReference(gcic)); getAnim.GenericArguments.Add(animT);
         var listT = (GenericInstanceType)data.FieldType;
         var elT = listT.GenericArguments[0];
         var element = m.ImportReference(elT.Resolve().Fields.First(f => f.Name == "element"));
@@ -169,7 +174,7 @@ sealed class BlasphemousSkinIdle : Patch
         }
         var count = ListM("get_Count", ts.Int32);
         var item = ListM("get_Item", listGen.GenericParameters[0], ts.Int32);
-        var imgArr = new ArrayType(imageT); var boolArr = new ArrayType(ts.Boolean);
+        var imgArr = new ArrayType(imageT); var boolArr = new ArrayType(ts.Boolean); var animArr = new ArrayType(animT);
 
         var t = new TypeDefinition("", HelperType, TypeAttributes.NotPublic | TypeAttributes.Abstract | TypeAttributes.Sealed |
                                                    TypeAttributes.BeforeFieldInit | TypeAttributes.Class, ts.Object);
@@ -178,7 +183,9 @@ sealed class BlasphemousSkinIdle : Patch
         t.Fields.Add(mode);
         var imgs = new FieldDefinition("<asmpatch>skinImages", FieldAttributes.Private, imgArr);
         var was = new FieldDefinition("<asmpatch>skinWas", FieldAttributes.Private, boolArr);
-        w.Fields.Add(imgs); w.Fields.Add(was);
+        var anims = new FieldDefinition("<asmpatch>skinAnimators", FieldAttributes.Private, animArr);
+        var animWas = new FieldDefinition("<asmpatch>skinAnimatorWas", FieldAttributes.Private, boolArr);
+        w.Fields.Add(imgs); w.Fields.Add(was); w.Fields.Add(anims); w.Fields.Add(animWas);
         MethodDefinition Method(TypeDefinition on, string name, params (string n, TypeReference t)[] ps)
         {
             var md = new MethodDefinition(name, (on == w ? MethodAttributes.Private : MethodAttributes.Assembly) | MethodAttributes.Static | MethodAttributes.HideBySig,
@@ -202,19 +209,20 @@ sealed class BlasphemousSkinIdle : Patch
             il.Emit(OpCodes.Ldstr, $"[blasphemous-skin-idle] {Variable}=off: the skin selector's previews as the game has them"); il.Emit(OpCodes.Call, log);
             il.Emit(OpCodes.Br, have);
             il.Append(on); il.Emit(OpCodes.Stsfld, mode);
-            il.Emit(OpCodes.Ldstr, "[blasphemous-skin-idle] the skin selector's preview Images idle while its page is hidden"); il.Emit(OpCodes.Call, log);
+            il.Emit(OpCodes.Ldstr, "[blasphemous-skin-idle] the skin selector's preview Images and Animators idle while its page is hidden"); il.Emit(OpCodes.Call, log);
             il.Append(have); il.Emit(OpCodes.Ret);
         }
 
         // static void <asmpatch>SkinHide(ExtrasMenuWidget w)
         //   if (Mode() != 1 || w.skinImages != null) return; n = w.skinSelectorDataElements.Count; a = new Image[n]; b = new bool[n];
         //   for (i = 0; i < n; i++) { g = list[i].element; if (!g) continue; img = g.GetComponentInChildren<Image>(false); a[i] = img;
-        //                             if (!img) continue; b[i] = img.enabled; img.enabled = false; }
-        //   w.skinImages = a; w.skinWas = b;
+        //                             if (img) { b[i] = img.enabled; img.enabled = false; } (the same for the Animator: c, d) }
+        //   w.skinImages = a; w.skinWas = b; w.skinAnimators = c; w.skinAnimatorWas = d;
         var hide = Method(w, "<asmpatch>SkinHide", ("w", w));
         {
             var n = Local(hide, ts.Int32); var a = Local(hide, imgArr); var b = Local(hide, boolArr); var i = Local(hide, ts.Int32);
             var g = Local(hide, m.ImportReference(go)); var img = Local(hide, imageT);
+            var c = Local(hide, animArr); var d = Local(hide, boolArr); var an = Local(hide, animT);
             var il = hide.Body.GetILProcessor();
             var ret = il.Create(OpCodes.Ret);
             il.Emit(OpCodes.Call, modeM); il.Emit(OpCodes.Ldc_I4_1); il.Emit(OpCodes.Bne_Un, ret);
@@ -222,43 +230,62 @@ sealed class BlasphemousSkinIdle : Patch
             il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldfld, data); il.Emit(OpCodes.Callvirt, count); il.Emit(OpCodes.Stloc, n);
             il.Emit(OpCodes.Ldloc, n); il.Emit(OpCodes.Newarr, imageT); il.Emit(OpCodes.Stloc, a);
             il.Emit(OpCodes.Ldloc, n); il.Emit(OpCodes.Newarr, ts.Boolean); il.Emit(OpCodes.Stloc, b);
+            il.Emit(OpCodes.Ldloc, n); il.Emit(OpCodes.Newarr, animT); il.Emit(OpCodes.Stloc, c);
+            il.Emit(OpCodes.Ldloc, n); il.Emit(OpCodes.Newarr, ts.Boolean); il.Emit(OpCodes.Stloc, d);
             var cond = il.Create(OpCodes.Ldloc, i); var next = il.Create(OpCodes.Ldloc, i); var body = il.Create(OpCodes.Ldarg_0);
             il.Emit(OpCodes.Ldc_I4_0); il.Emit(OpCodes.Stloc, i); il.Emit(OpCodes.Br, cond);
             il.Append(body); il.Emit(OpCodes.Ldfld, data); il.Emit(OpCodes.Ldloc, i); il.Emit(OpCodes.Callvirt, item);
             il.Emit(OpCodes.Ldfld, element); il.Emit(OpCodes.Stloc, g);
             il.Emit(OpCodes.Ldloc, g); il.Emit(OpCodes.Call, truth); il.Emit(OpCodes.Brfalse, next);
-            il.Emit(OpCodes.Ldloc, g); il.Emit(OpCodes.Ldc_I4_0); il.Emit(OpCodes.Callvirt, getImage); il.Emit(OpCodes.Stloc, img);
-            il.Emit(OpCodes.Ldloc, a); il.Emit(OpCodes.Ldloc, i); il.Emit(OpCodes.Ldloc, img); il.Emit(OpCodes.Stelem_Ref);
-            il.Emit(OpCodes.Ldloc, img); il.Emit(OpCodes.Call, truth); il.Emit(OpCodes.Brfalse, next);
-            il.Emit(OpCodes.Ldloc, b); il.Emit(OpCodes.Ldloc, i); il.Emit(OpCodes.Ldloc, img); il.Emit(OpCodes.Callvirt, getEn); il.Emit(OpCodes.Stelem_I1);
-            il.Emit(OpCodes.Ldloc, img); il.Emit(OpCodes.Ldc_I4_0); il.Emit(OpCodes.Callvirt, setEn);
+            void Rest(MethodReference get, VariableDefinition v, VariableDefinition arr, VariableDefinition state, Instruction end)
+            {
+                il.Emit(OpCodes.Ldloc, g); il.Emit(OpCodes.Ldc_I4_0); il.Emit(OpCodes.Callvirt, get); il.Emit(OpCodes.Stloc, v);
+                il.Emit(OpCodes.Ldloc, arr); il.Emit(OpCodes.Ldloc, i); il.Emit(OpCodes.Ldloc, v); il.Emit(OpCodes.Stelem_Ref);
+                il.Emit(OpCodes.Ldloc, v); il.Emit(OpCodes.Call, truth); il.Emit(OpCodes.Brfalse, end);
+                il.Emit(OpCodes.Ldloc, state); il.Emit(OpCodes.Ldloc, i); il.Emit(OpCodes.Ldloc, v); il.Emit(OpCodes.Callvirt, getEn); il.Emit(OpCodes.Stelem_I1);
+                il.Emit(OpCodes.Ldloc, v); il.Emit(OpCodes.Ldc_I4_0); il.Emit(OpCodes.Callvirt, setEn);
+            }
+            var second = il.Create(OpCodes.Nop);
+            Rest(getImage, img, a, b, second);
+            il.Append(second);
+            Rest(getAnim, an, c, d, next);
             il.Append(next); il.Emit(OpCodes.Ldc_I4_1); il.Emit(OpCodes.Add); il.Emit(OpCodes.Stloc, i);
             il.Append(cond); il.Emit(OpCodes.Ldloc, n); il.Emit(OpCodes.Blt, body);
             il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldloc, a); il.Emit(OpCodes.Stfld, imgs);
             il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldloc, b); il.Emit(OpCodes.Stfld, was);
+            il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldloc, c); il.Emit(OpCodes.Stfld, anims);
+            il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldloc, d); il.Emit(OpCodes.Stfld, animWas);
             il.Append(ret);
         }
 
         // static void <asmpatch>SkinShow(ExtrasMenuWidget w)
         //   a = w.skinImages; if (a == null) return; b = w.skinWas; w.skinImages = null; w.skinWas = null;
-        //   for (i = 0; i < a.Length; i++) { img = a[i]; if (img) img.enabled = b[i]; }
+        //   for (i = 0; i < a.Length; i++) { img = a[i]; if (img) img.enabled = b[i]; }   (the same for the Animators)
         var showM = Method(w, "<asmpatch>SkinShow", ("w", w));
         {
-            var a = Local(showM, imgArr); var b = Local(showM, boolArr); var i = Local(showM, ts.Int32); var img = Local(showM, imageT);
+            var i = Local(showM, ts.Int32);
             var il = showM.Body.GetILProcessor();
             var ret = il.Create(OpCodes.Ret);
-            il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldfld, imgs); il.Emit(OpCodes.Stloc, a);
-            il.Emit(OpCodes.Ldloc, a); il.Emit(OpCodes.Brfalse, ret);
-            il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldfld, was); il.Emit(OpCodes.Stloc, b);
-            il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldnull); il.Emit(OpCodes.Stfld, imgs);
-            il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldnull); il.Emit(OpCodes.Stfld, was);
-            var cond = il.Create(OpCodes.Ldloc, i); var next = il.Create(OpCodes.Ldloc, i); var body = il.Create(OpCodes.Ldloc, a);
-            il.Emit(OpCodes.Ldc_I4_0); il.Emit(OpCodes.Stloc, i); il.Emit(OpCodes.Br, cond);
-            il.Append(body); il.Emit(OpCodes.Ldloc, i); il.Emit(OpCodes.Ldelem_Ref); il.Emit(OpCodes.Stloc, img);
-            il.Emit(OpCodes.Ldloc, img); il.Emit(OpCodes.Call, truth); il.Emit(OpCodes.Brfalse, next);
-            il.Emit(OpCodes.Ldloc, img); il.Emit(OpCodes.Ldloc, b); il.Emit(OpCodes.Ldloc, i); il.Emit(OpCodes.Ldelem_U1); il.Emit(OpCodes.Callvirt, setEn);
-            il.Append(next); il.Emit(OpCodes.Ldc_I4_1); il.Emit(OpCodes.Add); il.Emit(OpCodes.Stloc, i);
-            il.Append(cond); il.Emit(OpCodes.Ldloc, a); il.Emit(OpCodes.Ldlen); il.Emit(OpCodes.Conv_I4); il.Emit(OpCodes.Blt, body);
+            void Back(FieldDefinition of, FieldDefinition state, TypeReference arrT, TypeReference elemT, Instruction none)
+            {
+                var a = Local(showM, arrT); var b = Local(showM, boolArr); var v = Local(showM, elemT);
+                il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldfld, of); il.Emit(OpCodes.Stloc, a);
+                il.Emit(OpCodes.Ldloc, a); il.Emit(OpCodes.Brfalse, none);
+                il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldfld, state); il.Emit(OpCodes.Stloc, b);
+                il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldnull); il.Emit(OpCodes.Stfld, of);
+                il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldnull); il.Emit(OpCodes.Stfld, state);
+                var cond = il.Create(OpCodes.Ldloc, i); var next = il.Create(OpCodes.Ldloc, i); var body = il.Create(OpCodes.Ldloc, a);
+                il.Emit(OpCodes.Ldc_I4_0); il.Emit(OpCodes.Stloc, i); il.Emit(OpCodes.Br, cond);
+                il.Append(body); il.Emit(OpCodes.Ldloc, i); il.Emit(OpCodes.Ldelem_Ref); il.Emit(OpCodes.Stloc, v);
+                il.Emit(OpCodes.Ldloc, v); il.Emit(OpCodes.Call, truth); il.Emit(OpCodes.Brfalse, next);
+                il.Emit(OpCodes.Ldloc, v); il.Emit(OpCodes.Ldloc, b); il.Emit(OpCodes.Ldloc, i); il.Emit(OpCodes.Ldelem_U1); il.Emit(OpCodes.Callvirt, setEn);
+                il.Append(next); il.Emit(OpCodes.Ldc_I4_1); il.Emit(OpCodes.Add); il.Emit(OpCodes.Stloc, i);
+                il.Append(cond); il.Emit(OpCodes.Ldloc, a); il.Emit(OpCodes.Ldlen); il.Emit(OpCodes.Conv_I4); il.Emit(OpCodes.Blt, body);
+            }
+            var second = il.Create(OpCodes.Nop);
+            Back(anims, animWas, animArr, animT, second);
+            il.Append(second);
+            Back(imgs, was, imgArr, imageT, ret);
             il.Append(ret);
         }
         return (hide, showM);

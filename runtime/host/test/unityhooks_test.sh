@@ -8,8 +8,8 @@
 # against models of Unity's) and unityphys2d.c's (test_unityphys2d.c: the contact-map flag and the
 # wake walk against models of Unity 2017.4's) and unitylayers.c's (test_unitylayers.c: UaHost::LayersInScene over a model of
 # Unity 2017.4's arm64 RendererScene) and unityanim.c's (test_unityanim.c: UA_ANIM_MOTIONX over a model of
-# GetApplyMotionX's walk) and unitychanges.c's, unityrays.c's and unitypolys.c's (models of Unity 2017.4's lists of
-# changed transforms, 2D ray casts and polygon collider shapes). Built and run in ua-build-arm64 (AArch64); the binaries
+# GetApplyMotionX's walk) and unitychanges.c's, unityrays.c's, unitypolys.c's and unityfind.c's (models of Unity 2017.4's lists of
+# changed transforms, 2D ray casts, polygon collider shapes and FindObjectsOfType). Built and run in ua-build-arm64 (AArch64); the binaries
 # also run on the handheld.
 set -e
 cd "$(dirname "$0")/.."
@@ -27,8 +27,9 @@ build='set -e; mkdir -p $O; $CC -O2 -g -Wall -Wextra -o $O/test_unityhooks test/
   $CC -O2 -g -Wall -Wextra -DUNITYCHANGES_TEST -I. -o $O/test_unitychanges test/test_unitychanges.c
   $CC -O2 -g -ffp-contract=off -Wall -Wextra -DUNITYRAYS_TEST -I. -o $O/test_unityrays test/test_unityrays.c -lm
   $CC -O2 -g -Wall -Wextra -DUNITYPOLYS_TEST -I. -o $O/test_unitypolys test/test_unitypolys.c
+  $CC -O2 -g -Wall -Wextra -DUNITYFIND_TEST -I. -o $O/test_unityfind test/test_unityfind.c
   $CC -O2 -g -Wall -Wextra -o $O/test_unitylayers test/test_unitylayers.c
   $CC -O2 -g -Wall -Wextra -o $O/test_unityanim test/test_unityanim.c'
-run='$O/test_unityhooks && $O/test_unitypool && $O/test_unityverts && $O/test_unityprefetch && $O/test_nativebeh && $O/test_unityjobs && $O/test_anchorwalk && $O/test_cullstep1 && $O/test_unityphys2d && $O/test_unitychanges && $O/test_unityrays && $O/test_unitypolys && $O/test_unitylayers && $O/test_unityanim'
+run='$O/test_unityhooks && $O/test_unitypool && $O/test_unityverts && $O/test_unityprefetch && $O/test_nativebeh && $O/test_unityjobs && $O/test_anchorwalk && $O/test_cullstep1 && $O/test_unityphys2d && $O/test_unitychanges && $O/test_unityrays && $O/test_unitypolys && $O/test_unityfind && $O/test_unitylayers && $O/test_unityanim'
 O=out/arm64/test
 docker run --rm --platform linux/arm64 -v "$PWD/..":/w -w /w/host ua-build-arm64 sh -c "O=$O CC=gcc; $build; $run"

@@ -37,6 +37,9 @@ void unityrays_frame(void) {}
 void unityrays_on_load(uintptr_t b, size_t s) { (void)b; (void)s; }
 void unityrays_on_load_patch(uintptr_t b, size_t s) { (void)b; (void)s; }
 void unitypolys_frame(void) {}
+void unityfind_frame(void) {}
+void unityfind_on_load(uintptr_t b, size_t s) { (void)b; (void)s; }
+void unityfind_on_load_patch(uintptr_t b, size_t s) { (void)b; (void)s; }
 void unitypolys_on_load(uintptr_t b, size_t s) { (void)b; (void)s; }
 void unitypolys_on_load_patch(uintptr_t b, size_t s) { (void)b; (void)s; }
 void unityreverb_frame(void) {}

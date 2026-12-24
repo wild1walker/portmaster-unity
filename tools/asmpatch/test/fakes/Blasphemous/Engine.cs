@@ -41,7 +41,7 @@ namespace UnityEngine
         }
         public static T[] FindObjectsOfType<T>() where T : Object => FindObjectsOfType(typeof(T)).Cast<T>().ToArray();
     }
-    public class Component : Object { public GameObject gameObject; }
+    public class Component : Object { public GameObject gameObject { get; set; } }
     public class Behaviour : Component
     {
         bool en = true;
@@ -49,11 +49,22 @@ namespace UnityEngine
         protected virtual void OnEnable() { }
         protected virtual void OnDisable() { }
     }
+    public class Canvas : Behaviour { }
+    // a one-clip Animator: disabled it does nothing, enabled again it starts at the clip's first frame
+    public class Animator : Behaviour
+    {
+        public static int Runs;
+        public Action<int> Set;
+        int at;
+        public void Tick() { if (!enabled || !gameObject.active) return; Runs++; Set(at++ % 13); }
+        protected override void OnDisable() => at = 0;
+    }
     public class CanvasGroup : Component { public float alpha { get; set; } = 1f; }
     public class MonoBehaviour : Behaviour { }
     public class GameObject : Object
     {
         public List<Component> Components = new List<Component>();
+        public T AddComponent<T>() where T : Component, new() { var c = new T { gameObject = this }; Components.Add(c); return c; }
         public T GetComponentInChildren<T>() where T : Component => Components.OfType<T>().FirstOrDefault();
         public T GetComponentInChildren<T>(bool includeInactive) where T : Component => includeInactive || active ? Components.OfType<T>().FirstOrDefault() : null;
     }

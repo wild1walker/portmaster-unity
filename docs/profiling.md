@@ -4270,7 +4270,7 @@ the loading spinner while they play, the HUD's flasks and health bar when they c
 | the 18 previews' Animators off (changes the menu's state: a measurement) | 59.75, 59.81, 59.70 | 59.75 |
 | the 18 previews' Images disabled, their Animators running | 59.86, 59.78, 59.78 | 59.81 |
 
-The Images are the cost, not the Animators. `asmpatch`'s `blasphemous-skin-idle` (opt-in) disables them while the skin
+The Images are the cost, not the Animators (true in this light level at 60 fps; where the main thread is full, the Animators count too and have rested as well since 2026-12-23). `asmpatch`'s `blasphemous-skin-idle` (opt-in) disables them while the skin
 selector's page is hidden and gives each its enabled state back first thing in `ShowMenu`: the game's code reads and
 writes those flags only there or with the page shown, and an Image enabled again rebuilds from the sprite its Animator
 set, so every frame shows what the game's shows (the test drives the menu through the stand-in, a locked skin's
@@ -4349,6 +4349,25 @@ from EmulationStation, same build, order off / on / on / off, boss rush fights w
 So 3 - 4 fps in the two slow rooms and 1 - 4 in the fights (S14's first pair shows nothing: the fights aren't the same
 twice). None of these places reaches 60 fps with them. Memory is level (132 - 139 MB available at the least).
 
+### Blasphemous: the new package (hidden menu, timer, `UA_SEM_WAKE=handoff`)
+
+With the three cuts on in every run, two more things crossed: the package's `Assembly-CSharp.dll` with the skin menu's 18
+Animators at rest (`blasphemous-skin-idle`) and the boss rush timer on a canvas of its own (`blasphemous-timer-canvas`)
+against the one without them, and `UA_SEM_WAKE=handoff` against off. Order new + handoff, old, old + handoff, new:
+
+| fps | old | old + handoff | new | new + handoff |
+|---|---|---|---|---|
+| D04Z02S11 | 39.3 | 42.0 | 40.9 | 43.7 |
+| D20Z02S08 | 39.8 | 41.0 | 40.6 | 42.5 |
+| D22Z01S14 | 48.9 | 49.9 | 51.3 | 51.4 |
+| D22Z01S12 | 47.4 | 48.3 | 52.9 | 53.4 |
+| D22Z01S13 | 50.6 | 52.6 | 51.3 | 50.3 |
+
+One run a cell, so only the pattern counts: handoff is ahead in 9 of 10 pairs, the package in 9 of 10 (D22Z01S13's new
+runs each had a reload in their window). In runs of the two rooms alone handoff gave 40.7 - 40.8 against 39.4 - 40.5, and
+`UA_JOB_BATCH=4` and `8` nothing (38.4 - 39.9). On Cuphead handoff showed no gain on this device; here the 2D game's many
+short job groups wake the workers far more often, so it is on in the Blasphemous port only.
+
 ### Blasphemous: which transforms moved, asked before every ray
 
 `autoSyncTransforms` makes every 2D query ask `TransformChangeDispatch` which transforms changed. Unity answers with jobs:
@@ -4374,6 +4393,15 @@ libtess2, though in its body's space it is the same outline. Sierpes' arena does
 the same input (1.9 of 29.6 ms). `UA_POLYS` keeps the shapes of the last 512 outlines. `verify` in the game: 46,373 cuts, 0
 different. A `b2PolygonShape` has 8 vertex slots and Unity sets only the first `count`: the rest hold what was in memory
 before, and comparing them gives false differences.
+
+### Blasphemous: a search of the scene for one script
+
+`FindObjectOfType<T>()` took 32 - 42 ms on the G350: a dropped frame or two at every heavy hit (`ScreenFreeze` looks for
+its manager each time), and dozens of searches at every room load. For a script, Unity lists every MonoBehaviour in memory,
+sorts the list by instance id and only then asks each for its class: half the time is the walk over all objects, a third the
+sort. `UA_FIND` asks for the class during the walk and sorts what is left. `verify` in the game: 143
+searches, 0 different, 28.1 ms by Unity and 14.8 ms by ours (a list of 8323, 39 of them sorted). The existing `UA_ANCHOR_WALK=1` with
+`UA_DIRECTOR_PREWALK=1` was tried on the same course (571 M entries walked twice, 0 differ) and gave no frame rate there.
 
 ## UnityMain's memory waits on the G350 (Enter the Gungeon, Bullet Hell, 2026-12-01)
 

@@ -50,6 +50,7 @@ static partial class TestMain
             BlasphemousCatalogsTests();
             BlasphemousScanTests();
             BlasphemousSkinTests();
+            BlasphemousTimerTests();
             VideoDepthTests();
             Cli();
         }

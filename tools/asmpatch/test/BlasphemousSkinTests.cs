@@ -33,13 +33,15 @@ static partial class TestMain
             if (!File.Exists(Path.Combine(o, "Assembly-CSharp.dll"))) return;
             foreach (var f in new[] { "UnityEngine.CoreModule.dll", "Assembly-CSharp-firstpass.dll" }) File.Copy(Path.Combine(src, f), Path.Combine(o, f), true);
             const string V = BlasphemousSkinIdle.Variable;
-            static string Shown(string t) => string.Join("\n", t.Split('\n').Where(l => !l.StartsWith("rebuilds ")));
+            // (a preview's place in its idle loop is left out: it starts at the first frame when the page is shown)
+            static string Shown(string t) => System.Text.RegularExpressions.Regex.Replace(string.Join("\n", t.Split('\n').Where(l => !l.StartsWith("rebuilds ") && !l.StartsWith("animations "))), "=idle[0-9]+", "=idle");
+            static int Runs(string t) => t.Split('\n').FirstOrDefault(l => l.StartsWith("animations ")) is string l ? int.Parse(l[11..]) : -1;
             static int Rebuilds(string t) => t.Split('\n').Last() is var l && l.StartsWith("rebuilds ") ? int.Parse(l[9..]) : -1;
             var (g, _) = BlCall(src, V, "", "RunSkins", false);
             var (p, pl) = BlCall(o, V, "", "RunSkins", false);
-            CheckSeen(!g.StartsWith("EXCEPTION") && g.Contains("(threw NullReferenceException)") && Shown(p) == Shown(g) && Rebuilds(p) < Rebuilds(g) &&
-                      pl.Contains("[blasphemous-skin-idle] the skin selector's preview Images idle"),
-                      $"blasphemous-skin-idle: patched, every frame shows what the game's shows, rebuilds {Rebuilds(g)} -> {Rebuilds(p)}",
+            CheckSeen(!g.StartsWith("EXCEPTION") && g.Contains("(threw NullReferenceException)") && Shown(p) == Shown(g) && Rebuilds(p) < Rebuilds(g) && Runs(p) < Runs(g) / 2 && Runs(p) > 0 && p.Contains("=idle0 ") && p.Contains("=idle2 ") &&
+                      pl.Contains("[blasphemous-skin-idle] the skin selector's preview Images and Animators idle"),
+                      $"blasphemous-skin-idle: patched, every frame shows what the game's shows, rebuilds {Rebuilds(g)} -> {Rebuilds(p)}, animations {Runs(g)} -> {Runs(p)}",
                       "--- game\n" + g + "\n--- patched\n" + p + "\n" + pl);
             var (f0, fl) = BlCall(o, V, "off", "RunSkins", false);
             CheckSeen(f0 == g && fl.Contains("=off"), "blasphemous-skin-idle: off: the game's", f0 + "\n" + fl);
