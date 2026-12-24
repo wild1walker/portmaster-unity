@@ -4724,3 +4724,22 @@ the Amanecida arena D22Z01S14 after its first 10 s: 18, 12, 20, 8 off, 6, 9, 1, 
 loaded. They had been touched all along, so the kernel gave up the game's code instead: 9 and 10 long frames of the next fight
 waited for page faults (0 and 1 without). What is no longer kept is now given back at once (`MADV_DONTNEED`, then
 `POSIX_FADV_DONTNEED`: the second does nothing while the pages are mapped).
+
+### Blasphemous: thirteen small cuts, and what is left (2026-12-23)
+
+BattleXP G350, launched from EmulationStation, `UA_PROF`, the same package with and without the patches of
+tools/asmpatch (`blasphemous-frame-pace` to `scrollrect-hidden` in its README), two runs each in the order A B C C B A:
+
+| Place | without | ten patches | all thirteen |
+|---|---|---|---|
+| D20Z02S08 (Sierpes' arena) | 41.4 / 41.1 fps | 49.3 / 49.9 | 50.0 / 49.7 |
+| D04Z02S11 | 42.1 / 40.5 | 44.0 / 44.4 | 45.3 / 45.3 |
+| D22Z01S14 (Amanecida) | 51.6 / 51.9 | 54.5 / 54.7 | 54.5 / 54.3 |
+| D22Z01S12 | 53.0 / 51.0 | 54.5 / 53.2 | 51.6 / 54.3 |
+| D22Z01S13 | 53.6 / 51.8 | 55.6 / 52.5 | 53.3 / 55.7 |
+
+None is at 60. Most of the arena's gain is Animators: 172 always animated, 48 in view. What is left is flat. In the arena
+about 1 ms a frame is Sierpes herself: 23 polygon colliders without a Rigidbody2D, which Unity makes again, new outline
+and all, each time the animation has moved them, twice a frame because one script asks the physics before and one after
+that move. `UA_POLYS` does not help: the outlines really are new. In D04Z02S11 the collision rays of the characters are
+4 of 22 ms.

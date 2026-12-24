@@ -52,6 +52,7 @@ abstract class Patch
         new PlayMakerLoopCount(), new PlayMakerDelayedEvents(), new PlayMakerIdle(), new PlayMakerDelayedQuiet(), new PlayMakerTypeLookup(), new UnityObjectNull(), new HollowKnightFade(), new HollowKnightGetItem(),
         new InlineHot(check: true), new InlineHot(check: false),   // (inline-check first: inline then finds it done)
         new BlasphemousCatalogs(), new BlasphemousVideoDepth(), new BlasphemousI2Sources(), new BlasphemousMapScan(), new BlasphemousSkinIdle(), new BlasphemousTimerCanvas(), new BlasphemousCrisantaLazy(), new BlasphemousNearRooms(), new SmartCollidersRaycast(), new ImguiNoLayout(), new BlasphemousCoreGui(), new BlasphemousDebugInfoIdle(), new RegexOnce(),
+        new SmartCollidersManyHits(), new BlasphemousFramePace(), new BlasphemousGuiIdle(), new BlasphemousTrapPlanes(), new NoMouseEvents(), new NoDebugLines(), new ScrollRectHidden(), new BlasphemousTrapsRest(), new BlasphemousFlamesRest(), new EmptyUpdates(), new CameraMainFrame(), new BlasphemousNpcInputs(), new SmartCollidersPreRender(),
         // reductions
         new HollowKnightBlur(), new HollowKnightPost(), new HollowKnightUnload(), new BombRushVideoLow(), new StandardBloom(),
         // screens
