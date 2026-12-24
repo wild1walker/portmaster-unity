@@ -4743,3 +4743,16 @@ about 1 ms a frame is Sierpes herself: 23 polygon colliders without a Rigidbody2
 and all, each time the animation has moved them, twice a frame because one script asks the physics before and one after
 that move. `UA_POLYS` does not help: the outlines really are new. In D04Z02S11 the collision rays of the characters are
 4 of 22 ms.
+
+**Keeping the sheets lost in the end (`UA_LAZY_KEEP=0` in Blasphemous, 2026-12-24).** The pairs above are one arena, early in a
+run. In the last fight of the boss rush's course B1 (D22Z01S16, Laudes; the game at its largest) the 31 MB kept for the
+fight were taken from the rest of the game, which then came back from the card page by page. BattleXP G350, two runs each:
+
+| D22Z01S16 | fps | frames over 100 ms | the run's lowest MemAvailable |
+|---|---|---|---|
+| kept, the assemblies without the thirteen patches | 45.9 / 46.7 | 60 / 68 | 80 / 82 MB |
+| kept | 46.6 / 51.9 | 45 / 36 | 98 / 101 MB |
+| `UA_LAZY_KEEP=0` | 54.8 / 54.0 | 2 / 19 | 105 / 87 MB |
+
+The course's four other fights ran the same with and without. Test a feature that holds memory in the fight where the
+game is largest, not where it was written.
