@@ -47,7 +47,7 @@ abstract class Patch
         new InputSystemAndroid(),
         new BlasphemousPreload(),
         new StreamingAssetsPatch(), new StreamingAssetsAllPatch(), new DataPathPatch(),
-        new GenericUnion(),
+        new GenericUnion(), new ImageConversion(),
         // optimizations
         new PlayMakerLoopCount(), new PlayMakerDelayedEvents(), new PlayMakerIdle(), new PlayMakerDelayedQuiet(), new PlayMakerTypeLookup(), new UnityObjectNull(), new HollowKnightFade(), new HollowKnightGetItem(),
         new InlineHot(check: true), new InlineHot(check: false),   // (inline-check first: inline then finds it done)

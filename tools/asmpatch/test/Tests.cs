@@ -43,6 +43,7 @@ static partial class TestMain
             HollowKnightTests();
             StandardBloomTests();
             UnionTests();
+            ImageConversionTests();
             InlineTests();
             RegexOnceTests();
             BlasphemousTests();
