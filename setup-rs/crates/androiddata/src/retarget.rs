@@ -383,12 +383,19 @@ fn fix_56(class: &str, old: &Value, new: &mut Value, notes: &mut Vec<String>) {
     }
 }
 
-/// globalgamemanagers keeps each manager at a fixed path id: 5.6's RuntimeInitializeOnLoadManager
-/// is at 20, the 2017.4 player looks for it at 19.
+/// globalgamemanagers keeps each manager at a fixed path id. 2017.4 has one slot fewer before
+/// 5.6's 20: the managers from there on (RuntimeInitializeOnLoadManager 20, CloudWebServicesManager
+/// 21, UnityConnectSettings 23) are one lower. The player reads the slots without a check: with one
+/// left behind it crashes in the first frame after the splash screen.
 fn manager_ids_56(sf: &mut SerializedFile, notes: &mut Vec<String>) -> unityfs::Result<()> {
     if sf.object(20).is_some_and(|o| o.class_id == 300) && sf.object(19).is_none() {
-        sf.renumber(20, 19)?;
-        notes.push("RuntimeInitializeOnLoadManager: path id 20 -> 19".into());
+        let mut ids: Vec<i64> = sf.objects.iter().map(|o| o.path_id).filter(|&i| i >= 20).collect();
+        ids.sort_unstable(); // (each into the slot the one before it left)
+        for id in ids {
+            let class = sf.object(id).map_or(0, |o| o.class_id);
+            sf.renumber(id, id - 1)?;
+            notes.push(format!("{}: path id {id} -> {}", unityfs::classes::class_name(class), id - 1));
+        }
     }
     Ok(())
 }
@@ -701,15 +708,47 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn managers_of_5_6_move_down() {
+        let dir = std::env::temp_dir().join(format!("androiddata-mg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("globalgamemanagers");
+        let ids = |objs: &[(i64, &[u8])]| {
+            std::fs::write(&p, no_tree_file_of("5.6.3f1", 300, objs, 0)).unwrap();
+            let mut sf = parse_metadata(&p, None).unwrap();
+            let mut notes = Vec::new();
+            manager_ids_56(&mut sf, &mut notes).unwrap();
+            std::fs::write(&p, sf.save().unwrap()).unwrap();
+            let back = parse_metadata(&p, None).unwrap();
+            let got: Vec<(i64, Vec<u8>)> =
+                back.objects.iter().map(|o| (o.path_id, back.original_bytes(o.path_id).unwrap())).collect();
+            (got, notes.len())
+        };
+        // 5.6.3f1's slots (18, 19 and 22 are empty) become those a 2017.4.40f1 build has
+        let (got, notes) = ids(&[(17, b"a"), (20, b"b"), (21, b"c"), (23, b"d")]);
+        assert_eq!(got, [(17, b"a".to_vec()), (19, b"b".to_vec()), (20, b"c".to_vec()), (22, b"d".to_vec())]);
+        assert_eq!(notes, 3);
+        // a file that has 2017.4's slots already is left alone
+        let (got, notes) = ids(&[(17, b"a"), (19, b"b"), (20, b"c"), (22, b"d")]);
+        assert_eq!(got.iter().map(|o| o.0).collect::<Vec<_>>(), [17, 19, 20, 22]);
+        assert_eq!(notes, 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A format 17 serialized file without type trees: objects (path id, bytes), the data at
     /// `data_offset` (room after the metadata, as Unity leaves).
     fn no_tree_file(version: &str, objs: &[(i64, &[u8])], pad: usize) -> Vec<u8> {
+        no_tree_file_of(version, 129, objs, pad)
+    }
+
+    /// The same, the objects of another class.
+    fn no_tree_file_of(version: &str, class_id: i32, objs: &[(i64, &[u8])], pad: usize) -> Vec<u8> {
         let mut m = unityfs::bin::Writer::new(false);
         m.cstr(version.as_bytes());
         m.i32(2);
         m.u8(0);
         m.i32(1);
-        m.i32(129); // class id
+        m.i32(class_id);
         m.u8(0);
         m.i16(-1);
         m.bytes(&[0x11; 16]);
