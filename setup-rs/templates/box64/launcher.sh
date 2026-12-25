@@ -1,5 +1,4 @@
 #!/bin/bash
-# PORTMASTER: @@ZIP@@, @@LAUNCHER@@
 
 XDG_DATA_HOME=${XDG_DATA_HOME:-$HOME/.local/share}
 
@@ -23,7 +22,7 @@ get_controls
 # ports/@@PORTDIR@@/port.env (PMU_GL, PMU_BOX64, PMU_MAXCPU, PMU_ARGS, PMU_DYNACACHE).
 
 GAMEDIR="/$directory/ports/@@PORTDIR@@"
-cd "$GAMEDIR" || exit 1
+cd $GAMEDIR
 mv -f "$GAMEDIR/log.txt" "$GAMEDIR/log.prev.txt" 2>/dev/null
 > "$GAMEDIR/log.txt" && exec > >(tee "$GAMEDIR/log.txt") 2>&1
 echo "@@TITLE@@: $CFW_NAME on $DEVICE_NAME ($DEVICE_ARCH), ${DISPLAY_WIDTH}x${DISPLAY_HEIGHT}, RAM $(awk '/MemTotal/{print int($2/1024)" MB"}' /proc/meminfo)"

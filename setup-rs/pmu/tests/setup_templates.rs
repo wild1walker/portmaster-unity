@@ -1022,20 +1022,20 @@ fn running(cmd: &str) -> bool {
     fs::read_dir("/proc").map(|rd| rd.flatten().any(|e| fs::read(e.path().join("cmdline")).map(|c| c == format!("{}\0", cmd.replace(' ', "\0")).into_bytes()).unwrap_or(false))).unwrap_or(false)
 }
 
-/// The learning run (launcher.sh, "the speed profile"): once per build, in a throwaway data folder, HOME and XDG
-/// folders; only the JIT list and the two program caches are moved over; play reads the list (UA_JIT_WARM=read); a run
+/// The learning run (launcher.sh, "the speed profile"): once per build, in a throwaway data folder (HOME is ua_host's to
+/// move, no launcher sets it); only the JIT list and the two program caches are moved over; play reads the list (UA_JIT_WARM=read); a run
 /// that hangs is stopped with its process group, one that crashes keeps nothing; neither is tried again for that build.
 #[test]
 fn launcher_learns_once() {
     // (the stand-in ua_host: the learning run writes what a game run would, and junk where the player's files are)
     const HOST: &str = r#"#!/bin/sh
-echo "ua_host jit=${UA_JIT_WARM:-} data=${UA_DATA_DIR:-} secs=${UA_LEARN_SECS:-} audio=${SDL_AUDIODRIVER:-}" >> "$STUB_LOG"
+echo "ua_host jit=${UA_JIT_WARM:-} data=${UA_DATA_DIR:-} secs=${UA_LEARN_SECS:-} out=${ANDROID_SLES_OUTPUT:-} audio=${SDL_AUDIODRIVER:-} home=$HOME" >> "$STUB_LOG"
 if [ "${UA_JIT_WARM:-}" = learn ]; then
   case "${STUB_LEARN:-ok}" in hang) exec sleep 31 ;; crash) echo "a 00000001 M" > "$UA_DATA_DIR/jitwarm.txt"; exit 139 ;; esac
   d=$UA_DATA_DIR
-  mkdir -p "$d/cache/UnityShaderCache" "$d/cache/ua_progcache" "$d/external" "$d/shared_prefs" "$d/files" "$HOME/.config" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME"
+  mkdir -p "$d/cache/UnityShaderCache" "$d/cache/ua_progcache" "$d/external" "$d/shared_prefs" "$d/files"
   echo "a 00000001 M" > "$d/jitwarm.txt"; echo u > "$d/cache/UnityShaderCache/u1"; echo p > "$d/cache/ua_progcache/p1"
-  for f in "$d/external/save.dat" "$d/shared_prefs/p.prefs" "$d/files/f" "$HOME/.config/x" "$XDG_CONFIG_HOME/y" "$XDG_DATA_HOME/z"; do echo junk > "$f"; done
+  for f in "$d/external/save.dat" "$d/shared_prefs/p.prefs" "$d/files/f"; do echo junk > "$f"; done
 fi
 exit 0
 "#;
@@ -1059,7 +1059,7 @@ exit 0
         let Some((r, log)) = f.run_launcher_with(&out, &[("HOME", &hs)]) else { break };
         assert_eq!(r.code, 0, "{route}: {}", r.all());
         assert_eq!(count(&log, "jit=learn"), 1, "{route}: {log}");
-        assert!(log.contains(&format!("jit=learn data={}/.learn/data secs=90 audio=dummy", g.display())), "{route}: {log}");
+        assert!(log.contains(&format!("jit=learn data={}/.learn/data secs=90 out=none audio= home={hs}\n", g.display())), "{route}: {log}");
         assert_eq!(count(&log, "jit=read data= "), 1, "{route}: {log}"); // (play: the player's data folder, the list read)
         assert!(log.find("jit=learn").unwrap() < log.find("jit=read").unwrap());
         assert_eq!(mine(&g), before, "{route}: the player's files changed");
@@ -1116,6 +1116,8 @@ exit 0
         // (plain exports before port.env: a value there wins, PortMaster's checker warns on a `${X+x}` guard)
         assert!(text.find("\nexport UA_JIT_WARM=read\n").unwrap() < text.find("source \"$GAMEDIR/port.env\"").unwrap(), "{route}");
         assert!(!text.contains("+x}"), "{route}");
+        // (PortMaster's checker: no HOME, XDG_CONFIG_HOME or SDL audio driver set by a launcher)
+        assert!(![" HOME=", "XDG_CONFIG_HOME=", "SDL_AUDIODRIVER="].iter().any(|v| text.contains(v)), "{route}");
         assert!(text.find("the speed profile, learnt").unwrap() < text.find("$GPTOKEYB2").unwrap(), "{route}");
     }
 }

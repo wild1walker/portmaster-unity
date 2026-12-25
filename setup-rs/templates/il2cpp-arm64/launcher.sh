@@ -1,5 +1,4 @@
 #!/bin/bash
-# PORTMASTER: @@ZIP@@, @@LAUNCHER@@
 
 XDG_DATA_HOME=${XDG_DATA_HOME:-$HOME/.local/share}
 
@@ -23,7 +22,7 @@ get_controls
 # (see README.md there). Made with `pmu port new` (@@ROUTE@@ route).
 
 GAMEDIR="/$directory/ports/@@PORTDIR@@"
-cd "$GAMEDIR" || exit 1
+cd $GAMEDIR
 mv -f "$GAMEDIR/log.txt" "$GAMEDIR/log.prev.txt" 2>/dev/null
 > "$GAMEDIR/log.txt" && exec > >(tee "$GAMEDIR/log.txt") 2>&1
 echo "@@TITLE@@: $CFW_NAME on $DEVICE_NAME ($DEVICE_ARCH), ${DISPLAY_WIDTH}x${DISPLAY_HEIGHT}, RAM $(awk '/MemTotal/{print int($2/1024)" MB"}' /proc/meminfo)"
@@ -123,8 +122,8 @@ chmod +x "$GAMEDIR/ua_host"
 
 # ---- the speed profile, learnt once per build by a silent run of the game on its own, never in play (docs/porting.md,
 # "Learnt at setup"): the methods Mono compiles (data/jitwarm.txt, UA_JIT_WARM=learn) and the GPU programs (Unity's
-# data/cache/UnityShaderCache, ua_host's data/cache/ua_progcache), made in a throwaway data folder with a throwaway
-# HOME and XDG folders (nothing of the player's is touched) and moved over; play only reads them (UA_JIT_WARM=read).
+# data/cache/UnityShaderCache, ua_host's data/cache/ua_progcache), made in a throwaway data folder (UA_DATA_DIR;
+# ua_host puts HOME below it: nothing of the player's is touched) and moved over; play only reads them (UA_JIT_WARM=read).
 # One try per build (ua_host, this launcher, the setup's mark): a run that crashes, hangs (stopped after
 # UA_LEARN_SECS + 60 s, its process group killed) or stops at a wall the game puts up moves nothing over, and play goes
 # on without a list. UA_LEARN=0 (port.env): no learning run; UA_LEARN_SCRIPT: presses for it (UA_INPUT_SCRIPT's syntax;
@@ -135,11 +134,9 @@ if [ "${UA_LEARN:-1}" != 0 ] && [ "$(cat "$GAMEDIR/data/learn.stamp" 2>/dev/null
   learn_secs=${UA_LEARN_SECS:-90}; learn_max=${UA_LEARN_KILL_SECS:-$((learn_secs + 60))}
   pm_message "@@TITLE@@ runs by itself for about $((learn_secs / 60 + 1)) minutes, silently, to learn how it runs on this handheld (once after each update)."
   L="$GAMEDIR/.learn"; rm -rf "$L"
-  mkdir -p "$L/data" "$L/home" "$L/xdg/config" "$L/xdg/data" "$L/xdg/cache" "$L/xdg/state"
+  mkdir -p "$L/data"
   chmod +x "$GAMEDIR/ua_host"
-  ( export UA_DATA_DIR="$L/data" HOME="$L/home" XDG_CONFIG_HOME="$L/xdg/config" XDG_DATA_HOME="$L/xdg/data" \
-      XDG_CACHE_HOME="$L/xdg/cache" XDG_STATE_HOME="$L/xdg/state" UA_JIT_WARM=learn UA_GL_PROGCACHE=1 \
-      UA_LEARN_SECS="$learn_secs" SDL_AUDIODRIVER=dummy ANDROID_SLES_OUTPUT=none
+  ( export UA_DATA_DIR="$L/data" UA_JIT_WARM=learn UA_GL_PROGCACHE=1 UA_LEARN_SECS="$learn_secs" ANDROID_SLES_OUTPUT=none
     unset UA_AUDIO AUDIODEV ANDROID_SLES_PIPE_CMD UA_INPUT_SCRIPT
     [ -n "${UA_LEARN_SCRIPT:-}" ] && export UA_INPUT_SCRIPT="$UA_LEARN_SCRIPT"
     exec setsid "./ua_host" "$GAMEDIR" ) > "$GAMEDIR/learn.log" 2>&1 < /dev/null &

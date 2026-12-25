@@ -547,6 +547,21 @@ static void *learn_timer(void *arg)
     return NULL;
 }
 
+// The learning run's HOME and XDG folders, below its throwaway data folder (UA_DATA_DIR): a game that keeps files
+// under the player's HOME reads and writes none of them. Set here, not by the launcher
+static void learn_home(const char *data)
+{
+    static const struct { const char *var, *dir; } D[] = {
+        { "HOME", "home" }, { "XDG_CONFIG_HOME", "home/.config" }, { "XDG_DATA_HOME", "home/.local/share" },
+        { "XDG_CACHE_HOME", "home/.cache" }, { "XDG_STATE_HOME", "home/.local/state" } };
+    char p[PATH_MAX];
+    for (size_t i = 0; i < sizeof D / sizeof *D; i++) {
+        snprintf(p, sizeof p, "%s/%s", data, D[i].dir);
+        mkdirs(p);
+        setenv(D[i].var, p, 1);
+    }
+}
+
 
 #if defined(__LP64__) && defined(__GLIBC__)
 #include <malloc.h>
@@ -618,6 +633,7 @@ int main(int argc, char **argv)
     glhooks_set_cache_dir(cache);               // UA_GL_PROGCACHE: data/cache/ua_progcache
     signal(SIGINT, on_signal); signal(SIGTERM, on_signal);
     if (getenv("UA_LEARN_SECS") && atol(getenv("UA_LEARN_SECS")) > 0) {
+        if (getenv("UA_DATA_DIR") && *getenv("UA_DATA_DIR")) learn_home(data);
         pthread_t lt;
         if (pthread_create(&lt, NULL, learn_timer, (void *)(uintptr_t)atol(getenv("UA_LEARN_SECS"))) == 0) pthread_detach(lt);
     }
