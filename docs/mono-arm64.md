@@ -33,7 +33,7 @@ libunity's `dlopen("libil2cpp.so")` to it.
 **Unity versions**: games on Unity's MonoBleedingEdge (the .NET 4.x scripting runtime, the default
 from 2018.3) of 2017.4 and later (the arm64 players start with 2017.4.16), with the
 `unity-<line>-mbe` branch of Unity-Technologies/mono for the runtime; checked with 2017.4, 2019.4,
-2020.3, 2021.3 and 6000.0. A .NET 3.5 game's own runtime cannot run there: its desktop players run
+2020.3, 2021.3, 2022.3 and 6000.0. A .NET 3.5 game's own runtime cannot run there: its desktop players run
 Unity's older Mono fork (Mono 2.6.5, the `unity-<line>` branches), which has no 64-bit ARM code
 generator (its `mono/mini` has `mini-arm.c`, 32-bit ARM, and no `mini-arm64.c`). Its assemblies
 run on the line's MonoBleedingEdge instead, with Mono's 4.x class libraries built from the same
@@ -1163,8 +1163,11 @@ still registered and not finished (applied to every 6000.0 build; a 3-thread sta
 in the container, before it crashed at the first end).
 The 2021.3 line has the same thread-local lists: Bomb Rush Cyberfunk (2021.3.20f1) crashed there when a
 thread-pool worker ended, in its first level's load on the G350 (2026-11-28); `thread-exit-2021.3.patch` (the
-same hunk) fixed it. build-mono.sh now applies the patch to every line that has one, 2017.4 only with the managed
-allocator.
+same hunk) fixed it. So has the 2022.3 line: Streets of Rogue (2022.3.60f1) crashed there on every way back to
+its main menu (a TrimUI Smart Pro, 2026-12-25: the same frames in a thread named UnityMain or in its pathfinding
+thread, then a picture that stands still); `thread-exit-2022.3.patch` (the same hunk again: the 2021.3 file fits
+that tree as it is) fixed it. build-mono.sh now applies the patch to every line that has one, 2017.4 only with the
+managed allocator.
 
 **The 2017.4 line (Mono 5.0.1, Cuphead)**: its collector (bdwgc 7.6) has no thread-local free lists on
 aarch64 Linux at all (bdwgc's configure defines `THREAD_LOCAL_ALLOC` for the x86 Linux hosts only), so

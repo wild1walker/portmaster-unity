@@ -128,9 +128,10 @@ fi
 # applies the set to its tree:
 #   thread-exit: a thread Mono detached is not unregistered from the collector a second time when it
 #     exits (with thread-local free lists, the second time faults); the lines whose collector has them:
-#     every line with a patch file (2021.3, 6000.0), 2017.4 only with the managed allocator (its bdwgc 7.6
+#     every line with a patch file (2021.3, 2022.3, 6000.0), 2017.4 only with the managed allocator (its bdwgc 7.6
 #     has no thread-local lists on aarch64 otherwise). 2021.3: Bomb Rush Cyberfunk crashed in
-#     GC_destroy_thread_local when a thread-pool worker ended (G350, 2026-11-28)
+#     GC_destroy_thread_local when a thread-pool worker ended (G350, 2026-11-28). 2022.3: Streets of Rogue
+#     crashed there on its way back to the main menu (TrimUI Smart Pro, 2026-12-25)
 #   managed-alloc (MONO64_MANAGED_ALLOC=1|0; default 1 for 6000.0, 0 for the others): the JIT's
 #     allocations of small objects, arrays and strings off the thread's Boehm free list
 #     (docs/mono-arm64.md, "A managed allocator for Boehm")
