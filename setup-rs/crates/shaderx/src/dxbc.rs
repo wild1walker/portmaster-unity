@@ -1200,6 +1200,78 @@ pub fn gl_uv_origin(vs: &str) -> (String, usize) {
     (text, n)
 }
 
+/// The vertex stage with Direct3D's flip of `ComputeGrabScreenPos` taken out: (text, flips undone)
+/// (dxbc.gl_grab_origin). UnityCG's grab position is `(x, y * scale) + w`, halved, with `scale` -1
+/// under `UNITY_UV_STARTS_AT_TOP`: Direct3D's bytecode keeps that -1, and on GL, whose grab texture
+/// is not stored upside down, every GrabPass read came out upside down (a 2017.4 game's distortion
+/// zones and water, Windows build). HLSLcc writes it in one of two shapes, after the clip
+/// position `P` went to `gl_Position`:
+///   `T.y = (-P.y);` ... `D.xy = P.ww + T.xy;` ... `vs_X.xy = D.xy * vec2(0.5, 0.5);`
+///   `D.xy = P.xy * vec2(1.0, -1.0) + P.ww;` ... `vs_X.xy = D.xy * vec2(0.5, 0.5);`
+/// The negation goes (`T.y = P.y;`, `vec2(1.0, 1.0)`). ComputeScreenPos (`_ProjectionParams.x`, a
+/// uniform the engine sets per API) is not this shape and stays.
+pub fn gl_grab_origin(vs: &str) -> (String, usize) {
+    if !vs.contains("gl_Position") || !vs.contains("vec2(0.5, 0.5)") {
+        return (vs.to_string(), 0);
+    }
+    let v = r"[A-Za-z_]\w*";
+    let to_pos = glsl::re(&format!(r"^\s*gl_Position(?:\.[xyzw]+)?\s*=\s*({v})(?:\.[xyzw]+)?\s*;\s*$"));
+    let neg = glsl::re(&format!(r"^(\s*)({v})\.y\s*=\s*\(-({v})\.y\)\s*;\s*$"));
+    let mulflip = glsl::re(&format!(
+        r"^(\s*)({v})\.xy\s*=\s*({v})\.xy\s*\*\s*vec2\(1\.0,\s*-1\.0\)\s*\+\s*({v})\.ww\s*;\s*$"
+    ));
+    let half = |d: &str| {
+        glsl::re(&format!(
+            r"^\s*vs_\w+\.xy\s*=\s*{}\.xy\s*\*\s*vec2\(0\.5,\s*0\.5\)\s*;\s*$",
+            regex::escape(d)
+        ))
+    };
+    let lines: Vec<String> = vs.split('\n').map(String::from).collect();
+    let mut out = lines.clone();
+    let mut n = 0;
+    let mut pos: BTreeSet<String> = BTreeSet::new();
+    for (i, line) in lines.iter().enumerate() {
+        if let Some(m) = to_pos.captures(line) {
+            pos.insert(m[1].to_string());
+            continue;
+        }
+        if let Some(m) = mulflip.captures(line) {
+            let (d, p, w) = (&m[2], &m[3], &m[4]);
+            if p == w && pos.contains(p) && lines[i + 1..].iter().any(|l| half(d).is_match(l)) {
+                out[i] = line.replacen("vec2(1.0, -1.0)", "vec2(1.0, 1.0)", 1);
+                n += 1;
+            }
+            continue;
+        }
+        if let Some(m) = neg.captures(line) {
+            let (ind, t, p) = (&m[1], &m[2], &m[3]);
+            if !pos.contains(p) {
+                continue;
+            }
+            let sum = glsl::re(&format!(
+                r"^\s*({v})\.xy\s*=\s*(?:{p}\.ww\s*\+\s*{t}\.xy|{t}\.xy\s*\+\s*{p}\.ww)\s*;\s*$",
+                p = regex::escape(p),
+                t = regex::escape(t)
+            ));
+            let t_y = glsl::re(&format!(r"^\s*{}\.(?:[xyzw]*y[xyzw]*)\s*=", regex::escape(t)));
+            for l in &lines[i + 1..] {
+                if let Some(s) = sum.captures(l) {
+                    let d = s[1].to_string();
+                    if lines[i + 1..].iter().any(|l| half(&d).is_match(l)) {
+                        out[i] = format!("{ind}{t}.y = {p}.y;");
+                        n += 1;
+                    }
+                    break;
+                }
+                if t_y.is_match(l) {
+                    break;
+                }
+            }
+        }
+    }
+    (out.join("\n"), n)
+}
+
 /// The D3D11 vertex and pixel entries (code, binding info) -> GL program text, GLSL 1.50 as Unity's
 /// GLCore programs (dxbc.translate_program). notes gets 'VERTEX uv-origin <n>'.
 pub fn translate_program(
@@ -1237,6 +1309,11 @@ pub fn translate_program(
     if flips > 0 {
         notes.push(format!("VERTEX uv-origin {flips}"));
     }
+    let (grab_vs, grabs) = gl_grab_origin(&vs_glsl);
+    if grabs > 0 {
+        vs_glsl = grab_vs;
+        notes.push(format!("VERTEX grab-origin {grabs}"));
+    }
     let mut ps_glsl = ps_glsl;
     if new {
         vs_glsl = unity_uniform_order(&vs_glsl, stages[0].2, &stages[0].0);
@@ -1263,6 +1340,25 @@ mod tests {
         let (h, d) = split_code(&code).unwrap();
         assert_eq!(h.len(), 6);
         assert_eq!(d, c);
+    }
+
+    #[test]
+    fn grab_origin() {
+        // the negated y, then w added, then halved (a distortion shader of a 2017.4 game)
+        let a = "void main()\n{\n    u_xlat0 = hlslcc_mtx4x4unity_MatrixVP[3] * u_xlat0.wwww + u_xlat1;\n    gl_Position.yzw = u_xlat0.yzw;\n    u_xlat2.y = (-u_xlat0.y);\n    u_xlat0.xy = u_xlat0.ww + u_xlat2.xy;\n    gl_Position.x = u_xlat2.x;\n    vs_TEXCOORD0.xy = u_xlat0.xy * vec2(0.5, 0.5);\n}\n";
+        let (out, n) = gl_grab_origin(a);
+        assert_eq!(n, 1);
+        assert!(out.contains("    u_xlat2.y = u_xlat0.y;"));
+        // the multiply-add shape (a water shader of the same game)
+        let b = "void main()\n{\n    gl_Position = u_xlat0;\n    u_xlat0.xy = u_xlat0.xy * vec2(1.0, -1.0) + u_xlat0.ww;\n    vs_TEXCOORD1.zw = u_xlat0.zw;\n    vs_TEXCOORD1.xy = u_xlat0.xy * vec2(0.5, 0.5);\n}\n";
+        let (out, n) = gl_grab_origin(b);
+        assert_eq!(n, 1);
+        assert!(out.contains("u_xlat0.xy * vec2(1.0, 1.0) + u_xlat0.ww;"));
+        // ComputeScreenPos (the engine's _ProjectionParams.x) and a flip of another value stay
+        let c = "void main()\n{\n    gl_Position = u_xlat0;\n    u_xlat1.y = u_xlat0.y * _ProjectionParams.x;\n    u_xlat2.y = (-u_xlat3.y);\n    u_xlat0.xy = u_xlat0.ww + u_xlat2.xy;\n    vs_TEXCOORD1.xy = u_xlat0.xy * vec2(0.5, 0.5);\n}\n";
+        let (out, n) = gl_grab_origin(c);
+        assert_eq!(n, 0);
+        assert_eq!(out, c);
     }
 
     #[test]
