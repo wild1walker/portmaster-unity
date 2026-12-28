@@ -1813,7 +1813,7 @@ been tried in its Discord testing channel. What PortMaster asks for, and what `p
 
 | PortMaster wants | made by | the porter's part |
 |---|---|---|
-| `port.json`, version 4 (`name`, `items`, `attr`: title, porter, desc, inst, genres, `rtr`, `exp`, runtime, store, availability, reqs, arch, min_glibc) | `port new` (`<name>/port.json`; route hooks set Westonpack, `armhf`, glibc) | porter, desc, genres, store in port.toml |
+| `port.json`, version 4 (`name`, `items`, `attr`: title, porter, desc, inst, genres, `rtr`, `exp`, runtime, store, availability, reqs, arch, min_glibc) | `port new` (`<name>/port.json`; route hooks set Westonpack, `armhf`; min_glibc: 2.30, what ua_host needs, box64 2.29) | porter, desc, genres, store in port.toml |
 | `gameinfo.xml` (path, name, desc, release date, developer, publisher, genre, image) | `port new` (`<name>/gameinfo.xml`; the image: `./<name>/cover.png` when the port has a cover, else the screenshot) | developer, publisher, release date (look them up) |
 | `README.md`: Notes (a thank-you to the game's makers first), Controls (a row per bound button), Compile | `port new` (`README.md`) | `port.thanks`, `[controls]` |
 | `screenshot.png`: a real capture of the game running, 4:3, at least 640x480 | `package` ships it and checks its size; `tools/device/drive.sh` takes one | the capture |

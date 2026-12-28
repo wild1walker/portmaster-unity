@@ -367,7 +367,7 @@ pub fn port_json(cfg: &Dict) -> Val {
             "availability" => availability,
             "reqs" => Val::List(reqs),
             "arch" => Val::strs(&["aarch64"]),
-            "min_glibc" => Val::s(""),
+            "min_glibc" => Val::s("2.30"),   // (what ua_host asks for; the box64 route sets its own)
         }),
     })
 }
