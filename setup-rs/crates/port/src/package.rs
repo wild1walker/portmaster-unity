@@ -843,6 +843,38 @@ pub fn slim_donor(src: &Path, dst: &Path) -> Result<Vec<String>> {
     Ok(dropped)
 }
 
+/// The files of a donor that name `home` (the porter's home folder), as UTF-8 or UTF-16: Unity's build writes
+/// the editor's and the project's folders into libil2cpp.so and the assemblies' PDB entries.
+pub fn donor_names_home(apk: &Path, home: &str) -> Result<Vec<String>> {
+    let home = home.trim_end_matches(['/', '\\']);
+    if home.len() < 3 || home == "/root" {
+        return Ok(vec![]);
+    }
+    let wide: Vec<u8> = home.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    // (a whole folder name: /home/ann is not in /home/anna)
+    let has = |data: &[u8], pat: &[u8], unit: usize| {
+        let mut at = 0;
+        while let Some(i) = data[at..].windows(pat.len()).position(|w| w == pat) {
+            let end = at + i + pat.len();
+            match data.get(end) {
+                Some(c) if c.is_ascii_alphanumeric() || b"._-".contains(c) => at += i + unit,
+                _ => return true,
+            }
+        }
+        false
+    };
+    let z = pkgzip::zip::Archive::open(&ps(apk))?;
+    let mut out = Vec::new();
+    for e in &z.entries {
+        let mut data = Vec::new();
+        z.reader(e)?.read_to_end(&mut data)?;
+        if has(&data, home.as_bytes(), 1) || has(&data, &wide, 2) {
+            out.push(e.name.clone());
+        }
+    }
+    Ok(out)
+}
+
 pub fn add_donors(ctx: &mut PackCtx, names: &[Val], src: Option<String>) -> Result<()> {
     if names.is_empty() {
         return Ok(());
@@ -886,6 +918,15 @@ pub fn add_donors(ctx: &mut PackCtx, names: &[Val], src: Option<String>) -> Resu
         let gone = slim_donor(&d, &d)?;
         if !gone.is_empty() {
             ctx.log(&format!("== donor/{n}: without its 32-bit player ({} files of lib/; aarch64 only)", gone.len()));
+        }
+        // ($PMU_HOST_HOME: pmu.sh's, whose container has another HOME)
+        let home = ["PMU_HOST_HOME", "HOME"].iter().find_map(|v| std::env::var(v).ok().filter(|h| !h.is_empty())).unwrap_or_default();
+        let named = donor_names_home(&d, &home)?;
+        if !named.is_empty() {
+            ctx.log(&format!(
+                "== WARNING: donor/{n} names your home folder in {}: whoever gets this zip can read it. Build the donor with the editor and TMPDIR outside your home folder (docs/porting.md, \"Donors\")",
+                named.join(", ")
+            ));
         }
     }
     ctx.license_text("LICENSE.unity-donor.txt", DONOR_LICENSE)
@@ -1223,4 +1264,35 @@ fn zip_all_files(d: &Path) -> Vec<PathBuf> {
     }
     walk(d, &mut out);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A donor that carries the porter's home folder is named, by the files that do; a longer folder name is not it.
+    #[test]
+    fn donors_that_name_the_home_folder() {
+        let d = std::env::temp_dir().join(format!("pmu-test-donor-home-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        let apk = d.join("donor.apk");
+        let mut z = ZipOut::create(&ps(&apk)).unwrap();
+        let wide: Vec<u8> = "/home/ann/x.pdb".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        for (n, data) in [
+            ("lib/arm64-v8a/libil2cpp.so", b"\0/home/ann/Unity/vm/Reflection.cpp(471)\0".to_vec()),
+            ("assets/a.dll", wide),
+            ("assets/b.dll", b"/home/anna/x /home/ann-b/y".to_vec()),
+            ("assets/c.dll", b"/home/anna/x /home/ann".to_vec()),
+        ] {
+            z.add(Info::file(n, 0o644, 9), &data).unwrap();
+        }
+        z.finish().unwrap();
+        assert_eq!(donor_names_home(&apk, "/home/ann").unwrap(), ["lib/arm64-v8a/libil2cpp.so", "assets/a.dll", "assets/c.dll"]);
+        assert_eq!(donor_names_home(&apk, "/home/ann/").unwrap().len(), 3);
+        for none in ["", "/", "/root", "/home/bob"] {
+            assert!(donor_names_home(&apk, none).unwrap().is_empty(), "{none}");
+        }
+        let _ = fs::remove_dir_all(&d);
+    }
 }

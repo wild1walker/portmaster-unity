@@ -1441,6 +1441,10 @@ it. The steps, on a Mac:
    files), removed when the build ends and kept when the editor fails (`build.sh` prints its path;
    its `build.log` is the whole log). Before 2026-11-12 it was never removed: look for
    `$TMPDIR/tmp.*/donor` folders an older `build.sh` left.
+   Unity writes the folders it was built in into the donor (the editor's into `libil2cpp.so`, the project's into
+   `Assembly-CSharp.dll`): with the editor (the Unity Hub on Linux) or `$TMPDIR` under your home folder, the release
+   names it. `port package` warns of such a donor. Build with both outside it (`TMPDIR=/tmp/donor`; the editor
+   installed, or bound with `bwrap --bind`, elsewhere).
 5. **Package** with them: `DONORS=<DONORS dir> <port>/package.sh`, or `port package --donors <dir>`.
 
 Donors are never committed (a port's repository holds no Unity files; `port new`'s `.gitignore`
