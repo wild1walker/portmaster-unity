@@ -15,6 +15,7 @@
 #include <time.h>
 #include <wchar.h>
 #include "so_loader.h"
+#include "../android/egl_open.h"
 
 /* eglGetProcAddress for Android code: host lookup. The EGL
  * glue (android/egl_glue.c) has its own, registered first; this is the fallback. */
@@ -22,7 +23,7 @@ static void *(*r_eglGetProcAddress)(const char *);
 void *so_egl_get_proc_address(const char *name)
 {
     if (!r_eglGetProcAddress) {
-        void *h = dlopen("libEGL.so.1", RTLD_NOW | RTLD_GLOBAL);
+        void *h = egl_open();
         if (h) r_eglGetProcAddress = (void *(*)(const char *))dlsym(h, "eglGetProcAddress");
         if (!r_eglGetProcAddress) {
             fprintf(stderr, "[so] eglGetProcAddress(%s): host libEGL not available\n", name);

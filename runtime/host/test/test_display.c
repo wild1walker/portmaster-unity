@@ -13,6 +13,8 @@
 //                           shown by the present thread (checked as the others, and that it showed them)
 //   TEST_RENDER=WxH         Unity's window when it is not the whole window (UA_ASPECT): on X11, the frame in the
 //                           middle of the presented window and black bars around it
+//   TEST_NOT_MAPPED=<path>  no file whose path starts so is mapped in the end: a second libEGL.so.1 ahead of SDL's
+//                           own (SDL_VIDEO_EGL_DRIVER), as on dArkOS, is never opened
 //   TEST_GRIM=1             (Wayland, a wlroots compositor: sway) the compositor's picture, taken with grim
 //                           (wlr-screencopy): the last frame in the middle of the output
 #define _GNU_SOURCE
@@ -325,6 +327,7 @@ static void check_wayland_output(void)
 int main(void)
 {
     const char *expect = getenv("TEST_EXPECT") ? getenv("TEST_EXPECT") : "sdl";
+    display_choose_egl();                       // (as ua_host's main, before anything opens libEGL)
     if (getenv("TEST_FRAMES")) g_frames = atoi(getenv("TEST_FRAMES"));
 
     // UA_DISPLAY=auto's decision
@@ -411,6 +414,17 @@ int main(void)
     check_x11_window(w);
 #endif
     check_wayland_output();
+    if (getenv("TEST_NOT_MAPPED")) {
+        char line[512];
+        int maps = 0, bad = 0;
+        FILE *f = fopen("/proc/self/maps", "r");
+        while (f && fgets(line, sizeof line, f)) { maps++; bad += strstr(line, getenv("TEST_NOT_MAPPED")) != NULL; }
+        if (f) fclose(f);
+        CHECK(maps > 0 && bad == 0);
+        const char *lib = getenv("ANDROID_SHIM_LIBEGL"), *sdl = getenv("SDL_VIDEO_EGL_DRIVER");
+        CHECK(lib && sdl && !strcmp(lib, sdl));
+        fprintf(stderr, "test: one libEGL, SDL's (%s)\n", lib ? lib : "?");
+    }
     CHECK(!display_quit_requested());
     SDL_Event q;
     memset(&q, 0, sizeof q);

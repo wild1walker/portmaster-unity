@@ -217,10 +217,9 @@ static void close_video(void)
 
 int display_sdl_open(const char *title, egl_host_display *out, int *width, int *height, int *refresh)
 {
-    // SDL and egl_glue (where Unity's EGL calls go) must use the same libEGL
+    // SDL and egl_glue (where Unity's EGL calls go) must use the same libEGL (the other way round: display_choose_egl)
     const char *glue = getenv("ANDROID_SHIM_LIBEGL"), *sdl = getenv("SDL_VIDEO_EGL_DRIVER");
     if (glue && *glue && !(sdl && *sdl)) setenv("SDL_VIDEO_EGL_DRIVER", glue, 1);
-    else if (sdl && *sdl && !(glue && *glue)) setenv("ANDROID_SHIM_LIBEGL", sdl, 1);
     SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");      // the host has its own SIGINT/SIGTERM handlers
     SDL_SetHint("SDL_OPENGL_ES_DRIVER", "1");           // X11: GLES through EGL, not GLX
     SDL_SetHint("SDL_VIDEO_X11_FORCE_EGL", "1");        // (the same on SDL >= 2.0.12)

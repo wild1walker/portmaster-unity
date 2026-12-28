@@ -29,6 +29,7 @@
 // the buffer is left as it is (none seen in Hollow Knight). A map that is not unsynchronized (the
 // game asking the driver to wait for the GPU) waits with glFinish too. Logged: "[glpersist] ..."
 // at the start and every 10 s (buffers made persistent, maps served).
+#include "../android/egl_open.h"
 #include "glpersist.h"
 
 #include <dlfcn.h>
@@ -233,7 +234,7 @@ static void *gl(void *(*next)(const char *), const char *name)
     if (!h) h = dlopen("libGLESv2.so", RTLD_NOW | RTLD_GLOBAL);
     p = h ? dlsym(h, name) : NULL;
     if (!p) {
-        void *e = dlopen("libEGL.so.1", RTLD_NOW | RTLD_GLOBAL);
+        void *e = egl_open();
         void *(*gpa)(const char *) = e ? (void *(*)(const char *))dlsym(e, "eglGetProcAddress") : NULL;
         p = gpa ? gpa(name) : NULL;
     }

@@ -69,6 +69,7 @@
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 
+#include "../android/egl_open.h"
 #include "glrec.h"
 #include "glrec_fg.h"
 #include "glopt.h"
@@ -954,8 +955,7 @@ static void *glt_main(void *u)
 // the render thread's current context, display and surfaces taken over; the aux made; the GL thread started
 static int tstart(void)
 {
-    void *e = dlopen("libEGL.so.1", RTLD_NOW | RTLD_GLOBAL);
-    if (!e) e = dlopen("libEGL.so", RTLD_NOW | RTLD_GLOBAL);
+    void *e = egl_open();
     EGLDisplay (*cur_dpy)(void) = e ? (EGLDisplay (*)(void))dlsym(e, "eglGetCurrentDisplay") : NULL;
     EGLSurface (*cur_surf)(EGLint) = e ? (EGLSurface (*)(EGLint))dlsym(e, "eglGetCurrentSurface") : NULL;
     EGLContext (*cur_ctx)(void) = e ? (EGLContext (*)(void))dlsym(e, "eglGetCurrentContext") : NULL;
@@ -1270,7 +1270,7 @@ static unsigned w_eglMakeCurrent(void *d, void *dr, void *rd, void *c)
     }
     if (!r_MakeCurrent) {
         *(void **)&r_MakeCurrent = g_resolve ? g_resolve("eglMakeCurrent") : NULL;
-        if (!r_MakeCurrent) { void *e = dlopen("libEGL.so.1", RTLD_NOW | RTLD_GLOBAL); if (e) *(void **)&r_MakeCurrent = dlsym(e, "eglMakeCurrent"); }
+        if (!r_MakeCurrent) { void *e = egl_open(); if (e) *(void **)&r_MakeCurrent = dlsym(e, "eglMakeCurrent"); }
         if (!r_MakeCurrent) return 0;
     }
     return r_MakeCurrent(d, dr, rd, c);
@@ -1284,7 +1284,7 @@ static EGLSurface w_eglGetCurrentSurface(EGLint which)
     if (g_tstarted && !g_toff && !g_ctx_here && mine()) return which == EGL_READ ? g_uread : g_udraw;
     if (!r_GetCurrentSurface) {
         *(void **)&r_GetCurrentSurface = g_resolve ? g_resolve("eglGetCurrentSurface") : NULL;
-        if (!r_GetCurrentSurface) { void *e = dlopen("libEGL.so.1", RTLD_NOW | RTLD_GLOBAL); if (e) *(void **)&r_GetCurrentSurface = dlsym(e, "eglGetCurrentSurface"); }
+        if (!r_GetCurrentSurface) { void *e = egl_open(); if (e) *(void **)&r_GetCurrentSurface = dlsym(e, "eglGetCurrentSurface"); }
         if (!r_GetCurrentSurface) return EGL_NO_SURFACE;
     }
     return r_GetCurrentSurface(which);
@@ -1295,7 +1295,7 @@ static EGLContext w_eglGetCurrentContext(void)
     if (g_tstarted && !g_toff && !g_ctx_here && mine()) return g_uctx;
     if (!r_GetCurrentContext) {
         *(void **)&r_GetCurrentContext = g_resolve ? g_resolve("eglGetCurrentContext") : NULL;
-        if (!r_GetCurrentContext) { void *e = dlopen("libEGL.so.1", RTLD_NOW | RTLD_GLOBAL); if (e) *(void **)&r_GetCurrentContext = dlsym(e, "eglGetCurrentContext"); }
+        if (!r_GetCurrentContext) { void *e = egl_open(); if (e) *(void **)&r_GetCurrentContext = dlsym(e, "eglGetCurrentContext"); }
         if (!r_GetCurrentContext) return EGL_NO_CONTEXT;
     }
     return r_GetCurrentContext();
@@ -1446,7 +1446,7 @@ const so_shim *glrec_table(void *(*next)(const char *name))
     int want_tr = tf && *tf;
     void *h = dlopen("libGLESv2.so.2", RTLD_NOW | RTLD_GLOBAL);
     if (!h) h = dlopen("libGLESv2.so", RTLD_NOW | RTLD_GLOBAL);
-    void *eh = dlopen("libEGL.so.1", RTLD_NOW | RTLD_GLOBAL);
+    void *eh = egl_open();
     void *(*gpa)(const char *) = eh ? (void *(*)(const char *))dlsym(eh, "eglGetProcAddress") : NULL;
     *(void **)&d_GetIntegerv = h ? dlsym(h, "glGetIntegerv") : NULL;
     *(void **)&d_GetVertexAttribiv = h ? dlsym(h, "glGetVertexAttribiv") : NULL;

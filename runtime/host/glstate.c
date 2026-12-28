@@ -18,6 +18,7 @@
 // names they delete (and the textures' parameters go), glBindVertexArray brings other vertex
 // arrays (the index buffer binding and the attributes are the vertex array's), glBindBufferBase
 // and glBindBufferRange set the generic binding.
+#include "../android/egl_open.h"
 #include "glstate.h"
 
 #include <dlfcn.h>
@@ -336,7 +337,7 @@ static unsigned w_eglMakeCurrent(void *d, void *dr, void *rd, void *c)
     if (mine()) forget();
     if (!r_MakeCurrent) {
         *(void **)&r_MakeCurrent = g_next ? g_next("eglMakeCurrent") : NULL;
-        if (!r_MakeCurrent) { void *e = dlopen("libEGL.so.1", RTLD_NOW | RTLD_GLOBAL); if (e) *(void **)&r_MakeCurrent = dlsym(e, "eglMakeCurrent"); }
+        if (!r_MakeCurrent) { void *e = egl_open(); if (e) *(void **)&r_MakeCurrent = dlsym(e, "eglMakeCurrent"); }
         if (!r_MakeCurrent) return 0;
     }
     return r_MakeCurrent(d, dr, rd, c);
@@ -374,7 +375,7 @@ static void *gl(void *(*next)(const char *), const char *name)
     if (!h) h = dlopen("libGLESv2.so", RTLD_NOW | RTLD_GLOBAL);
     p = h ? dlsym(h, name) : NULL;
     if (!p) {
-        void *e = dlopen("libEGL.so.1", RTLD_NOW | RTLD_GLOBAL);
+        void *e = egl_open();
         void *(*gpa)(const char *) = e ? (void *(*)(const char *))dlsym(e, "eglGetProcAddress") : NULL;
         p = gpa ? gpa(name) : NULL;
     }

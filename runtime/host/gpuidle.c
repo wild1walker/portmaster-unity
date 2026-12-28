@@ -18,6 +18,7 @@
 // signals (idle under-counted by that, per gap). The fences, flushes and the waiting thread's
 // wake-ups (about 25 a frame) are the measurement's own cost; compare with runs without it.
 #define _GNU_SOURCE
+#include "../android/egl_open.h"
 #include "gpuidle.h"
 
 #include <dlfcn.h>
@@ -199,8 +200,7 @@ const so_shim *gpuidle_table(void *(*next)(const char *name))
     if (g_every <= 0) return g_shims;
     void *gl = dlopen("libGLESv2.so.2", RTLD_NOW | RTLD_GLOBAL);
     if (!gl) gl = dlopen("libGLESv2.so", RTLD_NOW | RTLD_GLOBAL);
-    void *egl = dlopen("libEGL.so.1", RTLD_NOW | RTLD_GLOBAL);
-    if (!egl) egl = dlopen("libEGL.so", RTLD_NOW | RTLD_GLOBAL);
+    void *egl = egl_open();
     void *(*gpa)(const char *) = egl ? (void *(*)(const char *))dlsym(egl, "eglGetProcAddress") : NULL;
     *(void **)&r_BindFramebuffer = next ? next("glBindFramebuffer") : NULL;
     if (!r_BindFramebuffer && gl) *(void **)&r_BindFramebuffer = dlsym(gl, "glBindFramebuffer");

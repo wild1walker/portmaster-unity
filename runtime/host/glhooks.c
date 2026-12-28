@@ -59,6 +59,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "../android/egl_open.h"
 #include "../loader/so_loader.h"
 #include "glhooks.h"
 #include "glrec.h"
@@ -81,6 +82,12 @@ static void *gl_real(const char *lib, const char *alt, const char *name)
 {
     void *h = dlopen(lib, RTLD_NOW | RTLD_GLOBAL);
     if (!h && alt) h = dlopen(alt, RTLD_NOW | RTLD_GLOBAL);
+    return h ? dlsym(h, name) : NULL;
+}
+
+static void *egl_real(const char *name)
+{
+    void *h = egl_open();
     return h ? dlsym(h, name) : NULL;
 }
 
@@ -726,8 +733,8 @@ static void proglog_first_frame(void)
     int nf = -1, f[8] = { 0 };
     if (gi) gi(GL_NUM_PROGRAM_BINARY_FORMATS, &nf);
     if (gi && nf > 0 && nf <= 8) gi(GL_PROGRAM_BINARY_FORMATS, f);
-    void *(*cur)(void) = (void *(*)(void))gl_real("libEGL.so.1", "libEGL.so", "eglGetCurrentDisplay");
-    const char *(*query)(void *, int) = (const char *(*)(void *, int))gl_real("libEGL.so.1", "libEGL.so", "eglQueryString");
+    void *(*cur)(void) = (void *(*)(void))egl_real("eglGetCurrentDisplay");
+    const char *(*query)(void *, int) = (const char *(*)(void *, int))egl_real("eglQueryString");
     void *dpy = cur ? cur() : NULL;
     const char *ext = dpy && query ? query(dpy, 0x3055) : NULL;   // EGL_EXTENSIONS
     fprintf(stderr, "[glprog] %s / %s: %d program binary format(s)", gs ? (const char *)gs(GL_RENDERER) : "?",
@@ -851,7 +858,7 @@ void glhooks_first_frame(void)
     if (g_proglog) proglog_first_frame();
     const char *e = getenv("UA_SWAP_INTERVAL");
     if (!r_SwapInterval || !e || !*e) return;
-    void *(*cur)(void) = (void *(*)(void))gl_real("libEGL.so.1", "libEGL.so", "eglGetCurrentDisplay");
+    void *(*cur)(void) = (void *(*)(void))egl_real("eglGetCurrentDisplay");
     void *dpy = cur ? cur() : NULL;
     unsigned ok = dpy ? r_SwapInterval(dpy, atoi(e)) : 0;
     fprintf(stderr, "[gl] swap interval %d: %s\n", atoi(e), ok ? "set" : "failed");
@@ -977,7 +984,7 @@ const so_shim *glhooks_table(void)
             g_shims[k++] = (so_shim){ "glProgramBinary", (void *)c_ProgramBinary };
     }
     if (getenv("UA_SWAP_INTERVAL") && *getenv("UA_SWAP_INTERVAL")) {
-        r_SwapInterval = (swap_interval_fn)gl_real("libEGL.so.1", "libEGL.so", "eglSwapInterval");
+        r_SwapInterval = (swap_interval_fn)egl_real("eglSwapInterval");
         if (r_SwapInterval) g_shims[k++] = (so_shim){ "eglSwapInterval", (void *)w_SwapInterval };
     }
     g_shims[k] = (so_shim){ NULL, NULL };

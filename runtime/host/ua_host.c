@@ -661,6 +661,8 @@ int main(int argc, char **argv)
     so_add_shims(memledger_table());           // UA_MEM_LEDGER: who mapped what (the census reports it)
     so_add_shims(lazyahead_table());           // UA_LAZY_AHEAD: a scene's lazy sheets read ahead (lazyahead.c)
     so_set_load_hook(on_load);                 // libunity (unityhooks.c), libmono (monoinvoke.c)
+    const char *egl = display_choose_egl();    // one libEGL for SDL, Unity and the wrappers below (egl_open.h)
+    if (egl) so_map_library("libEGL.so", egl);
     // GL wrappers, each calling the next: the player -> glmemo.c (off while UA_GL_REC or UA_GL_RENAME is
     // on) -> glrec.c (UA_GL_REC: it calls glspec.c's layer
     // next, so gpuidle.c, glrename.c and glpass.c are left out while it is on) -> gpuidle.c ->

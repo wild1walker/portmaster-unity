@@ -25,6 +25,7 @@
 // interval, surface attributes are mapped onto the host's EGL objects instead (see egl_glue.h).
 #define _GNU_SOURCE
 #include "egl_glue.h"
+#include "egl_open.h"
 #include "android_shims.h"
 #include "shim_internal.h"
 
@@ -96,10 +97,7 @@ void *so_shim_lookup(const char *name) __attribute__((weak));
 
 static void load_real(void)
 {
-    const char *names[] = { getenv("ANDROID_SHIM_LIBEGL"), "libEGL.so.1", "libEGL.so", NULL };
-    for (int i = 0; i < 3 && !real.lib; i++) {
-        if (names[i] && *names[i]) real.lib = dlopen(names[i], RTLD_NOW | RTLD_GLOBAL);
-    }
+    real.lib = egl_open();
     if (!real.lib) {
         SHIM_WARN("egl_glue: cannot dlopen libEGL: %s", dlerror());
         return;

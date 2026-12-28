@@ -23,6 +23,9 @@ int display_quit_requested(void);           // the window was closed (SDL_QUIT)
 // What UA_DISPLAY=auto picks ("fbdev" or "sdl") and why. Only looks at files and libEGL's
 // client extension string.
 const char *display_auto_choice(char *why, size_t n);
+// Before anything opens libEGL: on the SDL path the whole process takes SDL's (SDL_VIDEO_EGL_DRIVER; egl_open.h).
+// The library ANDROID_SHIM_LIBEGL then names, for the loader's map of Unity's own imports; NULL: the default.
+const char *display_choose_egl(void);
 int display_sdl_possible(void);   // UA_DISPLAY / auto would take the SDL path (where a present thread can start)
 
 // SDL2 backend (display_sdl.c): window + EGL objects for egl_glue; 0 on success, -1 with SDL's
