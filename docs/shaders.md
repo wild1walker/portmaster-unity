@@ -552,7 +552,7 @@ compile time. Where a shader tested `UNITY_REVERSED_Z`, `UNITY_NEAR_CLIP_VALUE` 
 `UNITY_UV_STARTS_AT_TOP`, the program keeps Direct3D's choice: clip-space depth arithmetic for
 reversed Z (the shadow caster bias `UnityApplyLinearShadowBias`, fog distance from clip-space z
 `UNITY_Z_0_FAR_FROM_CLIPSPACE`, effects that turn depth values around or draw at the near plane)
-and flips for Direct3D's top-left texture origin (GrabPass coordinates in `ComputeGrabScreenPos`).
+and flips for Direct3D's top-left texture origin (other than the two undone below).
 Ordinary drawing is not affected: matrices, `_ProjectionParams`, `_ZBufferParams`,
 `_ScreenParams` and texel sizes are set by the engine for the API it runs on, so sprites, UI,
 lighting and post effects that only sample textures come out as on PC. A row-major matrix
@@ -581,6 +581,18 @@ Other flips of such geometry stay (the lens flare's own `u = 1 - u`). Still Dire
 fragment-side reconstruction of clip-space positions (`ComputeClipSpacePosition`'s `y = -y`,
 used where a pass rebuilds world positions from depth: SSAO, motion vectors, depth of field) and
 reversed-Z depth arithmetic, which shift such effects rather than the picture.
+
+**GrabPass coordinates** are undone too (`dxbc.gl_grab_origin`, logged as `grab-origin` among the
+step's rewrites). UnityCG's `ComputeGrabScreenPos` is `(x, y * scale) + w`, halved, with
+`scale` -1 under `UNITY_UV_STARTS_AT_TOP`; the bytecode keeps the -1, and GL's grab texture is
+not stored upside down, so every read of a GrabPass texture came out upside down (a 2017.4
+Windows game's distortion zones and water: the whole picture inside them turned over). In a vertex
+stage, after the clip position `P` went to `gl_Position`, HLSLcc writes it as `T.y = (-P.y);` then
+`D.xy = P.ww + T.xy;`, or as `D.xy = P.xy * vec2(1.0, -1.0) + P.ww;`, and then
+`vs_X.xy = D.xy * vec2(0.5, 0.5);`: the negation goes, which is what Unity's own GL compile of the
+same HLSL gives. `ComputeScreenPos` (`_ProjectionParams.x`, a uniform the engine sets per API) is
+not this shape and stays. Checked on that game: its four GrabPass shaders (two distortion zones,
+two water shaders) were the only ones whose programs changed.
 
 ### GL binding info (Unity 2019.1+)
 
