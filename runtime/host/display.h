@@ -32,10 +32,12 @@ int display_sdl_quit_requested(void);
 void *display_sdl_window(void);             // the SDL_Window, NULL if none
 // The GPU scaler (UA_RENDER_SIZE / UA_RENDER_SCALE where no display engine scales: SDL windows, and
 // framebuffers other than Allwinner's): Unity is told rw x rh and draws its frame in the lower left
-// of the dw x dh surface; display_present_scaled (render thread, before the swap) scales it up over
+// of the dw x dh surface; display_present_scaled (render thread, right before the swap, after the
+// screenshots, the on-screen keyboard and the cursor, which are at the frame's size) scales it up over
 // the whole surface. Nothing runs unless display_gpu_scale was called.
 void display_gpu_scale(int rw, int rh, int dw, int dh);
-// Where the picture is on the surface when UA_ASPECT placed it with black bars (screenshots); else unchanged.
+// Where the frame is on the surface when Unity draws it in place between UA_ASPECT's bars (display_gpu_in_place), for
+// what reads or draws on it before display_present_scaled (screenshots); else unchanged.
 void display_frame_rect(int *x, int *y, int *w, int *h);
 // After display_gpu_scale: UA_ASPECT is placed by the surface itself (fbdev_bars_height): no copy, only the bar cleared.
 void display_gpu_spanned(void);

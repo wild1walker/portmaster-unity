@@ -441,7 +441,6 @@ static void on_swap(void *ctx)
     // of a second, which here would be a frame
     if (__atomic_exchange_n(&g_shot_req, 0, __ATOMIC_ACQ_REL)) shot = 1;
     glrec_swap();                               // the held frame to the driver first (UA_GL_REC)
-    display_present_scaled();                   // a smaller frame up to the window's size (GPU scaler)
     int osk_first = !shot || osk_in_shots(), cursor_first = shot && pointer_in_shots();
     if (osk_first) osk_draw();                  // the on-screen keyboard (nothing unless the game opened its own)
     int cursor = !osk_active();                 // no cursor while the keyboard has the pad
@@ -459,6 +458,7 @@ static void on_swap(void *ctx)
     if (!osk_first) osk_draw();
     if (cursor && !cursor_first) pointer_draw();          // UA_POINTER's cursor (nothing when off)
     glprobe_frame();                            // UA_GL_PROBE: a GPU question, once, in the game's context
+    display_present_scaled();                   // a smaller frame, all drawn, up to the window's size (GPU scaler)
     display_present_rotated();                  // a turned panel: the frame, all drawn, turned onto the window
     if (++total == 1) glhooks_first_frame();
     hitches_frame();

@@ -130,7 +130,8 @@ static int g_srot;                              // degrees the panel is turned (
 
 void display_frame_rect(int *x, int *y, int *w, int *h)
 {
-    if (g_sbars && g_sstate > 0 && !g_srot) { *x = g_sx; *y = g_sy; *w = g_sfw; *h = g_sfh; }
+    // (a frame the GPU scaler takes lies in the lower left until display_present_scaled, the swap's last step)
+    if (g_inplace) { *x = g_sx; *y = g_sy; *w = g_sfw; *h = g_sfh; }
 }
 
 // The surface's rectangles r[0..n) (GL's x, y, w, h; empty ones skipped) black: the bars around the
