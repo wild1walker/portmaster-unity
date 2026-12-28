@@ -347,6 +347,21 @@ mod tests {
         }
     }
 
+    /// The shell's notice for PortMaster's own gptokeyb (its patcher screen ends it so) is no kill for memory.
+    #[test]
+    fn a_stopped_gptokeyb_is_no_memory_kill() {
+        let m = Matcher::new(table()).unwrap();
+        let ids = |l: &str| m.line_rows(l).into_iter().map(|i| m.rows[i].id.clone()).collect::<Vec<_>>();
+        for l in ["/ports/A Game.sh: line 113: 15621 Killed                  $GPTOKEYB \"$LOVE_GPTK\"",
+                  "/ports/A Game.sh: line 167: 15621 Killed                  $GPTOKEYB2 \"ua_host\" -c \"$GAMEDIR/a.ini\""] {
+            assert!(ids(l).is_empty(), "{l}: {:?}", ids(l));
+        }
+        for l in ["/ports/A Game.sh: line 170: 15621 Killed                  ./ua_host \"$GAMEDIR\"",
+                  "./setup/patchscript: line 212:  4321 Killed                  \"$PMU\" convert"] {
+            assert_eq!(ids(l), ["setup-oom-killed"], "{l}");
+        }
+    }
+
     /// The samples of one row do not set off unrelated rows (a row whose signature is too broad).
     #[test]
     fn examples_do_not_match_other_rows() {

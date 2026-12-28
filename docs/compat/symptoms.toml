@@ -322,7 +322,7 @@ example = ["Error: No file descriptors available (os error 24)", "Too many open 
 
 [[symptom]]
 id = "setup-oom-killed"
-signature = '''Out of memory: Kill(ed)? process \d+ \((pmu|ua_host|asmpatch)\)|line \d+: +\d+ Killed +'''
+signature = '''Out of memory: Kill(ed)? process \d+ \((pmu|ua_host|asmpatch)\)|line \d+: +\d+ Killed +(?:[^$\s]|\$[^G\s])'''
 cause = "The kernel killed the setup (or the game) for memory: a 1 GB handheld without swap (the G350: about 600-800 MB for the setup)."
 fix = "update the port's pmu (cdb0509: textures spill and one texture at a time); find the peak first with REHEARSE_MEMLOG=1 in a 600 MB container"
 doc = "rust-setup.md#bad-conditions"
