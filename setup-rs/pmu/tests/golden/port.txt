@@ -44,7 +44,7 @@ file port-rel/zip/mygame/setup/files/animclips.py 644 28 c7837b3225c94799
 file port-rel/zip/mygame/setup/files/notes.txt 644 12 51a5b9f695844186
 file port-rel/zip/mygame/setup/files/tweaks.json 644 14 844d9da1c11ff9a0
 file port-rel/zip/mygame/setup/hooks/game 644 14 dd39f56741878766
-file port-rel/zip/mygame/setup/patchscript 644 27343 d2dce7506cdc04e4
+file port-rel/zip/mygame/setup/patchscript 644 27846 62fcdcb9f9ccc8c0
 file port-rel/zip/mygame/setup/questions.lua 644 482 1d2f74d08e849ac0
 file port-rel/zip/mygame/setup/setup.env 644 1257 f054b56616ac60c0
 file port-rel/zip/mygame/ua_host 755 3064 d920b61413994e50
@@ -67,7 +67,7 @@ file port/mygame/setup/files/animclips.py 644 28 c7837b3225c94799
 file port/mygame/setup/files/notes.txt 644 12 51a5b9f695844186
 file port/mygame/setup/files/tweaks.json 644 14 844d9da1c11ff9a0
 file port/mygame/setup/hooks/game 644 14 dd39f56741878766
-file port/mygame/setup/patchscript 644 27343 d2dce7506cdc04e4
+file port/mygame/setup/patchscript 644 27846 62fcdcb9f9ccc8c0
 file port/mygame/setup/questions.lua 644 482 1d2f74d08e849ac0
 file port/mygame/setup/setup.env 644 1257 f054b56616ac60c0
 file port/package.sh 755 1266 0c4794ba0bbacc96
@@ -121,7 +121,7 @@ file port-rel/zip/mygame/setup/files/animclips.py 644 28 c7837b3225c94799
 file port-rel/zip/mygame/setup/files/notes.txt 644 12 51a5b9f695844186
 file port-rel/zip/mygame/setup/files/tweaks.json 644 14 844d9da1c11ff9a0
 file port-rel/zip/mygame/setup/hooks/game 644 14 dd39f56741878766
-file port-rel/zip/mygame/setup/patchscript 644 27343 d2dce7506cdc04e4
+file port-rel/zip/mygame/setup/patchscript 644 27846 62fcdcb9f9ccc8c0
 file port-rel/zip/mygame/setup/questions.lua 644 482 1d2f74d08e849ac0
 file port-rel/zip/mygame/setup/setup.env 644 1257 f054b56616ac60c0
 file port-rel/zip/mygame/ua_host 755 3064 d920b61413994e50
@@ -146,7 +146,7 @@ file port/mygame/setup/files/animclips.py 644 28 c7837b3225c94799
 file port/mygame/setup/files/notes.txt 644 12 51a5b9f695844186
 file port/mygame/setup/files/tweaks.json 644 14 844d9da1c11ff9a0
 file port/mygame/setup/hooks/game 644 14 dd39f56741878766
-file port/mygame/setup/patchscript 644 27343 d2dce7506cdc04e4
+file port/mygame/setup/patchscript 644 27846 62fcdcb9f9ccc8c0
 file port/mygame/setup/questions.lua 644 482 1d2f74d08e849ac0
 file port/mygame/setup/setup.env 644 1257 f054b56616ac60c0
 file port/package.sh 755 1266 0c4794ba0bbacc96
@@ -171,7 +171,7 @@ command 0: port new mygame --config cfg.toml --out port -> exit 0
   out:   - game.url and port.store are empty: no link to the game's page (the testing thread's URL)
   out:   - no screenshot (<BASE>/work/port/screenshot.png): PortMaster requires one, a real capture of the game on a handheld (4:3, at least 640x480): tools/device/drive.sh (ua_host saves the next frame when the game's folder gets a shot.req)
   out:   - no cover (cover.png): optional, but expected; gameinfo.xml then shows the screenshot
-command 1: port package port --out port-rel --runtime <BASE>/in/rt --donors <BASE>/in/donors --pmu <BASE>/in/pmu-out --no-build --mono64-work <BASE>/in/mono64 -> exit 1
+command 1: port package port --out port-rel --runtime <BASE>/in/rt --donors <BASE>/in/donors --pmu <BASE>/in/pmu-out --no-build --mono64-work <BASE>/in/mono64 -> exit 0
   out: == build: printf x > "$BUILD/x"
   out: == build: cp arm32.so "$BUILD/a32"
   out: == donors: donor-2019.4.8f1-il2cpp-arm64.apk, donor-2019.4.8f1-mono-armv7.apk
@@ -181,10 +181,25 @@ command 1: port package port --out port-rel --runtime <BASE>/in/rt --donors <BAS
   out: == pmu
   out: build.outputs: pmhwdec/libpmhwdec.so.1 not shipped: armhf (every release is aarch64 only)
   out: build.outputs: tools: tools/helper32 not shipped: armhf (every release is aarch64 only)
-  err: pmu port: error: No such file or directory (os error 2): "<REPO>/LICENSE"
+  out: aarch64 only: no armhf file in the release
+  out: built <BASE>/work/port-rel/mygame.zip (0.0 MB): unzip it into the handheld's ports folder
+  out: for a PortMaster submission (11; docs/porting.md, "Submitting to PortMaster"):
+  out:   - port.porter is empty: port.json names the porters (as on PortMaster's Discord)
+  out:   - port.desc is empty (port.json says "My Game on Unity's 64-bit Android player (its own code on Unity's Mono, shipped with the port)."): describe the game in a sentence or two
+  out:   - port.genres is empty: one or more of action, adventure, arcade, casino/card, fps, platformer, puzzle, racing, rhythm, rpg, simulation, sports, strategy, visual novel, other
+  out:   - game.developer is empty: gameinfo.xml gives the frontend the game's developer
+  out:   - game.publisher is empty: gameinfo.xml gives the frontend the game's publisher
+  out:   - game.release_date is empty: gameinfo.xml gives the frontend the game's release date (YYYY-MM-DD)
+  out:   - port.thanks is empty: the README starts with "Thanks to the makers of My Game for creating it."; thank the game's makers in your own sentence (a link, one thing that makes the game worth playing)
+  out:   - [controls] is empty: the README and the testing thread list only the exit hotkey; list the game's controls as the handheld labels its buttons
+  out:   - game.url and port.store are empty: no link to the game's page (the testing thread's URL)
+  out:   - no screenshot (<BASE>/work/port/screenshot.png): PortMaster requires one, a real capture of the game on a handheld (4:3, at least 640x480): tools/device/drive.sh (ua_host saves the next frame when the game's folder gets a shot.req)
+  out:   - no cover (cover.png): optional, but expected; gameinfo.xml then shows the screenshot
 file cfg.toml 644 531 0f7fc14ae8a8bfd8
 file port-rel/build/a32 644 3064 869b4522d89f2a0c
 file port-rel/build/x 644 1 af63f54c86021707
+file port-rel/mygame.zip 644 36751 227a0e24b70e9ca3 zip 78 465719513a27e351
+file port-rel/testing_thread.txt 644 868 bc8295a92e9c156f
 file port-rel/zip/My Game.sh 644 10059 437a150369166683
 file port-rel/zip/mygame/README.md 644 2296 46b985e86ae847cd
 file port-rel/zip/mygame/donor/donor-2019.4.8f1-il2cpp-arm64.apk 644 9592 9e3a2aec19b0863f zip 6 53afb2bb3cd16a87
@@ -197,6 +212,7 @@ file port-rel/zip/mygame/licenses/LICENSE.libvpx.txt 644 14 2b56356acb00ede9
 file port-rel/zip/mygame/licenses/LICENSE.mono-2019.4.txt 644 19 caafae6ba20f6299
 file port-rel/zip/mygame/licenses/LICENSE.musl.txt 644 9 3f351066925d4a84
 file port-rel/zip/mygame/licenses/LICENSE.openh264.txt 644 13 c6ac26f99c90f470
+file port-rel/zip/mygame/licenses/LICENSE.portmaster-unity.txt 644 21989 bfff2a8e233e13f9
 file port-rel/zip/mygame/licenses/LICENSE.rust-crates.txt 644 24 673cc0bba46eb4e0
 file port-rel/zip/mygame/licenses/LICENSE.unity-donor.txt 644 469 8b9ef2b2bf6e21d8
 file port-rel/zip/mygame/licenses/LICENSE.x.txt 644 1 af63f54c86021707
@@ -211,10 +227,10 @@ file port-rel/zip/mygame/setup/files/x 644 1 af63f54c86021707
 file port-rel/zip/mygame/setup/mono64/2019.4/libMonoPosixHelper.so 755 3064 d920b61413994e50
 file port-rel/zip/mygame/setup/mono64/2019.4/libil2cpp.so 755 3064 d920b61413994e50
 file port-rel/zip/mygame/setup/mono64/2019.4/libmonobdwgc-2.0.so 755 3064 d920b61413994e50
-file port-rel/zip/mygame/setup/patchscript 644 27343 d2dce7506cdc04e4
+file port-rel/zip/mygame/setup/patchscript 644 27846 62fcdcb9f9ccc8c0
 file port-rel/zip/mygame/setup/pmu 755 3064 d920b61413994e50
 file port-rel/zip/mygame/setup/setup.env 644 806 f4e364d241c7eea8
-file port-rel/zip/mygame/tools/helper64 644 3064 d920b61413994e50
+file port-rel/zip/mygame/tools/helper64 755 3064 d920b61413994e50
 file port-rel/zip/mygame/tools/run.sh 644 10 2b26cf13f555773b
 file port-rel/zip/mygame/ua_host 755 3064 d920b61413994e50
 file port-rel/zip/mygame/uaflipbook.dll 644 12 9edbd7da03213d19
@@ -232,7 +248,7 @@ file port/mygame/port.env 644 210 a0b7b42e9a3e07c3
 file port/mygame/port.json 644 939 9df340efeab738c4
 file port/mygame/setup.txt 644 265 d7323f2f73dd9d11
 file port/mygame/setup/convert.json 644 119 9b747d9590464036
-file port/mygame/setup/patchscript 644 27343 d2dce7506cdc04e4
+file port/mygame/setup/patchscript 644 27846 62fcdcb9f9ccc8c0
 file port/mygame/setup/setup.env 644 806 f4e364d241c7eea8
 file port/package.sh 755 1266 0c4794ba0bbacc96
 file port/port.build.json 644 3302 307cf42227aff905
@@ -254,13 +270,27 @@ command 0: port new mygame --config cfg.json --out port --title Other Title -> e
   out:   - game.url and port.store are empty: no link to the game's page (the testing thread's URL)
   out:   - no screenshot (<BASE>/work/port/screenshot.png): PortMaster requires one, a real capture of the game on a handheld (4:3, at least 640x480): tools/device/drive.sh (ua_host saves the next frame when the game's folder gets a shot.req)
   out:   - no cover (cover.png): optional, but expected; gameinfo.xml then shows the screenshot
-command 1: port package port --out port-rel --runtime <BASE>/in/rt --donors <BASE>/in/donors --pmu <BASE>/in/pmu-out --no-build -> exit 1
+command 1: port package port --out port-rel --runtime <BASE>/in/rt --donors <BASE>/in/donors --pmu <BASE>/in/pmu-out --no-build -> exit 0
   out: == ua_host_arm64
   out: == pmu
   out: == asmpatch
   out: == pmhlslcc
-  err: pmu port: error: No such file or directory (os error 2): "<REPO>/LICENSE"
+  out: aarch64 only: no armhf file in the release
+  out: built <BASE>/work/port-rel/mygame.zip (0.0 MB): unzip it into the handheld's ports folder
+  out: for a PortMaster submission (10; docs/porting.md, "Submitting to PortMaster"):
+  out:   - port.desc is empty (port.json says "Other Title on Unity's 64-bit Android player (its code compiled with IL2CPP on the handheld)."): describe the game in a sentence or two
+  out:   - port.genres is empty: one or more of action, adventure, arcade, casino/card, fps, platformer, puzzle, racing, rhythm, rpg, simulation, sports, strategy, visual novel, other
+  out:   - game.developer is empty: gameinfo.xml gives the frontend the game's developer
+  out:   - game.publisher is empty: gameinfo.xml gives the frontend the game's publisher
+  out:   - game.release_date is empty: gameinfo.xml gives the frontend the game's release date (YYYY-MM-DD)
+  out:   - port.thanks is empty: the README starts with "Thanks to the makers of Other Title for creating it."; thank the game's makers in your own sentence (a link, one thing that makes the game worth playing)
+  out:   - [controls] is empty: the README and the testing thread list only the exit hotkey; list the game's controls as the handheld labels its buttons
+  out:   - game.url and port.store are empty: no link to the game's page (the testing thread's URL)
+  out:   - no screenshot (<BASE>/work/port/screenshot.png): PortMaster requires one, a real capture of the game on a handheld (4:3, at least 640x480): tools/device/drive.sh (ua_host saves the next frame when the game's folder gets a shot.req)
+  out:   - no cover (cover.png): optional, but expected; gameinfo.xml then shows the screenshot
 file cfg.json 644 317 632cfd1940c86ef1
+file port-rel/mygame.zip 644 29052 a5f49b487a0c232f zip 50 5fc93b81e06b3fb5
+file port-rel/testing_thread.txt 644 937 e2f5ba1e6625a1c3
 file port-rel/zip/Other Title.sh 644 9998 56f4cb18112a8b37
 file port-rel/zip/mygame/README.md 644 2283 55a31dee790d2982
 file port-rel/zip/mygame/gamedata/PUT_GAME_FILES_HERE.txt 644 502 940690b8ea0a5b76
@@ -272,6 +302,7 @@ file port-rel/zip/mygame/licenses/LICENSE.mono-cecil.txt 644 1131 4ef34e5cbd59e0
 file port-rel/zip/mygame/licenses/LICENSE.musl.txt 644 9 3f351066925d4a84
 file port-rel/zip/mygame/licenses/LICENSE.openh264.txt 644 13 c6ac26f99c90f470
 file port-rel/zip/mygame/licenses/LICENSE.pmhlslcc-HLSLcc.txt 644 11 933a0225bdb82910
+file port-rel/zip/mygame/licenses/LICENSE.portmaster-unity.txt 644 21989 bfff2a8e233e13f9
 file port-rel/zip/mygame/licenses/LICENSE.rust-crates.txt 644 24 673cc0bba46eb4e0
 file port-rel/zip/mygame/mygame.ini 644 483 3b8d6ee4c6f53a0b
 file port-rel/zip/mygame/port.env 644 188 029b9199574ee3e9
@@ -280,7 +311,7 @@ file port-rel/zip/mygame/relayout/0123abcd.txt 644 21 ed0093df0833749a
 file port-rel/zip/mygame/setup.txt 644 269 d991fff745270451
 file port-rel/zip/mygame/setup/asmpatch 755 3064 d920b61413994e50
 file port-rel/zip/mygame/setup/convert.json 644 164 33de0997b2b3b579
-file port-rel/zip/mygame/setup/patchscript 644 24968 5e7b6b15c17f788a
+file port-rel/zip/mygame/setup/patchscript 644 25471 38c92b6cf8eefcbe
 file port-rel/zip/mygame/setup/pmhlslcc 755 3064 d920b61413994e50
 file port-rel/zip/mygame/setup/pmu 755 3064 d920b61413994e50
 file port-rel/zip/mygame/setup/setup.env 644 740 022b05275917af02
@@ -297,7 +328,7 @@ file port/mygame/port.env 644 188 029b9199574ee3e9
 file port/mygame/port.json 644 1037 a216723db7214bb1
 file port/mygame/setup.txt 644 269 d991fff745270451
 file port/mygame/setup/convert.json 644 164 33de0997b2b3b579
-file port/mygame/setup/patchscript 644 24968 5e7b6b15c17f788a
+file port/mygame/setup/patchscript 644 25471 38c92b6cf8eefcbe
 file port/mygame/setup/setup.env 644 740 022b05275917af02
 file port/package.sh 755 1266 0c4794ba0bbacc96
 file port/port.build.json 644 2895 07db8140ca355984
@@ -342,7 +373,7 @@ file port-rel/zip/mygame/port.json 644 901 adbf0860950c5e67
 file port-rel/zip/mygame/relayout/0123abcd.txt 644 21 ed0093df0833749a
 file port-rel/zip/mygame/setup.txt 644 261 174b5f5fac77339b
 file port-rel/zip/mygame/setup/convert.json 644 164 33de0997b2b3b579
-file port-rel/zip/mygame/setup/patchscript 644 27343 d2dce7506cdc04e4
+file port-rel/zip/mygame/setup/patchscript 644 27846 62fcdcb9f9ccc8c0
 file port-rel/zip/mygame/setup/setup.env 644 772 0e362cba12278f78
 file port-rel/zip/mygame/ua_host 755 3064 d920b61413994e50
 file port/.gitignore 644 260 b65b22e3a900afb4
@@ -357,7 +388,7 @@ file port/mygame/port.env 644 188 029b9199574ee3e9
 file port/mygame/port.json 644 901 adbf0860950c5e67
 file port/mygame/setup.txt 644 261 174b5f5fac77339b
 file port/mygame/setup/convert.json 644 164 33de0997b2b3b579
-file port/mygame/setup/patchscript 644 27343 d2dce7506cdc04e4
+file port/mygame/setup/patchscript 644 27846 62fcdcb9f9ccc8c0
 file port/mygame/setup/setup.env 644 772 0e362cba12278f78
 file port/package.sh 755 1266 0c4794ba0bbacc96
 file port/port.build.json 644 3049 6dcd3fb8c6fe601a
@@ -395,7 +426,7 @@ file port/mygame/port.json 644 932 10a6cec19829ce3a
 file port/mygame/setup.txt 644 260 38528cba401d7b52
 file port/mygame/setup/convert.json 644 161 51444e76cd60d60c
 file port/mygame/setup/files/mystep.py 644 11 1cdf32cfeb510d41
-file port/mygame/setup/patchscript 644 27343 d2dce7506cdc04e4
+file port/mygame/setup/patchscript 644 27846 62fcdcb9f9ccc8c0
 file port/mygame/setup/setup.env 644 808 ba86cb4ccb3a1d56
 file port/package.sh 755 1266 0c4794ba0bbacc96
 file port/port.build.json 644 3137 b6049d4cde321799
@@ -415,10 +446,24 @@ command 0: port new mygame --config cfg.toml --out port -> exit 0
   out:   - game.url and port.store are empty: no link to the game's page (the testing thread's URL)
   out:   - no screenshot (<BASE>/work/port/screenshot.png): PortMaster requires one, a real capture of the game on a handheld (4:3, at least 640x480): tools/device/drive.sh (ua_host saves the next frame when the game's folder gets a shot.req)
   out:   - no cover (cover.png): optional, but expected; gameinfo.xml then shows the screenshot
-command 1: port package port --out port-rel --runtime <BASE>/in/rt --donors <BASE>/in/donors --pmu <BASE>/in/pmu-out --no-build --submission -> exit 1
+command 1: port package port --out port-rel --runtime <BASE>/in/rt --donors <BASE>/in/donors --pmu <BASE>/in/pmu-out --no-build --submission -> exit 0
   out: == ua_host64
   out: == pmu
-  err: pmu port: error: No such file or directory (os error 2): "<REPO>/LICENSE"
+  out: aarch64 only: no armhf file in the release
+  out: built <BASE>/work/port-rel/mygame.zip (0.0 MB): unzip it into the handheld's ports folder
+  out: PortMaster repository layout: <BASE>/work/port-rel/submission/mygame
+  out: for a PortMaster submission (11; docs/porting.md, "Submitting to PortMaster"):
+  out:   - port.porter is empty: port.json names the porters (as on PortMaster's Discord)
+  out:   - port.desc is empty (port.json says "My Game: the game's own Android build, run on the handheld by ua_host."): describe the game in a sentence or two
+  out:   - port.genres is empty: one or more of action, adventure, arcade, casino/card, fps, platformer, puzzle, racing, rhythm, rpg, simulation, sports, strategy, visual novel, other
+  out:   - game.developer is empty: gameinfo.xml gives the frontend the game's developer
+  out:   - game.publisher is empty: gameinfo.xml gives the frontend the game's publisher
+  out:   - game.release_date is empty: gameinfo.xml gives the frontend the game's release date (YYYY-MM-DD)
+  out:   - port.thanks is empty: the README starts with "Thanks to the makers of My Game for creating it."; thank the game's makers in your own sentence (a link, one thing that makes the game worth playing)
+  out:   - [controls] is empty: the README and the testing thread list only the exit hotkey; list the game's controls as the handheld labels its buttons
+  out:   - game.url and port.store are empty: no link to the game's page (the testing thread's URL)
+  out:   - no screenshot (<BASE>/work/port/screenshot.png): PortMaster requires one, a real capture of the game on a handheld (4:3, at least 640x480): tools/device/drive.sh (ua_host saves the next frame when the game's folder gets a shot.req)
+  out:   - no cover (cover.png): optional, but expected; gameinfo.xml then shows the screenshot
 command 2: port new mygame --config v7.toml --out port2 -> exit 0
   out: port mygame (apk route) -> <BASE>/work/port2
   out: for a PortMaster submission (11; docs/porting.md, "Submitting to PortMaster"):
@@ -433,10 +478,23 @@ command 2: port new mygame --config v7.toml --out port2 -> exit 0
   out:   - game.url and port.store are empty: no link to the game's page (the testing thread's URL)
   out:   - no screenshot (<BASE>/work/port2/screenshot.png): PortMaster requires one, a real capture of the game on a handheld (4:3, at least 640x480): tools/device/drive.sh (ua_host saves the next frame when the game's folder gets a shot.req)
   out:   - no cover (cover.png): optional, but expected; gameinfo.xml then shows the screenshot
-command 3: port package port2 --out port2-rel --runtime <BASE>/in/rt --donors <BASE>/in/donors --pmu <BASE>/in/pmu-out --no-build -> exit 1
+command 3: port package port2 --out port2-rel --runtime <BASE>/in/rt --donors <BASE>/in/donors --pmu <BASE>/in/pmu-out --no-build -> exit 0
   out: == ua_host64
   out: == pmu
-  err: pmu port: error: No such file or directory (os error 2): "<REPO>/LICENSE"
+  out: aarch64 only: no armhf file in the release
+  out: built <BASE>/work/port2-rel/mygame.zip (0.0 MB): unzip it into the handheld's ports folder
+  out: for a PortMaster submission (11; docs/porting.md, "Submitting to PortMaster"):
+  out:   - port.porter is empty: port.json names the porters (as on PortMaster's Discord)
+  out:   - port.desc is empty (port.json says "V7: the game's own Android build, run on the handheld by ua_host."): describe the game in a sentence or two
+  out:   - port.genres is empty: one or more of action, adventure, arcade, casino/card, fps, platformer, puzzle, racing, rhythm, rpg, simulation, sports, strategy, visual novel, other
+  out:   - game.developer is empty: gameinfo.xml gives the frontend the game's developer
+  out:   - game.publisher is empty: gameinfo.xml gives the frontend the game's publisher
+  out:   - game.release_date is empty: gameinfo.xml gives the frontend the game's release date (YYYY-MM-DD)
+  out:   - port.thanks is empty: the README starts with "Thanks to the makers of V7 for creating it."; thank the game's makers in your own sentence (a link, one thing that makes the game worth playing)
+  out:   - [controls] is empty: the README and the testing thread list only the exit hotkey; list the game's controls as the handheld labels its buttons
+  out:   - game.url and port.store are empty: no link to the game's page (the testing thread's URL)
+  out:   - no screenshot (<BASE>/work/port2/screenshot.png): PortMaster requires one, a real capture of the game on a handheld (4:3, at least 640x480): tools/device/drive.sh (ua_host saves the next frame when the game's folder gets a shot.req)
+  out:   - no cover (cover.png): optional, but expected; gameinfo.xml then shows the screenshot
 command 4: port new mygame --config v7only.toml --out port3 -> exit 0
   out: port.aarch64_only: dropped (every release is aarch64 only; armhf was removed, tag last-armhf)
   out: port mygame (apk route) -> <BASE>/work/port3
@@ -452,11 +510,46 @@ command 4: port new mygame --config v7only.toml --out port3 -> exit 0
   out:   - game.url and port.store are empty: no link to the game's page (the testing thread's URL)
   out:   - no screenshot (<BASE>/work/port3/screenshot.png): PortMaster requires one, a real capture of the game on a handheld (4:3, at least 640x480): tools/device/drive.sh (ua_host saves the next frame when the game's folder gets a shot.req)
   out:   - no cover (cover.png): optional, but expected; gameinfo.xml then shows the screenshot
-command 5: port package port3 --out port3-rel --runtime <BASE>/in/rt --donors <BASE>/in/donors --pmu <BASE>/in/pmu-out --no-build -> exit 1
+command 5: port package port3 --out port3-rel --runtime <BASE>/in/rt --donors <BASE>/in/donors --pmu <BASE>/in/pmu-out --no-build -> exit 0
   out: == ua_host64
   out: == pmu
-  err: pmu port: error: No such file or directory (os error 2): "<REPO>/LICENSE"
+  out: aarch64 only: no armhf file in the release
+  out: built <BASE>/work/port3-rel/mygame.zip (0.0 MB): unzip it into the handheld's ports folder
+  out: for a PortMaster submission (11; docs/porting.md, "Submitting to PortMaster"):
+  out:   - port.porter is empty: port.json names the porters (as on PortMaster's Discord)
+  out:   - port.desc is empty (port.json says "V7only: the game's own Android build, run on the handheld by ua_host."): describe the game in a sentence or two
+  out:   - port.genres is empty: one or more of action, adventure, arcade, casino/card, fps, platformer, puzzle, racing, rhythm, rpg, simulation, sports, strategy, visual novel, other
+  out:   - game.developer is empty: gameinfo.xml gives the frontend the game's developer
+  out:   - game.publisher is empty: gameinfo.xml gives the frontend the game's publisher
+  out:   - game.release_date is empty: gameinfo.xml gives the frontend the game's release date (YYYY-MM-DD)
+  out:   - port.thanks is empty: the README starts with "Thanks to the makers of V7only for creating it."; thank the game's makers in your own sentence (a link, one thing that makes the game worth playing)
+  out:   - [controls] is empty: the README and the testing thread list only the exit hotkey; list the game's controls as the handheld labels its buttons
+  out:   - game.url and port.store are empty: no link to the game's page (the testing thread's URL)
+  out:   - no screenshot (<BASE>/work/port3/screenshot.png): PortMaster requires one, a real capture of the game on a handheld (4:3, at least 640x480): tools/device/drive.sh (ua_host saves the next frame when the game's folder gets a shot.req)
+  out:   - no cover (cover.png): optional, but expected; gameinfo.xml then shows the screenshot
 file cfg.toml 644 227 cd6fc800141165bb
+file port-rel/mygame.zip 644 24015 5fed76b3796fa39f zip 38 81c7271040a58c4c
+file port-rel/submission/mygame/My Game.sh 644 10273 16529e277ae3d2ba
+file port-rel/submission/mygame/README.md 644 1749 28bba33dddb65340
+file port-rel/submission/mygame/gameinfo.xml 644 267 32eef5e1ac1059f2
+file port-rel/submission/mygame/mygame/README.md 644 2590 8a559fc36dc4182f
+file port-rel/submission/mygame/mygame/gamedata/PUT_GAME_FILES_HERE.txt 644 498 2645ec7330d2c772
+file port-rel/submission/mygame/mygame/licenses/LICENSE.libhybris.txt 644 21 1546861eae1e06db
+file port-rel/submission/mygame/mygame/licenses/LICENSE.libvpx.txt 644 14 2b56356acb00ede9
+file port-rel/submission/mygame/mygame/licenses/LICENSE.musl.txt 644 9 3f351066925d4a84
+file port-rel/submission/mygame/mygame/licenses/LICENSE.openh264.txt 644 13 c6ac26f99c90f470
+file port-rel/submission/mygame/mygame/licenses/LICENSE.portmaster-unity.txt 644 21989 bfff2a8e233e13f9
+file port-rel/submission/mygame/mygame/licenses/LICENSE.rust-crates.txt 644 24 673cc0bba46eb4e0
+file port-rel/submission/mygame/mygame/mygame.ini 644 483 3b8d6ee4c6f53a0b
+file port-rel/submission/mygame/mygame/port.env 644 188 029b9199574ee3e9
+file port-rel/submission/mygame/mygame/relayout/0123abcd.txt 644 21 ed0093df0833749a
+file port-rel/submission/mygame/mygame/setup.txt 644 265 d7323f2f73dd9d11
+file port-rel/submission/mygame/mygame/setup/patchscript 644 13732 0345dba7a7e224c4
+file port-rel/submission/mygame/mygame/setup/pmu 755 3064 d920b61413994e50
+file port-rel/submission/mygame/mygame/setup/setup.env 644 536 16fd47a6738c7fdc
+file port-rel/submission/mygame/mygame/ua_host64 755 3064 d920b61413994e50
+file port-rel/submission/mygame/port.json 644 866 9d21a9020b102b25
+file port-rel/testing_thread.txt 644 837 acb67e6a146945bd
 file port-rel/zip/My Game.sh 644 10273 16529e277ae3d2ba
 file port-rel/zip/mygame/README.md 644 2590 8a559fc36dc4182f
 file port-rel/zip/mygame/gamedata/PUT_GAME_FILES_HERE.txt 644 498 2645ec7330d2c772
@@ -465,6 +558,7 @@ file port-rel/zip/mygame/licenses/LICENSE.libhybris.txt 644 21 1546861eae1e06db
 file port-rel/zip/mygame/licenses/LICENSE.libvpx.txt 644 14 2b56356acb00ede9
 file port-rel/zip/mygame/licenses/LICENSE.musl.txt 644 9 3f351066925d4a84
 file port-rel/zip/mygame/licenses/LICENSE.openh264.txt 644 13 c6ac26f99c90f470
+file port-rel/zip/mygame/licenses/LICENSE.portmaster-unity.txt 644 21989 bfff2a8e233e13f9
 file port-rel/zip/mygame/licenses/LICENSE.rust-crates.txt 644 24 673cc0bba46eb4e0
 file port-rel/zip/mygame/mygame.ini 644 483 3b8d6ee4c6f53a0b
 file port-rel/zip/mygame/port.env 644 188 029b9199574ee3e9
@@ -491,6 +585,8 @@ file port/mygame/setup/setup.env 644 536 16fd47a6738c7fdc
 file port/package.sh 755 1266 0c4794ba0bbacc96
 file port/port.build.json 644 3805 2b91e7ad8715187f
 file port/testing_thread.txt 644 837 acb67e6a146945bd
+file port2-rel/mygame.zip 644 24028 056405ecaf907f23 zip 38 6cd20a1e35b3c605
+file port2-rel/testing_thread.txt 644 936 4527fb50a3da6f90
 file port2-rel/zip/V7.sh 644 10223 cb184a3b3234b612
 file port2-rel/zip/mygame/README.md 644 2570 1667ba5d9f120265
 file port2-rel/zip/mygame/gamedata/PUT_GAME_FILES_HERE.txt 644 483 da635ee6c3de46a9
@@ -499,6 +595,7 @@ file port2-rel/zip/mygame/licenses/LICENSE.libhybris.txt 644 21 1546861eae1e06db
 file port2-rel/zip/mygame/licenses/LICENSE.libvpx.txt 644 14 2b56356acb00ede9
 file port2-rel/zip/mygame/licenses/LICENSE.musl.txt 644 9 3f351066925d4a84
 file port2-rel/zip/mygame/licenses/LICENSE.openh264.txt 644 13 c6ac26f99c90f470
+file port2-rel/zip/mygame/licenses/LICENSE.portmaster-unity.txt 644 21989 bfff2a8e233e13f9
 file port2-rel/zip/mygame/licenses/LICENSE.rust-crates.txt 644 24 673cc0bba46eb4e0
 file port2-rel/zip/mygame/mygame.ini 644 483 3b8d6ee4c6f53a0b
 file port2-rel/zip/mygame/port.env 644 188 029b9199574ee3e9
@@ -525,6 +622,8 @@ file port2/mygame/setup/setup.env 644 486 1bc72c5c1bc65407
 file port2/package.sh 755 1266 0c4794ba0bbacc96
 file port2/port.build.json 644 3729 567e067f7e461d73
 file port2/testing_thread.txt 644 936 4527fb50a3da6f90
+file port3-rel/mygame.zip 644 23981 e0ee6d5322785b42 zip 38 0dfa08adc7a278e1
+file port3-rel/testing_thread.txt 644 835 2a7da77c54b112bf
 file port3-rel/zip/V7only.sh 644 10263 14092d11ceeb81c6
 file port3-rel/zip/mygame/README.md 644 2586 364eec5cc2cd8101
 file port3-rel/zip/mygame/gamedata/PUT_GAME_FILES_HERE.txt 644 495 15c869b8ac3a57f7
@@ -533,6 +632,7 @@ file port3-rel/zip/mygame/licenses/LICENSE.libhybris.txt 644 21 1546861eae1e06db
 file port3-rel/zip/mygame/licenses/LICENSE.libvpx.txt 644 14 2b56356acb00ede9
 file port3-rel/zip/mygame/licenses/LICENSE.musl.txt 644 9 3f351066925d4a84
 file port3-rel/zip/mygame/licenses/LICENSE.openh264.txt 644 13 c6ac26f99c90f470
+file port3-rel/zip/mygame/licenses/LICENSE.portmaster-unity.txt 644 21989 bfff2a8e233e13f9
 file port3-rel/zip/mygame/licenses/LICENSE.rust-crates.txt 644 24 673cc0bba46eb4e0
 file port3-rel/zip/mygame/mygame.ini 644 483 3b8d6ee4c6f53a0b
 file port3-rel/zip/mygame/port.env 644 188 029b9199574ee3e9
@@ -576,22 +676,38 @@ command 0: port new mygame --config cfg.toml --out port -> exit 0
   out:   - game.url and port.store are empty: no link to the game's page (the testing thread's URL)
   out:   - no screenshot (<BASE>/work/port/screenshot.png): PortMaster requires one, a real capture of the game on a handheld (4:3, at least 640x480): tools/device/drive.sh (ua_host saves the next frame when the game's folder gets a shot.req)
   out:   - no cover (cover.png): optional, but expected; gameinfo.xml then shows the screenshot
-command 1: port package port --out port-rel --runtime <BASE>/in/rt --donors <BASE>/in/donors --pmu <BASE>/in/pmu-out --no-build -> exit 1
+command 1: port package port --out port-rel --runtime <BASE>/in/rt --donors <BASE>/in/donors --pmu <BASE>/in/pmu-out --no-build -> exit 0
   out: == pmu
-  err: pmu port: error: No such file or directory (os error 2): "<REPO>/LICENSE"
+  out: aarch64 only: no armhf file in the release
+  out: built <BASE>/work/port-rel/mygame.zip (0.0 MB): unzip it into the handheld's ports folder
+  out: for a PortMaster submission (11; docs/porting.md, "Submitting to PortMaster"):
+  out:   - port.porter is empty: port.json names the porters (as on PortMaster's Discord)
+  out:   - port.desc is empty (port.json says "Box: the game's own Linux build under box64."): describe the game in a sentence or two
+  out:   - port.genres is empty: one or more of action, adventure, arcade, casino/card, fps, platformer, puzzle, racing, rhythm, rpg, simulation, sports, strategy, visual novel, other
+  out:   - game.developer is empty: gameinfo.xml gives the frontend the game's developer
+  out:   - game.publisher is empty: gameinfo.xml gives the frontend the game's publisher
+  out:   - game.release_date is empty: gameinfo.xml gives the frontend the game's release date (YYYY-MM-DD)
+  out:   - port.thanks is empty: the README starts with "Thanks to the makers of Box for creating it."; thank the game's makers in your own sentence (a link, one thing that makes the game worth playing)
+  out:   - [controls] is empty: the README and the testing thread list only the exit hotkey; list the game's controls as the handheld labels its buttons
+  out:   - game.url and port.store are empty: no link to the game's page (the testing thread's URL)
+  out:   - no screenshot (<BASE>/work/port/screenshot.png): PortMaster requires one, a real capture of the game on a handheld (4:3, at least 640x480): tools/device/drive.sh (ua_host saves the next frame when the game's folder gets a shot.req)
+  out:   - no cover (cover.png): optional, but expected; gameinfo.xml then shows the screenshot
 file cfg.toml 644 102 7791b7c54a934a80
+file port-rel/mygame.zip 644 22468 5d1e2029838b8f15 zip 46 52d6081830f10f8a
+file port-rel/testing_thread.txt 644 865 a7452ed185425eb1
 file port-rel/zip/Box.sh 644 7558 7b6a642ac98f478a
 file port-rel/zip/mygame/README.md 644 1950 f70a32eb56d38b3d
 file port-rel/zip/mygame/box64/box64 755 3064 d920b61413994e50
 file port-rel/zip/mygame/box64/box64.env 644 12 dbbf1a94657f0352
 file port-rel/zip/mygame/box64/unityprefs.sh 644 16 a7cb2d51c882cfe6
-file port-rel/zip/mygame/box64/x64lib/libstdc++.so.6 644 3064 ff0e0d3936c74821
+file port-rel/zip/mygame/box64/x64lib/libstdc++.so.6 755 3064 ff0e0d3936c74821
 file port-rel/zip/mygame/gamedata/PUT_GAME_FILES_HERE.txt 644 405 bcc414aba0c247bc
 file port-rel/zip/mygame/gameinfo.xml 644 233 c5e2ec90f74911d0
-file port-rel/zip/mygame/gl4es/libGL.so.1 644 3064 d920b61413994e50
-file port-rel/zip/mygame/glxes/libGL.so.1 644 3064 d920b61413994e50
+file port-rel/zip/mygame/gl4es/libGL.so.1 755 3064 d920b61413994e50
+file port-rel/zip/mygame/glxes/libGL.so.1 755 3064 d920b61413994e50
 file port-rel/zip/mygame/licenses/LICENSE.box64.txt 644 10 42c5417fa2fa9148
 file port-rel/zip/mygame/licenses/LICENSE.musl.txt 644 9 3f351066925d4a84
+file port-rel/zip/mygame/licenses/LICENSE.portmaster-unity.txt 644 21989 bfff2a8e233e13f9
 file port-rel/zip/mygame/licenses/LICENSE.rust-crates.txt 644 24 673cc0bba46eb4e0
 file port-rel/zip/mygame/mygame.ini 644 483 3b8d6ee4c6f53a0b
 file port-rel/zip/mygame/port.env 644 515 b8a8a0db5c481eae
@@ -637,14 +753,29 @@ command 0: port new mono --out port --force -> exit 0
   out:   - game.url and port.store are empty: no link to the game's page (the testing thread's URL)
   out:   - no screenshot (<BASE>/work/port/screenshot.png): PortMaster requires one, a real capture of the game on a handheld (4:3, at least 640x480): tools/device/drive.sh (ua_host saves the next frame when the game's folder gets a shot.req)
   out:   - no cover (cover.png): optional, but expected; gameinfo.xml then shows the screenshot
-command 1: port package port --out port-rel --runtime <BASE>/in/rt --donors <BASE>/in/donors --pmu <BASE>/in/pmu-out --no-build --mono64-work <BASE>/in/mono64 -> exit 1
+command 1: port package port --out port-rel --runtime <BASE>/in/rt --donors <BASE>/in/donors --pmu <BASE>/in/pmu-out --no-build --mono64-work <BASE>/in/mono64 -> exit 0
   out: == donors: donor-2019.4.8f1-il2cpp-arm64.apk, donor-2019.4.8f1-mono-armv7.apk, donor-2019.4.40f1-il2cpp-arm64.apk, donor-2019.4.40f1-mono-armv7.apk
   out: == donor/donor-2019.4.8f1-mono-armv7.apk: without its 32-bit player (3 files of lib/; aarch64 only)
   out: == donor/donor-2019.4.40f1-mono-armv7.apk: without its 32-bit player (3 files of lib/; aarch64 only)
   out: == ua_host_arm64
   out: == mono64
   out: == pmu
-  err: pmu port: error: No such file or directory (os error 2): "<REPO>/LICENSE"
+  out: aarch64 only: no armhf file in the release
+  out: built <BASE>/work/port-rel/mono.zip (0.0 MB): unzip it into the handheld's ports folder
+  out: for a PortMaster submission (11; docs/porting.md, "Submitting to PortMaster"):
+  out:   - port.porter is empty: port.json names the porters (as on PortMaster's Discord)
+  out:   - port.desc is empty (port.json says "Mono on Unity's 64-bit Android player (its own code on Unity's Mono, shipped with the port)."): describe the game in a sentence or two
+  out:   - port.genres is empty: one or more of action, adventure, arcade, casino/card, fps, platformer, puzzle, racing, rhythm, rpg, simulation, sports, strategy, visual novel, other
+  out:   - game.developer is empty: gameinfo.xml gives the frontend the game's developer
+  out:   - game.publisher is empty: gameinfo.xml gives the frontend the game's publisher
+  out:   - game.release_date is empty: gameinfo.xml gives the frontend the game's release date (YYYY-MM-DD)
+  out:   - port.thanks is empty: the README starts with "Thanks to the makers of Mono for creating it."; thank the game's makers in your own sentence (a link, one thing that makes the game worth playing)
+  out:   - [controls] is empty: the README and the testing thread list only the exit hotkey; list the game's controls as the handheld labels its buttons
+  out:   - game.url and port.store are empty: no link to the game's page (the testing thread's URL)
+  out:   - no screenshot (<BASE>/work/port/screenshot.png): PortMaster requires one, a real capture of the game on a handheld (4:3, at least 640x480): tools/device/drive.sh (ua_host saves the next frame when the game's folder gets a shot.req)
+  out:   - no cover (cover.png): optional, but expected; gameinfo.xml then shows the screenshot
+file port-rel/mono.zip 644 41879 52856bff69cd7fbc zip 80 8773a7153f04cf26
+file port-rel/testing_thread.txt 644 871 a5247d942334d02a
 file port-rel/zip/Mono.sh 644 10050 c710691363f6751b
 file port-rel/zip/mono/README.md 644 2300 b15cdd5c49afe68a
 file port-rel/zip/mono/donor/donor-2019.4.40f1-il2cpp-arm64.apk 644 9592 9e3a2aec19b0863f zip 6 53afb2bb3cd16a87
@@ -659,6 +790,7 @@ file port-rel/zip/mono/licenses/LICENSE.libvpx.txt 644 14 2b56356acb00ede9
 file port-rel/zip/mono/licenses/LICENSE.mono-2019.4.txt 644 19 caafae6ba20f6299
 file port-rel/zip/mono/licenses/LICENSE.musl.txt 644 9 3f351066925d4a84
 file port-rel/zip/mono/licenses/LICENSE.openh264.txt 644 13 c6ac26f99c90f470
+file port-rel/zip/mono/licenses/LICENSE.portmaster-unity.txt 644 21989 bfff2a8e233e13f9
 file port-rel/zip/mono/licenses/LICENSE.rust-crates.txt 644 24 673cc0bba46eb4e0
 file port-rel/zip/mono/licenses/LICENSE.unity-donor.txt 644 469 8b9ef2b2bf6e21d8
 file port-rel/zip/mono/mono.ini 644 483 3b8d6ee4c6f53a0b
@@ -670,7 +802,7 @@ file port-rel/zip/mono/setup/convert.json 644 119 9b747d9590464036
 file port-rel/zip/mono/setup/mono64/2019.4/libMonoPosixHelper.so 755 3064 d920b61413994e50
 file port-rel/zip/mono/setup/mono64/2019.4/libil2cpp.so 755 3064 d920b61413994e50
 file port-rel/zip/mono/setup/mono64/2019.4/libmonobdwgc-2.0.so 755 3064 d920b61413994e50
-file port-rel/zip/mono/setup/patchscript 644 27343 d2dce7506cdc04e4
+file port-rel/zip/mono/setup/patchscript 644 27846 62fcdcb9f9ccc8c0
 file port-rel/zip/mono/setup/pmu 755 3064 d920b61413994e50
 file port-rel/zip/mono/setup/setup.env 644 889 2603189836ec7343
 file port-rel/zip/mono/ua_host 755 3064 d920b61413994e50
@@ -686,7 +818,7 @@ file port/mono/port.env 644 188 029b9199574ee3e9
 file port/mono/port.json 644 934 3a5e69c220ac465c
 file port/mono/setup.txt 644 262 df7fac01c19bc9ba
 file port/mono/setup/convert.json 644 119 9b747d9590464036
-file port/mono/setup/patchscript 644 27343 d2dce7506cdc04e4
+file port/mono/setup/patchscript 644 27846 62fcdcb9f9ccc8c0
 file port/mono/setup/setup.env 644 889 2603189836ec7343
 file port/package.sh 755 1264 9fdf7da98b6ac107
 file port/port.build.json 644 3105 62558b0a4b713074
@@ -725,14 +857,31 @@ command 1: port new mygame --config cfg.toml --out port -> exit 0
   out:   - game.url and port.store are empty: no link to the game's page (the testing thread's URL)
   out:   - no screenshot (<BASE>/work/port/screenshot.png): PortMaster requires one, a real capture of the game on a handheld (4:3, at least 640x480): tools/device/drive.sh (ua_host saves the next frame when the game's folder gets a shot.req)
   out:   - no cover (cover.png): optional, but expected; gameinfo.xml then shows the screenshot
-command 2: port package port --out port-rel --runtime <BASE>/in/rt --donors <BASE>/in/donors --pmu <BASE>/in/pmu-out --no-build --mono64-work <BASE>/in/mono64 -> exit 1
+command 2: port package port --out port-rel --runtime <BASE>/in/rt --donors <BASE>/in/donors --pmu <BASE>/in/pmu-out --no-build --mono64-work <BASE>/in/mono64 -> exit 0
   out: == donors: donor-2017.4.40f1-il2cpp-arm64.apk, donor-2017.4.40f1-mono-armv7.apk
   out: == donor/donor-2017.4.40f1-mono-armv7.apk: without its 32-bit player (3 files of lib/; aarch64 only)
   out: == ua_host_arm64
   out: == mono64
   out: == pmu
-  err: pmu port: error: No such file or directory (os error 2): "<REPO>/LICENSE"
+  out: aarch64 only: no armhf file in the release
+  out: built <BASE>/work/port-rel/mygame.zip (0.0 MB): unzip it into the handheld's ports folder
+  out: for a PortMaster submission (13; docs/porting.md, "Submitting to PortMaster"):
+  out:   - port.porter is empty: port.json names the porters (as on PortMaster's Discord)
+  out:   - port.desc is empty (port.json says "Old on Unity's 64-bit Android player (its own code on Unity's Mono, shipped with the port)."): describe the game in a sentence or two
+  out:   - port.genres is empty: one or more of action, adventure, arcade, casino/card, fps, platformer, puzzle, racing, rhythm, rpg, simulation, sports, strategy, visual novel, other
+  out:   - game.developer is empty: gameinfo.xml gives the frontend the game's developer
+  out:   - game.publisher is empty: gameinfo.xml gives the frontend the game's publisher
+  out:   - game.release_date is empty: gameinfo.xml gives the frontend the game's release date (YYYY-MM-DD)
+  out:   - port.thanks is empty: the README starts with "Thanks to the makers of Old for creating it."; thank the game's makers in your own sentence (a link, one thing that makes the game worth playing)
+  out:   - [controls] is empty: the README and the testing thread list only the exit hotkey; list the game's controls as the handheld labels its buttons
+  out:   - game.url and port.store are empty: no link to the game's page (the testing thread's URL)
+  out:   - no screenshot (<BASE>/work/port/screenshot.png): PortMaster requires one, a real capture of the game on a handheld (4:3, at least 640x480): tools/device/drive.sh (ua_host saves the next frame when the game's folder gets a shot.req)
+  out:   - no cover (cover.png): optional, but expected; gameinfo.xml then shows the screenshot
+  out:   - the launcher does not start with PortMaster's standard lines (#!/bin/bash, the PORTMASTER line, then the controlfolder block, source control.txt, the firmware's mod_${CFW_NAME}.txt, get_controls)
+  out:   - the launcher never calls pm_finish
 file cfg.toml 644 188 c4582cb045462b6c
+file port-rel/mygame.zip 644 32833 01304c139c60ac04 zip 76 503805518e87edc5
+file port-rel/testing_thread.txt 644 861 21f9d9f7d2b26bdd
 file port-rel/zip/Old.sh 644 24 0cf0d85f4cc30b5a
 file port-rel/zip/mygame/README.md 644 2282 972e52fc1604ea55
 file port-rel/zip/mygame/donor/donor-2017.4.40f1-il2cpp-arm64.apk 644 9592 9e3a2aec19b0863f zip 6 53afb2bb3cd16a87
@@ -746,6 +895,7 @@ file port-rel/zip/mygame/licenses/LICENSE.mono-2017.4.txt 644 19 caafae6ba20f629
 file port-rel/zip/mygame/licenses/LICENSE.mono-class-libraries-2017.4.txt 644 20 2cf918c3c2a65edc
 file port-rel/zip/mygame/licenses/LICENSE.musl.txt 644 9 3f351066925d4a84
 file port-rel/zip/mygame/licenses/LICENSE.openh264.txt 644 13 c6ac26f99c90f470
+file port-rel/zip/mygame/licenses/LICENSE.portmaster-unity.txt 644 21989 bfff2a8e233e13f9
 file port-rel/zip/mygame/licenses/LICENSE.rust-crates.txt 644 24 673cc0bba46eb4e0
 file port-rel/zip/mygame/licenses/LICENSE.unity-donor.txt 644 469 8b9ef2b2bf6e21d8
 file port-rel/zip/mygame/mygame.ini 644 483 3b8d6ee4c6f53a0b
@@ -761,7 +911,7 @@ file port-rel/zip/mygame/setup/mono64/2017.4/etc/mono/config 644 17 d373c18f184d
 file port-rel/zip/mygame/setup/mono64/2017.4/libMonoPosixHelper.so 755 3064 d920b61413994e50
 file port-rel/zip/mygame/setup/mono64/2017.4/libil2cpp.so 755 3064 d920b61413994e50
 file port-rel/zip/mygame/setup/mono64/2017.4/libmonobdwgc-2.0.so 755 3064 d920b61413994e50
-file port-rel/zip/mygame/setup/patchscript 644 27343 d2dce7506cdc04e4
+file port-rel/zip/mygame/setup/patchscript 644 27846 62fcdcb9f9ccc8c0
 file port-rel/zip/mygame/setup/pmu 755 3064 d920b61413994e50
 file port-rel/zip/mygame/setup/setup.env 644 816 3b578dd4132712e9
 file port-rel/zip/mygame/ua_host 755 3064 d920b61413994e50
@@ -777,7 +927,7 @@ file port/mygame/port.env 644 188 029b9199574ee3e9
 file port/mygame/port.json 644 924 0adfe77c43640a28
 file port/mygame/setup.txt 644 261 162f0642f4aac568
 file port/mygame/setup/convert.json 644 119 9b747d9590464036
-file port/mygame/setup/patchscript 644 27343 d2dce7506cdc04e4
+file port/mygame/setup/patchscript 644 27846 62fcdcb9f9ccc8c0
 file port/mygame/setup/setup.env 644 816 3b578dd4132712e9
 file port/package.sh 755 1266 0c4794ba0bbacc96
 file port/port.build.json 644 3126 08fc868f99c92652
@@ -798,14 +948,29 @@ command 0: port new mygame --config cfg.toml --out port -> exit 0
   out:   - game.url and port.store are empty: no link to the game's page (the testing thread's URL)
   out:   - no screenshot (<BASE>/work/port/screenshot.png): PortMaster requires one, a real capture of the game on a handheld (4:3, at least 640x480): tools/device/drive.sh (ua_host saves the next frame when the game's folder gets a shot.req)
   out:   - no cover (cover.png): optional, but expected; gameinfo.xml then shows the screenshot
-command 1: port package port --out port-rel --runtime <BASE>/in/rt --donors <BASE>/in/donors --pmu <BASE>/in/pmu-out --no-build --mono64-work <BASE>/in/mono64 -> exit 1
+command 1: port package port --out port-rel --runtime <BASE>/in/rt --donors <BASE>/in/donors --pmu <BASE>/in/pmu-out --no-build --mono64-work <BASE>/in/mono64 -> exit 0
   out: == donors: donor-2017.4.40f1-il2cpp-arm64.apk, donor-2017.4.40f1-mono-armv7.apk
   out: == donor/donor-2017.4.40f1-mono-armv7.apk: without its 32-bit player (3 files of lib/; aarch64 only)
   out: == ua_host_arm64
   out: == mono64
   out: == pmu
-  err: pmu port: error: No such file or directory (os error 2): "<REPO>/LICENSE"
+  out: aarch64 only: no armhf file in the release
+  out: built <BASE>/work/port-rel/mygame.zip (0.0 MB): unzip it into the handheld's ports folder
+  out: for a PortMaster submission (11; docs/porting.md, "Submitting to PortMaster"):
+  out:   - port.porter is empty: port.json names the porters (as on PortMaster's Discord)
+  out:   - port.desc is empty (port.json says "Old on Unity's 64-bit Android player (its own code on Unity's Mono, shipped with the port)."): describe the game in a sentence or two
+  out:   - port.genres is empty: one or more of action, adventure, arcade, casino/card, fps, platformer, puzzle, racing, rhythm, rpg, simulation, sports, strategy, visual novel, other
+  out:   - game.developer is empty: gameinfo.xml gives the frontend the game's developer
+  out:   - game.publisher is empty: gameinfo.xml gives the frontend the game's publisher
+  out:   - game.release_date is empty: gameinfo.xml gives the frontend the game's release date (YYYY-MM-DD)
+  out:   - port.thanks is empty: the README starts with "Thanks to the makers of Old for creating it."; thank the game's makers in your own sentence (a link, one thing that makes the game worth playing)
+  out:   - [controls] is empty: the README and the testing thread list only the exit hotkey; list the game's controls as the handheld labels its buttons
+  out:   - game.url and port.store are empty: no link to the game's page (the testing thread's URL)
+  out:   - no screenshot (<BASE>/work/port/screenshot.png): PortMaster requires one, a real capture of the game on a handheld (4:3, at least 640x480): tools/device/drive.sh (ua_host saves the next frame when the game's folder gets a shot.req)
+  out:   - no cover (cover.png): optional, but expected; gameinfo.xml then shows the screenshot
 file cfg.toml 644 115 45542d6f2cf26d71
+file port-rel/mygame.zip 644 38073 7b6cc62088adfa40 zip 88 57316c935e9c276a
+file port-rel/testing_thread.txt 644 861 21f9d9f7d2b26bdd
 file port-rel/zip/Old.sh 644 10025 fd7890bc92cc7f08
 file port-rel/zip/mygame/README.md 644 2282 972e52fc1604ea55
 file port-rel/zip/mygame/donor/donor-2017.4.40f1-il2cpp-arm64.apk 644 9592 9e3a2aec19b0863f zip 6 53afb2bb3cd16a87
@@ -819,6 +984,7 @@ file port-rel/zip/mygame/licenses/LICENSE.mono-2017.4.txt 644 19 caafae6ba20f629
 file port-rel/zip/mygame/licenses/LICENSE.mono-class-libraries-2017.4.txt 644 20 2cf918c3c2a65edc
 file port-rel/zip/mygame/licenses/LICENSE.musl.txt 644 9 3f351066925d4a84
 file port-rel/zip/mygame/licenses/LICENSE.openh264.txt 644 13 c6ac26f99c90f470
+file port-rel/zip/mygame/licenses/LICENSE.portmaster-unity.txt 644 21989 bfff2a8e233e13f9
 file port-rel/zip/mygame/licenses/LICENSE.rust-crates.txt 644 24 673cc0bba46eb4e0
 file port-rel/zip/mygame/licenses/LICENSE.unity-donor.txt 644 469 8b9ef2b2bf6e21d8
 file port-rel/zip/mygame/mygame.ini 644 483 3b8d6ee4c6f53a0b
@@ -840,7 +1006,7 @@ file port-rel/zip/mygame/setup/mono64/2017.4/etc/mono/config 644 17 d373c18f184d
 file port-rel/zip/mygame/setup/mono64/2017.4/libMonoPosixHelper.so 755 3064 d920b61413994e50
 file port-rel/zip/mygame/setup/mono64/2017.4/libil2cpp.so 755 3064 d920b61413994e50
 file port-rel/zip/mygame/setup/mono64/2017.4/libmonobdwgc-2.0.so 755 3064 d920b61413994e50
-file port-rel/zip/mygame/setup/patchscript 644 27343 d2dce7506cdc04e4
+file port-rel/zip/mygame/setup/patchscript 644 27846 62fcdcb9f9ccc8c0
 file port-rel/zip/mygame/setup/pmu 755 3064 d920b61413994e50
 file port-rel/zip/mygame/setup/setup.env 644 816 3b578dd4132712e9
 file port-rel/zip/mygame/ua_host 755 3064 d920b61413994e50
@@ -856,7 +1022,7 @@ file port/mygame/port.env 644 188 029b9199574ee3e9
 file port/mygame/port.json 644 924 0adfe77c43640a28
 file port/mygame/setup.txt 644 261 162f0642f4aac568
 file port/mygame/setup/convert.json 644 119 9b747d9590464036
-file port/mygame/setup/patchscript 644 27343 d2dce7506cdc04e4
+file port/mygame/setup/patchscript 644 27846 62fcdcb9f9ccc8c0
 file port/mygame/setup/setup.env 644 816 3b578dd4132712e9
 file port/package.sh 755 1266 0c4794ba0bbacc96
 file port/port.build.json 644 3044 9208de4a0aa017dd
@@ -915,7 +1081,7 @@ file clone/mygame/port.env 644 188 029b9199574ee3e9
 file clone/mygame/port.json 644 915 a9d12cb9ce96ccb8
 file clone/mygame/setup.txt 644 259 e38f1216bdaee9d1
 file clone/mygame/setup/convert.json 644 119 9b747d9590464036
-file clone/mygame/setup/patchscript 644 27343 d2dce7506cdc04e4
+file clone/mygame/setup/patchscript 644 27846 62fcdcb9f9ccc8c0
 file clone/mygame/setup/setup.env 644 787 3a425167521ce340
 file clone/package.sh 755 1266 0c4794ba0bbacc96
 file clone/port.build.json 644 3003 04172f343c838237
@@ -934,7 +1100,7 @@ file rel/zip/mygame/port.env 644 188 029b9199574ee3e9
 file rel/zip/mygame/port.json 644 915 a9d12cb9ce96ccb8
 file rel/zip/mygame/setup.txt 644 259 e38f1216bdaee9d1
 file rel/zip/mygame/setup/convert.json 644 119 9b747d9590464036
-file rel/zip/mygame/setup/patchscript 644 27343 d2dce7506cdc04e4
+file rel/zip/mygame/setup/patchscript 644 27846 62fcdcb9f9ccc8c0
 file rel/zip/mygame/setup/setup.env 644 787 3a425167521ce340
 == dump_toml apk
   # port.toml: a PortMaster port made with `pmu port new` (docs/porting.md).

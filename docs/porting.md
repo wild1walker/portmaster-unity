@@ -1315,7 +1315,10 @@ legitimate, and not done: writing `config/system/idle_inhibit` (muOS's `idle.sh`
    config into the port folder (with a GOG build's `goggame-*.info`, the game's own file, beside
    the APK: GOG builds read it at `Application.dataPath + "/../"`, which is that folder; it is
    not part of the release). The end, in this order: the game's copy in `gamedata/` (used up by
-   step 6) is removed, `sync`, `.setup_done` marks the game set up, `sync`, and only then the
+   step 6) is removed, with the desktop player's files beside a data folder that lies in `gamedata/` itself
+   (`<Game>.x86_64`, `UnityPlayer.so`, ...; anything else there stays: a file the game reads from beside its data
+   folder, such as a DLC's, is for the port's `post_install` hook, which runs before this), `sync`,
+   `.setup_done` marks the game set up, `sync`, and only then the
    tools (`setup/`), the work folder (`gamedata/.setup/`) and the donors (`donor/`) go: a setup
    cut off there leaves a game that starts, never one that is neither set up nor able to set
    itself up, and the launcher removes what was left. The launcher exports

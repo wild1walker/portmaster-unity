@@ -774,6 +774,24 @@ fn setup_end_order() {
     }
 }
 
+/// The game's folder copied by its contents: the data folder and the desktop player's files beside it are
+/// used up; other files (a DLC's) stay.
+#[test]
+fn setup_contents_beside_the_data() {
+    for route in ["mono-arm64", "il2cpp-arm64"] {
+        let f = Fx::new(&format!("beside-{route}"));
+        let (game, out, g) = f.installed(&format!(r#"{{"port": {{"route": "{route}"}}}}"#), false);
+        copytree(&game, &g.join("gamedata"));
+        put(&g.join("gamedata/UnityPlayer.so"), "elf");
+        put(&g.join("gamedata/Extra Pack/Extra.dat"), "dlc");
+        assert!(g.join("gamedata/My Game.x86_64").is_file());
+        let (_, r, _) = f.run_setup(&out, &[("PATH", &f.roomy_path())]);
+        assert_eq!(r.code, 0, "{route}: {}", r.all());
+        assert_eq!(listdir(&g.join("gamedata")), ["Extra Pack", "PUT_GAME_FILES_HERE.txt"], "{route}");
+        assert_eq!(read(&g.join("gamedata/Extra Pack/Extra.dat")), "dlc");
+    }
+}
+
 /// The setup's progress files: one the card does not take stops the setup with the reason in plain
 /// words (a full card) and nothing is marked done; notes that came back empty, or a game folder
 /// that went before it was packed, redo the step; the game is not marked set up when the mark
@@ -1045,6 +1063,10 @@ exit 0
         put(&g.join(".setup_done"), "");
         fs::remove_dir_all(g.join("setup")).unwrap();
         exe(&g.join("ua_host"), HOST);
+        // (a firmware without cksum and stat, as spruceOS: the stamp still tells one build from another)
+        for c in ["cksum", "stat"] {
+            exe(&f.p("xdg/bin").join(c), "#!/bin/sh\nexit 127\n");
+        }
         // the player's own: saves, PlayerPrefs, files, an older list's caches, and a HOME with config folders
         let home = f.p("home");
         for (p, t) in [("data/external/save.dat", "my save"), ("data/shared_prefs/p.prefs", "my prefs"), ("data/files/f", "mine"),
@@ -1063,10 +1085,6 @@ exit 0
         assert_eq!(count(&log, "jit=read data= "), 1, "{route}: {log}"); // (play: the player's data folder, the list read)
         assert!(log.find("jit=learn").unwrap() < log.find("jit=read").unwrap());
         assert_eq!(mine(&g), before, "{route}: the player's files changed");
-        // (a firmware without cksum and stat, as spruceOS: the stamp still tells one build from another)
-        for c in ["cksum", "stat"] {
-            exe(&f.p("xdg/bin").join(c), "#!/bin/sh\nexit 127\n");
-        }
         assert_eq!(read(&g.join("data/jitwarm.txt")), "a 00000001 M\n");
         assert!(g.join("data/cache/UnityShaderCache/u1").is_file() && g.join("data/cache/ua_progcache/p1").is_file());
         assert!(g.join("data/cache/UnityShaderCache/old").is_file());
