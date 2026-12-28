@@ -1063,6 +1063,10 @@ exit 0
         assert_eq!(count(&log, "jit=read data= "), 1, "{route}: {log}"); // (play: the player's data folder, the list read)
         assert!(log.find("jit=learn").unwrap() < log.find("jit=read").unwrap());
         assert_eq!(mine(&g), before, "{route}: the player's files changed");
+        // (a firmware without cksum and stat, as spruceOS: the stamp still tells one build from another)
+        for c in ["cksum", "stat"] {
+            exe(&f.p("xdg/bin").join(c), "#!/bin/sh\nexit 127\n");
+        }
         assert_eq!(read(&g.join("data/jitwarm.txt")), "a 00000001 M\n");
         assert!(g.join("data/cache/UnityShaderCache/u1").is_file() && g.join("data/cache/ua_progcache/p1").is_file());
         assert!(g.join("data/cache/UnityShaderCache/old").is_file());

@@ -128,7 +128,8 @@ chmod +x "$GAMEDIR/ua_host"
 # UA_LEARN_SECS + 60 s, its process group killed) or stops at a wall the game puts up moves nothing over, and play goes
 # on without a list. UA_LEARN=0 (port.env): no learning run; UA_LEARN_SCRIPT: presses for it (UA_INPUT_SCRIPT's syntax;
 # none by default: the game is left at what it shows by itself)
-learn_stamp="$(cksum < "$GAMEDIR/ua_host" | cut -d' ' -f1) $(cksum < "$0" | cut -d' ' -f1) $(stat -c %Y "$GAMEDIR/@@READY@@" 2>/dev/null)"
+# (md5sum and date -r: spruceOS has neither cksum nor stat)
+learn_stamp="$(md5sum < "$GAMEDIR/ua_host" | cut -d' ' -f1) $(md5sum < "$0" | cut -d' ' -f1) $(date -r "$GAMEDIR/@@READY@@" +%s 2>/dev/null)"
 if [ "${UA_LEARN:-1}" != 0 ] && [ "$(cat "$GAMEDIR/data/learn.stamp" 2>/dev/null)" != "$learn_stamp" ]; then
   mkdir -p "$GAMEDIR/data" && echo "$learn_stamp" > "$GAMEDIR/data/learn.stamp"   # (first: one try per build)
   learn_secs=${UA_LEARN_SECS:-90}; learn_max=${UA_LEARN_KILL_SECS:-$((learn_secs + 60))}
