@@ -138,10 +138,12 @@ visual setting, never a default for every port. A game that sizes its view in pi
 camera, a zoom picked from `Screen.height`) could show more or less of a level at another size:
 compare `shot` screenshots of one scene at both sizes before turning it on for a port
 ([profiling.md](profiling.md#rendering-smaller-the-display-engines-scaler-ua_render_size)).
-Resize requests stay inside the window: `SurfaceHolder.setFixedSize` is a no-op as before, and an `ANativeWindow_setBuffersGeometry` larger than
-the window is cut to it, side by side (Mali refuses a window larger than the framebuffer's screen:
+Resize requests stay inside the window: `SurfaceHolder.setFixedSize` is a no-op as before, and on the fbdev path an
+`ANativeWindow_setBuffersGeometry` larger than the window is cut to it, side by side (Mali refuses a window larger than the framebuffer's screen:
 `eglCreateWindowSurface` fails with `EGL_BAD_NATIVE_WINDOW`); a smaller one is scaled to the panel
-the same way (the pans carry the size of whatever window the driver draws). The crop is put back to the whole screen when the host ends, after a crash, and by
+the same way (the pans carry the size of whatever window the driver draws). Not on the SDL path, nor where the
+driver presents the whole screen itself (PowerVR): nothing scales a window size the game sets there, and its picture is
+cut off ([android-data.md](android-data.md#a-game-that-sets-its-own-screen-size)). The crop is put back to the whole screen when the host ends, after a crash, and by
 `ua_fbrestore` if the host is killed. URP's own render scale (`m_RenderScale`, a converter setting)
 multiplies with it: the URP camera renders at its scale of the window.
 

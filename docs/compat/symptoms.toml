@@ -579,3 +579,12 @@ fix = "update pmu (no device contact while a run is timed, one ssh connection a 
 doc = "fast-porting.md#device-contact-during-a-run-2026-11-30"
 seen_in = ["pmu test on the G350: Unsung Warriors' monkey soak (2026-11-30)"]
 example = ["         stutter 54 ms at 122.5 s (frame 6309): CPU taken by other threads or processes (87 preemptions)"]
+
+[[symptom]]
+id = "screen-size-cut-off"
+signature = '''Hardware resolution scaling not supported, falling back to software scaling'''
+cause = "The game set a screen size other than the window's; with the conversion's default --blit never nothing scales it, and the picture is cut off."
+fix = "port.toml [android_data] args = [\"--blit\", \"auto\"] (PowerVR) or [\"--blit\", \"always\"] (Mali too, a copy every frame); harmless where the blit is on already"
+doc = "android-data.md#a-game-that-sets-its-own-screen-size"
+seen_in = ["a 2022.3 Mono game (RK3326 on SDL's KMSDRM; TrimUI Smart Pro)"]
+example = ["W/Unity(71100): Hardware resolution scaling not supported, falling back to software scaling (blit)."]
