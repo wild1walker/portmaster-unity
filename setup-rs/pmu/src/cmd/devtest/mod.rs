@@ -759,7 +759,8 @@ mod tests {
         fs::write(&fake, "import subprocess, sys\nsys.exit(subprocess.call(sys.argv[3:]))\n").unwrap();
         let (h, r, lg) = (d.join(".held"), d.join(".release"), d.join("log"));
         let line = hold_line(&fake.display().to_string(), "g350", "me", &h.display().to_string(), &r.display().to_string(), &lg.display().to_string(), 30, None);
-        if Command::new("python3").arg("-c").arg("1").output().is_ok() {
+        // (its status too: under qemu's user mode a missing program starts and ends with 127)
+        if Command::new("python3").arg("-c").arg("1").output().is_ok_and(|o| o.status.success()) {
             Command::new("/bin/sh").arg("-c").arg(&line).status().unwrap();
             let t = Instant::now();
             while !h.exists() && t.elapsed().as_secs() < 10 {
