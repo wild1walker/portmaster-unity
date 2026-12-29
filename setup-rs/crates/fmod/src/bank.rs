@@ -10,8 +10,8 @@ use crate::rd::{Rd, Result};
 pub type Guid = [u8; 16];
 pub const ZERO: Guid = [0; 16];
 
-/// The bank format versions this reader knows.
-pub const VERSIONS: &[u32] = &[0x67];
+/// The bank format versions this reader knows (0x67 = FMOD 1.10, 0x8c..=0x8e = FMOD 2.02, 0x92 = FMOD 2.03).
+pub const VERSIONS: &[u32] = &[0x67, 0x8c, 0x8d, 0x8e, 0x92];
 
 pub fn hex(g: &Guid) -> String {
     g.iter().map(|b| format!("{b:02x}")).collect()
@@ -31,6 +31,8 @@ pub struct Event {
     pub steal: i32,
     pub cooldown: f32,
     pub flags: u32,
+    pub non_master_tracks: Vec<Guid>,
+    pub event_triggered: Vec<Guid>,
     pub user_float: Vec<(String, f32)>,
     pub user_string: Vec<(String, String)>,
 }
@@ -91,12 +93,14 @@ pub struct Layout {
     pub param: Guid,
     pub event: Guid,
     pub boxes: Vec<(Guid, f32, f32)>,
+    pub instruments: Vec<Guid>,
     pub controllers: Vec<Guid>,
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct Param {
     pub id: Guid,
+    pub flags: u32,
     pub kind: u32,
     pub name: String,
     pub min: f32,
@@ -105,6 +109,7 @@ pub struct Param {
     pub velocity: f32,
     pub seek_up: f32,
     pub seek_down: f32,
+    pub labels: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -134,6 +139,7 @@ pub struct InstBody {
     pub steal: i32,
     pub left_trim: u32,
     pub seek_pct: f32,
+    pub cond: Vec<(Guid, f32, f32)>,
 }
 
 #[derive(Clone, Debug)]
@@ -171,6 +177,7 @@ pub struct Bus {
     pub pitch: f32,
     pub pre: Vec<Guid>,
     pub post: Vec<Guid>,
+    pub vcas: Vec<Guid>,
 }
 
 #[derive(Clone, Debug)]
@@ -241,6 +248,7 @@ pub struct Bank {
     pub insts: HashMap<Guid, Inst>,
     pub wavs: HashMap<Guid, Wav>,
     pub buses: HashMap<Guid, Bus>,
+    pub vcas: HashMap<Guid, Vec<Guid>>,
     pub effects: HashMap<Guid, Effect>,
     pub controllers: HashMap<Guid, Controller>,
     pub curves: Vec<Curve>,
@@ -305,6 +313,43 @@ fn guids(r: &mut Rd) -> Result<Vec<Guid>> {
     r.list(|r| r.guid())
 }
 
+/// FMOD >= 0x82 evaluator bytecode list (parameter range conditions):
+///   u32 byte_size, then tokens: lower byte 0..3 / 0x12 / 0x30 (0 bytes), 0x10 (u32),
+///   0x11 (parameter Guid), 0x20 (f32 min, f32 max).
+fn evaluators(r: &mut Rd) -> Result<Vec<(Guid, f32, f32)>> {
+    let total = r.i32()?;
+    if total <= 0 {
+        return Ok(Vec::new());
+    }
+    let end = r.p.checked_add(total as usize).filter(|&e| e <= r.b.len()).ok_or("evaluator list past chunk")?;
+    let mut out = Vec::new();
+    let mut last_param: Option<Guid> = None;
+    while r.p < end {
+        let raw = r.u32()?;
+        match raw & 0xff {
+            0 | 1 | 2 | 3 | 0x12 | 0x30 => {}
+            0x10 => {
+                r.u32()?;
+            }
+            0x11 => {
+                last_param = Some(r.guid()?);
+            }
+            0x20 => {
+                let mn = r.f32()?;
+                let mx = r.f32()?;
+                if let Some(p) = last_param.take() {
+                    out.push((p, mn, mx));
+                }
+            }
+            t => return Err(format!("unknown evaluator type {t:#x} (raw {raw:#x})")),
+        }
+    }
+    if r.p != end {
+        return Err(format!("evaluator overrun ({} != {end})", r.p));
+    }
+    Ok(out)
+}
+
 /// The bank's version (FMT chunk), or an error for a file that is not an FMOD Studio bank.
 pub fn version(d: &[u8]) -> Result<u32> {
     if d.len() < 28 || &d[0..4] != b"RIFF" || &d[8..12] != b"FEV " || &d[12..16] != b"FMT " {
@@ -354,18 +399,49 @@ pub fn parse(d: &[u8]) -> Result<Bank> {
                     e.steal = r.i32()?;
                     e.cooldown = r.f32()?;
                     e.flags = r.u32()?;
+                    if version >= 0x6b {
+                        e.non_master_tracks = guids(&mut r)?;
+                    }
+                    if version >= 0x76 {
+                        r.list(|r| {
+                            r.u32()?;
+                            r.u32()
+                        })?;
+                    }
+                    if version >= 0x83 {
+                        e.event_triggered = guids(&mut r)?;
+                    }
+                    if version >= 0x89 {
+                        r.f32()?; // min distance
+                        r.f32()?; // max distance
+                    }
                     let id = e.id;
                     b.events.insert(id, e);
                     Some((id, c.id))
                 }
                 b"TLNB" => {
                     let id = r.guid()?;
-                    r.guid()?; // (the event, before 0x6d)
+                    if version < 0x6d {
+                        r.guid()?; // (the event, before 0x6d)
+                    }
                     let mut t = Timeline { id, ..Default::default() };
                     t.async_boxes = r.list(tbox)?;
                     t.locked = r.list(tbox)?;
-                    r.list(|r| r.u32())?;
-                    t.markers = r.vlist(|r| Ok(Marker { id: r.guid()?, pos: r.u32()?, name: r.string()? }))?;
+                    if version < 0x84 {
+                        r.list(|r| r.u32())?;
+                    } else {
+                        r.vlist(|r| {
+                            r.u32()?; // sustain point position
+                            evaluators(r)
+                        })?;
+                    }
+                    t.markers = r.vlist(|r| {
+                        let m = Marker { id: r.guid()?, pos: r.u32()?, name: r.string()? };
+                        if version >= 0x79 {
+                            r.u32()?; // marker region length
+                        }
+                        Ok(m)
+                    })?;
                     t.tempo = r.list(|r| {
                         r.guid()?;
                         let sig = r.u64()?;
@@ -378,12 +454,18 @@ pub fn parse(d: &[u8]) -> Result<Bank> {
                 }
                 b"TRNB" => {
                     let mut t = Transition { id: r.guid()?, dest: r.guid()?, start: r.u32()?, end: r.u32()?, ..Default::default() };
-                    t.cond = r.list(|r| Ok((r.guid()?, r.f32()?, r.f32()?)))?;
+                    if version < 0x82 {
+                        t.cond = r.list(|r| Ok((r.guid()?, r.f32()?, r.f32()?)))?;
+                    } else {
+                        t.cond = evaluators(&mut r)?;
+                    }
                     t.quant = quant(&mut r)?;
                     t.chance = r.f32()?;
                     t.flags = r.u32()?;
-                    r.u8()?;
-                    r.u8()?;
+                    if version < 0x7f {
+                        r.u8()?;
+                        r.u8()?;
+                    }
                     // a transition region lies inside its timeline's LIST
                     if let Some(tl) = owner.iter().rev().find(|o| &o.2 == b"TLNB").and_then(|o| b.timelines.get_mut(&o.1)) {
                         tl.transitions.push(t);
@@ -409,24 +491,40 @@ pub fn parse(d: &[u8]) -> Result<Bank> {
                     None
                 }
                 b"PMLB" => {
-                    let mut l = Layout { id: r.guid()?, param: r.guid()?, event: r.guid()?, ..Default::default() };
-                    l.boxes = r.list(|r| Ok((r.guid()?, r.f32()?, r.f32()?)))?;
-                    let id = l.id;
+                    let id = r.guid()?;
+                    let param = r.guid()?;
+                    let event = if version < 0x6d { r.guid()? } else { ZERO };
+                    let mut l = Layout { id, param, event, ..Default::default() };
+                    if version >= 0x82 {
+                        l.instruments = guids(&mut r)?;
+                        r.u32()?; // flags
+                    } else {
+                        l.boxes = r.list(|r| Ok((r.guid()?, r.f32()?, r.f32()?)))?;
+                    }
                     b.layouts.push(l);
                     Some((id, c.id))
                 }
                 b"PRMB" => {
                     let id = r.guid()?;
-                    r.u8()?;
-                    let mut p = Param { id, kind: r.u32()?, name: r.string()?, ..Default::default() };
+                    let flags = if version >= 0x70 { r.u32()? } else { r.u8()? as u32 };
+                    let mut p = Param { id, flags, kind: r.u32()?, name: r.string()?, ..Default::default() };
                     p.min = r.f32()?;
                     p.max = r.f32()?;
                     p.default = r.f32()?;
                     p.velocity = r.f32()?;
-                    p.seek_up = r.f32()?;
-                    r.u8()?;
-                    p.seek_down = r.f32()?;
-                    r.u8()?;
+                    if version < 0x92 {
+                        p.seek_up = r.f32()?;
+                        if version < 0x70 {
+                            r.u8()?;
+                        }
+                        p.seek_down = r.f32()?;
+                        if version <= 0x6f {
+                            r.u8()?;
+                        }
+                    }
+                    if version >= 0x8b {
+                        p.labels = r.vlist(|r| r.string())?;
+                    }
                     b.params.insert(id, p);
                     Some((id, c.id))
                 }
@@ -436,11 +534,27 @@ pub fn parse(d: &[u8]) -> Result<Bank> {
                         b"WAIB" => InstKind::Wave { wav: r.guid()? },
                         b"MUIB" => InstKind::Multi,
                         b"PRIB" => InstKind::Programmer { name: r.string()? },
-                        b"EVIB" => InstKind::Event { event: r.guid()? },
-                        b"SPIB" => InstKind::Scatterer,
-                        b"SIIB" => InstKind::Other("silence"),
-                        b"EFIB" => InstKind::Other("effect"),
-                        _ => InstKind::Other("command"),
+                        b"EVIB" => {
+                            let event = r.guid()?;
+                            r.p = r.b.len(); // snapshot intensity + parameter stubs
+                            InstKind::Event { event }
+                        }
+                        b"SPIB" => {
+                            r.p = r.b.len();
+                            InstKind::Scatterer
+                        }
+                        b"SIIB" => {
+                            r.p = r.b.len();
+                            InstKind::Other("silence")
+                        }
+                        b"EFIB" => {
+                            r.p = r.b.len();
+                            InstKind::Other("effect")
+                        }
+                        _ => {
+                            r.p = r.b.len();
+                            InstKind::Other("command")
+                        }
                     };
                     b.insts.insert(id, Inst { id, kind, body: None, playlist: None });
                     Some((id, c.id))
@@ -459,7 +573,11 @@ pub fn parse(d: &[u8]) -> Result<Bank> {
                 }
                 b"INST" => {
                     r.guid()?; // (the timeline it is on)
-                    let mut i = InstBody { vol: r.f32()?, pitch: r.f32()?, loop_count: r.i32()?, flags: r.u8()?, ..Default::default() };
+                    let vol = r.f32()?;
+                    let pitch = r.f32()?;
+                    let loop_count = r.i32()?;
+                    let flags = if version >= 0x82 { r.u32()? as u8 } else { r.u8()? };
+                    let mut i = InstBody { vol, pitch, loop_count, flags, ..Default::default() };
                     r.f32()?; // 3D offset distance
                     i.chance = r.f32()?;
                     i.delay = (r.f32()?, r.f32()?);
@@ -473,6 +591,9 @@ pub fn parse(d: &[u8]) -> Result<Bank> {
                     i.left_trim = r.u32()?;
                     i.seek_pct = r.f32()?;
                     r.f32()?; // auto pitch at minimum
+                    if version >= 0x82 {
+                        i.cond = evaluators(&mut r)?;
+                    }
                     if let Some(x) = parent.and_then(|p| b.insts.get_mut(&p.0)) {
                         x.body = Some(i);
                     }
@@ -494,29 +615,44 @@ pub fn parse(d: &[u8]) -> Result<Bank> {
                         b"MBSB" => BusKind::Master,
                         _ => BusKind::Return,
                     };
-                    b.buses.insert(id, Bus { id, kind, out, vol: 0.0, pitch: 0.0, pre: vec![], post: vec![] });
+                    b.buses.insert(id, Bus { id, kind, out, vol: 0.0, pitch: 0.0, pre: vec![], post: vec![], vcas: vec![] });
                     Some((id, c.id))
                 }
                 b"BUS " => {
-                    r.u8()?;
+                    if version >= 0x8c {
+                        r.u32()?;
+                    } else {
+                        r.u8()?;
+                    }
                     r.u32()?;
                     let pre = guids(&mut r)?;
                     let post = guids(&mut r)?;
                     r.u16()?;
                     let vol = r.f32()?;
                     let pitch = r.f32()?;
-                    r.p = r.b.len(); // (polyphony, channel layouts: not used)
+                    let vcas = if version >= 0x6c { guids(&mut r)? } else { Vec::new() };
+                    r.p = r.b.len(); // (polyphony, channel layouts, port type: not used)
                     if let Some(x) = parent.and_then(|p| b.buses.get_mut(&p.0)) {
                         x.vol = vol;
                         x.pitch = pitch;
                         x.pre = pre;
                         x.post = post;
+                        x.vcas = vcas;
                     }
                     None
                 }
+                b"VCAB" => {
+                    let id = r.guid()?;
+                    let strips = guids(&mut r)?;
+                    r.p = r.b.len();
+                    b.vcas.insert(id, strips);
+                    Some((id, c.id))
+                }
                 b"BEFB" => {
-                    let e = Effect { id: r.guid()?, dsp: r.u32()?, bypass: r.u8()? != 0 };
-                    let id = e.id;
+                    let id = r.guid()?;
+                    let dsp = r.u32()?;
+                    let bypass = if r.left() >= 1 { r.u8()? != 0 } else { false };
+                    let e = Effect { id, dsp, bypass };
                     b.effects.insert(id, e);
                     Some((id, c.id))
                 }
@@ -533,17 +669,27 @@ pub fn parse(d: &[u8]) -> Result<Bank> {
                     None
                 }
                 b"MODB" => {
-                    r.u16()?;
+                    let hdr_sz = r.u16()? as usize;
                     let id = r.guid()?;
                     let owner = r.guid()?;
                     let prop = r.i32()?;
                     let t = r.i32()?;
                     r.i32()?; // property type
+                    if hdr_sz > 44 {
+                        r.skip(hdr_sz - 44)?;
+                    }
                     let kind = match t {
                         0 => {
                             let mut a = [0f32; 10];
                             for x in a.iter_mut() {
                                 *x = r.f32()?;
+                            }
+                            if version >= 0x74 {
+                                r.f32()?; // FinalValue
+                                // FMOD 2.0+ stores AHDSR attack/hold/decay/release in milliseconds; convert to seconds for fmplay
+                                for t in &mut a[3..7] {
+                                    *t *= 0.001;
+                                }
                             }
                             ModKind::Ahdsr(a)
                         }
@@ -568,6 +714,9 @@ pub fn parse(d: &[u8]) -> Result<Bank> {
                             Ok(t[0] as u32 | (t[1] as u32) << 8 | (t[2] as u32) << 16)
                         })
                         .collect::<Result<Vec<_>>>()?;
+                    if version >= 0x7c && r.left() >= 4 {
+                        r.u32()?;
+                    }
                     b.sound_table = Some(SoundTable { sound_bank, keys, index });
                     None
                 }

@@ -206,3 +206,181 @@ fn event_timeline_and_conditions() {
     assert_eq!(b.params[&k(&param)].name, "Phase");
     assert_eq!(b.layouts[0].boxes[0].1, 2.0);
 }
+
+fn bank_ver(ver: u32, parts: &[Vec<u8>]) -> Vec<u8> {
+    let mut body = b"FEV ".to_vec();
+    let mut fmt = ver.to_le_bytes().to_vec();
+    fmt.extend_from_slice(&0x63u32.to_le_bytes());
+    body.extend_from_slice(&chunk(b"FMT ", &fmt));
+    body.extend_from_slice(&list_chunk(b"PROJ", parts));
+    chunk(b"RIFF", &body)
+}
+
+#[test]
+fn fmod_202_and_203_banks() {
+    let (ev, tl, inst, action_inst, wav, param, lay, master, track, bus, vca) = (
+        g(1), g(2), g(3), g(4), g(5), g(6), g(7), g(8), g(9), g(10), g(11),
+    );
+    // Evaluator bytecode condition: param in [1.0, 2.0]
+    let mut eval_body = Vec::new();
+    eval_body.extend_from_slice(&0x11u32.to_le_bytes());
+    eval_body.extend_from_slice(&param);
+    eval_body.extend_from_slice(&0x20u32.to_le_bytes());
+    eval_body.extend_from_slice(&1.0f32.to_le_bytes());
+    eval_body.extend_from_slice(&2.0f32.to_le_bytes());
+    let mut eval_chunk = (eval_body.len() as i32).to_le_bytes().to_vec();
+    eval_chunk.extend_from_slice(&eval_body);
+
+    for &ver in &[0x8eu32, 0x92u32] {
+        // EVTB (version >= 0x89): non_master_tracks, param_layouts_ext, event_triggered, min/max dist
+        let mut evtb = [ev.clone(), vec![0; 16], tl.clone(), g(12), master.clone()].concat();
+        for x in [4i32, 64] {
+            evtb.extend_from_slice(&x.to_le_bytes());
+        }
+        evtb.push(0);
+        evtb.extend_from_slice(&1i32.to_le_bytes());
+        evtb.extend_from_slice(&list(&[lay.clone()]));
+        evtb.extend_from_slice(&x16(1)); // user floats
+        evtb.extend_from_slice(&x16(1)); // user strings
+        for x in [0f32.to_bits(), 3, 0f32.to_bits(), 0] {
+            evtb.extend_from_slice(&x.to_le_bytes());
+        }
+        evtb.extend_from_slice(&list(&[track.clone()])); // non_master_tracks (>= 0x6b)
+        evtb.extend_from_slice(&list(&[]));              // >= 0x76
+        evtb.extend_from_slice(&list(&[action_inst.clone()])); // event_triggered (>= 0x83)
+        evtb.extend_from_slice(&1.0f32.to_le_bytes());   // min dist (>= 0x89)
+        evtb.extend_from_slice(&20.0f32.to_le_bytes());  // max dist
+
+        // TLNB (>= 0x84): no event guid, sustain points vlist, markers with region length
+        let tbox = |i: &Vec<u8>, s: u32, l: u32| [i.clone(), s.to_le_bytes().to_vec(), l.to_le_bytes().to_vec()].concat();
+        let mut tlnb = tl.clone();
+        tlnb.extend_from_slice(&list(&[tbox(&inst, 0, 48000)]));
+        tlnb.extend_from_slice(&list(&[]));
+        tlnb.extend_from_slice(&x16(1)); // 0 sustain points
+        let mut mk = [g(13), 48000u32.to_le_bytes().to_vec()].concat();
+        mk.extend_from_slice(&x16(4));
+        mk.extend_from_slice(b"Loop");
+        mk.extend_from_slice(&96000u32.to_le_bytes()); // region length (>= 0x79)
+        let mut markers = x16(3);
+        markers.extend_from_slice(&(mk.len() as u16).to_le_bytes());
+        markers.extend_from_slice(&mk);
+        tlnb.extend_from_slice(&markers);
+        tlnb.extend_from_slice(&list(&[])); // tempo
+
+        // PMLB (>= 0x82): id, param, instruments list, u32 flags
+        let mut pmlb = [lay.clone(), param.clone()].concat();
+        pmlb.extend_from_slice(&list(&[inst.clone()]));
+        pmlb.extend_from_slice(&0u32.to_le_bytes());
+
+        // PRMB (>= 0x8b, 0x92 omits seek_up/seek_down): id, u32 flags, u32 kind, name, min, max, def, vel, [seek], labels
+        let mut prmb = param.clone();
+        prmb.extend_from_slice(&2u32.to_le_bytes()); // flags (e.g. GLOBAL)
+        prmb.extend_from_slice(&0u32.to_le_bytes());
+        prmb.extend_from_slice(&x16(5));
+        prmb.extend_from_slice(b"State");
+        for x in [0f32, 2.0, 0.0, 0.0] {
+            prmb.extend_from_slice(&x.to_le_bytes());
+        }
+        if ver < 0x92 {
+            prmb.extend_from_slice(&0.5f32.to_le_bytes());
+            prmb.extend_from_slice(&0.25f32.to_le_bytes());
+        }
+        let mut lbl0 = x16(4);
+        lbl0.extend_from_slice(b"Calm");
+        let mut lbl1 = x16(5);
+        lbl1.extend_from_slice(b"Fight");
+        let mut lbls = x16(5); // 2 items: 2*2 + 1
+        for l in [&lbl0, &lbl1] {
+            lbls.extend_from_slice(&(l.len() as u16).to_le_bytes());
+            lbls.extend_from_slice(l);
+        }
+        prmb.extend_from_slice(&lbls);
+
+        // INST (>= 0x82): u32 flags + evaluator cond list
+        let mut inst_body = [g(0)].concat();
+        for x in [0f32.to_bits(), 0f32.to_bits(), 0] {
+            inst_body.extend_from_slice(&x.to_le_bytes());
+        }
+        inst_body.extend_from_slice(&0u32.to_le_bytes()); // u32 flags (>= 0x82)
+        for x in [0f32, 100.0, 0.0, 0.0] {
+            inst_body.extend_from_slice(&x.to_le_bytes());
+        }
+        inst_body.extend_from_slice(&3u32.to_le_bytes());
+        inst_body.extend_from_slice(&[0; 16]);
+        for x in [0f32, 0.0] {
+            inst_body.extend_from_slice(&x.to_le_bytes());
+        }
+        inst_body.extend_from_slice(&0i32.to_le_bytes());
+        inst_body.extend_from_slice(&26u16.to_le_bytes());
+        inst_body.extend_from_slice(&track);
+        inst_body.extend_from_slice(&[0; 8]);
+        for x in [0u32, 0, 0, 0] {
+            inst_body.extend_from_slice(&x.to_le_bytes());
+        }
+        inst_body.extend_from_slice(&eval_chunk);
+
+        // GBSB + BUS (>= 0x8c: u32 flags + vcas) + VCAB
+        let mut gbsb = bus.clone();
+        gbsb.extend_from_slice(&26u16.to_le_bytes());
+        gbsb.extend_from_slice(&master);
+        gbsb.extend_from_slice(&[0; 8]);
+        let mut bus_body = 0u32.to_le_bytes().to_vec(); // u32 flags (>= 0x8c)
+        bus_body.extend_from_slice(&0u32.to_le_bytes());
+        bus_body.extend_from_slice(&list(&[])); // pre
+        bus_body.extend_from_slice(&list(&[])); // post
+        bus_body.extend_from_slice(&10u16.to_le_bytes());
+        bus_body.extend_from_slice(&(-6.0f32).to_le_bytes());
+        bus_body.extend_from_slice(&0.0f32.to_le_bytes());
+        bus_body.extend_from_slice(&list(&[vca.clone()]));
+        let mut vcab = vca.clone();
+        vcab.extend_from_slice(&list(&[bus.clone()]));
+
+        // MODB AHDSR (>= 0x74: FinalValue float, times stored in ms -> converted to seconds)
+        let mut modb = 44u16.to_le_bytes().to_vec();
+        modb.extend_from_slice(&g(14));
+        modb.extend_from_slice(&ev);
+        modb.extend_from_slice(&0i32.to_le_bytes()); // volume
+        modb.extend_from_slice(&0i32.to_le_bytes()); // AHDSR
+        modb.extend_from_slice(&0i32.to_le_bytes());
+        let ahdsr_ms = [-80f32, 0.0, 0.0, 500.0, 100.0, 250.0, 1000.0, 0.0, 0.0, 0.0];
+        for f in ahdsr_ms {
+            modb.extend_from_slice(&f.to_le_bytes());
+        }
+        modb.extend_from_slice(&(-80.0f32).to_le_bytes()); // FinalValue
+
+        let wavb = [wav.clone(), 12u16.to_le_bytes().to_vec(), 0i32.to_le_bytes().to_vec(), 0i32.to_le_bytes().to_vec(), 0u32.to_le_bytes().to_vec()].concat();
+        let d = bank_ver(
+            ver,
+            &[
+                list_chunk(b"EVTS", &[list_chunk(b"EVNT", &[chunk(b"EVTB", &evtb)])]),
+                list_chunk(b"TLNS", &[list_chunk(b"TMLN", &[chunk(b"TLNB", &tlnb)])]),
+                list_chunk(b"PMLS", &[list_chunk(b"PMLO", &[chunk(b"PMLB", &pmlb)])]),
+                list_chunk(b"PRMS", &[list_chunk(b"PARM", &[chunk(b"PRMB", &prmb)])]),
+                list_chunk(b"WAIS", &[
+                    list_chunk(b"WAIT", &[chunk(b"WAIB", &[inst.clone(), wav.clone()].concat()), chunk(b"INST", &inst_body)]),
+                    list_chunk(b"WAIT", &[chunk(b"WAIB", &[action_inst.clone(), wav.clone()].concat()), chunk(b"INST", &inst_body)]),
+                ]),
+                list_chunk(b"WAVS", &[chunk(b"WAV ", &wavb)]),
+                list_chunk(b"GBSS", &[list_chunk(b"GBUS", &[chunk(b"GBSB", &gbsb), chunk(b"BUS ", &bus_body)])]),
+                list_chunk(b"VCAS", &[list_chunk(b"VCAT", &[chunk(b"VCAB", &vcab)])]),
+                list_chunk(b"MODS", &[chunk(b"MODB", &modb)]),
+            ],
+        );
+        let b = fmod::bank::parse(&d).unwrap();
+        assert!(b.problems.is_empty(), "ver {ver:#x}: {:?}", b.problems);
+        assert_eq!(b.version, ver);
+        assert_eq!(b.events[&k(&ev)].event_triggered, vec![k(&action_inst)]);
+        assert_eq!(b.params[&k(&param)].labels, vec!["Calm", "Fight"]);
+        assert_eq!(b.params[&k(&param)].flags, 2);
+        assert_eq!(b.layouts[0].instruments, vec![k(&inst)]);
+        assert_eq!(b.insts[&k(&inst)].body.as_ref().unwrap().cond, vec![(k(&param), 1.0, 2.0)]);
+        assert_eq!(b.buses[&k(&bus)].vcas, vec![k(&vca)]);
+        assert_eq!(b.vcas[&k(&vca)], vec![k(&bus)]);
+        match b.modulators[0].kind {
+            fmod::bank::ModKind::Ahdsr(a) => {
+                assert!((a[3] - 0.5).abs() < 1e-6 && (a[6] - 1.0).abs() < 1e-6, "ms->s: {a:?}");
+            }
+            _ => panic!("expected AHDSR"),
+        }
+    }
+}
