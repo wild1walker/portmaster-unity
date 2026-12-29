@@ -539,6 +539,7 @@ static EGLSurface host_eglCreateWindowSurface(EGLDisplay d, EGLConfig cfg, void 
     static int warned;
     for (const EGLint *a = attribs; a && a[0] != EGL_NONE && !warned; a += 2)
         if (a[0] == EGL_GL_COLORSPACE_KHR && a[1] == EGL_GL_COLORSPACE_SRGB_KHR) {
+            if (g_host.srgb) break;
             EGLint cs = 0;
             if (!real.QuerySurface || !real.QuerySurface(d, host_real_surface(), EGL_GL_COLORSPACE_KHR, &cs)) cs = 0;
             if (real.GetError) real.GetError();
@@ -590,6 +591,10 @@ static EGLBoolean host_eglQuerySurface(EGLDisplay d, EGLSurface s, EGLint attr, 
 {
     if (!ensure() || !real.QuerySurface) return EGL_FALSE;
     if (host_dpy(d) && s == HOST_SURFACE) {
+        if (value && g_host.srgb && attr == EGL_GL_COLORSPACE_KHR) {
+            *value = EGL_GL_COLORSPACE_SRGB_KHR;
+            return EGL_TRUE;
+        }
         if (value && g_host.width > 0 && (attr == EGL_WIDTH || attr == EGL_HEIGHT)) {
             *value = attr == EGL_WIDTH ? g_host.width : g_host.height;
             return EGL_TRUE;

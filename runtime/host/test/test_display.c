@@ -57,6 +57,8 @@ typedef unsigned int EGLBoolean;
 #define EGL_READ 0x305A
 #define EGL_DRAW 0x3059
 #define EGL_CONTEXT_CLIENT_VERSION 0x3098
+#define EGL_GL_COLORSPACE_KHR 0x309D
+#define EGL_GL_COLORSPACE_SRGB_KHR 0x3089
 #define EGL_WINDOW_BIT 0x0004
 #define EGL_OPENGL_ES3_BIT 0x0040
 #define EGL_RECORDABLE_ANDROID 0x3142
@@ -96,13 +98,18 @@ static void on_swap(void *ctx)
     display_present_scaled();                    // as frames.c's hook: a render size up to the window
 }
 
-static int expect_pixel(void (*read)(int, int, int, int, unsigned, unsigned, void *), int x, int y, const unsigned char *rgb)
+static int expect_pixel_tol(void (*read)(int, int, int, int, unsigned, unsigned, void *), int x, int y, const unsigned char *rgb, int tol)
 {
     unsigned char px[4] = { 0 };
     read(x, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
-    int ok = px[0] == rgb[0] && px[1] == rgb[1] && px[2] == rgb[2];
-    if (!ok) fprintf(stderr, "pixel %d,%d: %d,%d,%d, expected %d,%d,%d\n", x, y, px[0], px[1], px[2], rgb[0], rgb[1], rgb[2]);
+    int ok = abs((int)px[0] - rgb[0]) <= tol && abs((int)px[1] - rgb[1]) <= tol && abs((int)px[2] - rgb[2]) <= tol;
+    if (!ok) fprintf(stderr, "pixel %d,%d: %d,%d,%d, expected %d,%d,%d (+/-%d)\n", x, y, px[0], px[1], px[2], rgb[0], rgb[1], rgb[2], tol);
     return ok;
+}
+
+static int expect_pixel(void (*read)(int, int, int, int, unsigned, unsigned, void *), int x, int y, const unsigned char *rgb)
+{
+    return expect_pixel_tol(read, x, y, rgb, 0);
 }
 
 static void *unity_render_thread(void *arg)
@@ -164,10 +171,16 @@ static void *unity_render_thread(void *arg)
 
     // WindowContextEGL::HandleInvalidState: the window surface, sized from eglQuerySurface
     ANativeWindow *win = android_window_get();
-    EGLSurface surf = CreateWindowSurface(dpy, cfg, win, NULL);
+    int test_srgb = getenv("TEST_SRGB") != NULL;
+    const EGLint srgb_attr[] = { EGL_GL_COLORSPACE_KHR, EGL_GL_COLORSPACE_SRGB_KHR, EGL_NONE };
+    EGLSurface surf = CreateWindowSurface(dpy, cfg, win, test_srgb ? srgb_attr : NULL);
     EGLint sw = 0, sh = 0;
     CHECK(surf != NULL && QuerySurface(dpy, surf, EGL_WIDTH, &sw) && QuerySurface(dpy, surf, EGL_HEIGHT, &sh));
     CHECK(sw == ANativeWindow_getWidth(win) && sh == ANativeWindow_getHeight(win));
+    if (test_srgb) {
+        EGLint cs = 0;
+        CHECK(QuerySurface(dpy, surf, EGL_GL_COLORSPACE_KHR, &cs) && cs == EGL_GL_COLORSPACE_SRGB_KHR);
+    }
     fprintf(stderr, "test: EGL %d.%d, window surface %p %dx%d\n", major, minor, surf, sw, sh);
 
     // Acquire, IsCurrentInternal, SetVSyncInterval
@@ -199,19 +212,32 @@ static void *unity_render_thread(void *arg)
 
     // frames: a full-screen color and an 8x8 white box at the bottom left, read back, presented
     static const unsigned char white[3] = { 255, 255, 255 };
+    // Exact IEC 61966-2-1 linear->sRGB pairs (linear float -> expected 8-bit sRGB byte):
+    //   0.002f -> 7 (linear segment <= 0.0031308), 0.214041f -> 128, 0.5f -> 188
+    static const struct { float lin[3]; unsigned char srgb[3]; } srgb_samples[2] = {
+        { { 0.5f, 0.214041f, 0.002f }, { 188, 128, 7 } },
+        { { 0.002f, 0.5f, 0.214041f }, { 7, 188, 128 } },
+    };
     int good = 0;
     double t0 = now();
     for (int i = 0; i < g_frames; i++) {
-        unsigned char c[3] = { (unsigned char)(i * 37), (unsigned char)(255 - i * 11), (unsigned char)(64 + i * 5) };
+        unsigned char c[3];
         Viewport(0, 0, sw, sh);
-        ClearColor(c[0] / 255.f, c[1] / 255.f, c[2] / 255.f, 1.f);
+        if (test_srgb) {
+            const float *lf = srgb_samples[i & 1].lin;
+            memcpy(c, srgb_samples[i & 1].srgb, 3);
+            ClearColor(lf[0], lf[1], lf[2], 1.f);
+        } else {
+            c[0] = (unsigned char)(i * 37); c[1] = (unsigned char)(255 - i * 11); c[2] = (unsigned char)(64 + i * 5);
+            ClearColor(c[0] / 255.f, c[1] / 255.f, c[2] / 255.f, 1.f);
+        }
         Clear(GL_COLOR_BUFFER_BIT);
         Enable(GL_SCISSOR_TEST);
         Scissor(0, 0, 8, 8);
         ClearColor(1.f, 1.f, 1.f, 1.f);
         Clear(GL_COLOR_BUFFER_BIT);
         Disable(GL_SCISSOR_TEST);
-        good += expect_pixel(ReadPixels, sw / 2, sh / 2, c) && expect_pixel(ReadPixels, 2, 2, white);
+        good += expect_pixel_tol(ReadPixels, sw / 2, sh / 2, c, test_srgb ? 2 : 0) && expect_pixel(ReadPixels, 2, 2, white);
         if (!SwapBuffers(dpy, surf)) { fprintf(stderr, "swap %d failed: 0x%x\n", i, GetError()); break; }
         memcpy(g_last, c, 3);
     }
@@ -225,13 +251,18 @@ static void *unity_render_thread(void *arg)
     CHECK(MakeCurrent(dpy, NULL, NULL, NULL));
     CHECK(p_GetCurrentContext() == NULL);
     CHECK(DestroySurface(dpy, surf));
-    EGLSurface again = CreateWindowSurface(dpy, cfg, win, NULL);
+    EGLSurface again = CreateWindowSurface(dpy, cfg, win, test_srgb ? srgb_attr : NULL);
     CHECK(again == surf);
     CHECK(MakeCurrent(dpy, again, again, ctx) && p_GetCurrentContext() == ctx);
-    const unsigned char fin[3] = { 32, 160, 64 };
-    ClearColor(fin[0] / 255.f, fin[1] / 255.f, fin[2] / 255.f, 1.f);
+    unsigned char fin[3] = { 32, 160, 64 };
+    if (test_srgb) {
+        memcpy(fin, srgb_samples[0].srgb, 3);
+        ClearColor(srgb_samples[0].lin[0], srgb_samples[0].lin[1], srgb_samples[0].lin[2], 1.f);
+    } else {
+        ClearColor(fin[0] / 255.f, fin[1] / 255.f, fin[2] / 255.f, 1.f);
+    }
     Clear(GL_COLOR_BUFFER_BIT);
-    CHECK(expect_pixel(ReadPixels, sw / 2, sh / 2, fin));
+    CHECK(expect_pixel_tol(ReadPixels, sw / 2, sh / 2, fin, test_srgb ? 2 : 0));
     CHECK(SwapBuffers(dpy, again));
     memcpy(g_last, fin, 3);
 
@@ -270,8 +301,9 @@ static void check_x11_window(SDL_Window *w)
     if (!img) return;
     unsigned long p = XGetPixel(img, ww / 2, wh / 2);
     unsigned char rgb[3] = { (unsigned char)(p >> 16), (unsigned char)(p >> 8), (unsigned char)p };
+    int tol = getenv("TEST_SRGB") ? 2 : 0;
     fprintf(stderr, "test: X11 window center %d,%d,%d (last frame %d,%d,%d)\n", rgb[0], rgb[1], rgb[2], g_last[0], g_last[1], g_last[2]);
-    CHECK(!memcmp(rgb, g_last, 3));
+    CHECK(abs((int)rgb[0] - g_last[0]) <= tol && abs((int)rgb[1] - g_last[1]) <= tol && abs((int)rgb[2] - g_last[2]) <= tol);
     // UA_ASPECT: black around the frame, the frame right up to the bars
     int rw, rh;
     if (getenv("TEST_RENDER") && sscanf(getenv("TEST_RENDER"), "%dx%d", &rw, &rh) == 2) {
@@ -343,7 +375,9 @@ int main(void)
 
     // the present thread's wrappers only where the SDL path can start one (display_sdl_possible)
     {
-        const char *ud = getenv("UA_DISPLAY") ? strdup(getenv("UA_DISPLAY")) : NULL, *pt = getenv("UA_PRESENT_THREAD") ? strdup(getenv("UA_PRESENT_THREAD")) : NULL;
+        const char *ud = getenv("UA_DISPLAY") ? strdup(getenv("UA_DISPLAY")) : NULL, *pt = getenv("UA_PRESENT_THREAD") ? strdup(getenv("UA_PRESENT_THREAD")) : NULL,
+                   *sr = getenv("UA_DISPLAY_SRGB") ? strdup(getenv("UA_DISPLAY_SRGB")) : NULL;
+        unsetenv("UA_DISPLAY_SRGB");
         setenv("UA_PRESENT_THREAD", "full", 1);
         setenv("UA_DISPLAY", "fbdev", 1);
         CHECK(!display_sdl_possible() && glpresent_table(NULL, 0)[0].name == NULL);
@@ -353,19 +387,27 @@ int main(void)
         unsetenv("UA_EGL_PBUFFER");
         setenv("UA_DISPLAY", "sdl", 1);
         CHECK(display_sdl_possible() && glpresent_table(NULL, 0)[0].name != NULL);
+        unsetenv("UA_PRESENT_THREAD");
+        setenv("UA_DISPLAY_SRGB", "1", 1);
+        CHECK(display_sdl_possible() && glpresent_table(NULL, 0)[0].name != NULL && !glpresent_wanted() && glpresent_wrapped());
+        setenv("UA_DISPLAY", "fbdev", 1);
+        CHECK(!display_sdl_possible() && glpresent_table(NULL, 0)[0].name == NULL);
+        unsetenv("UA_DISPLAY_SRGB");
+        setenv("UA_PRESENT_THREAD", "full", 1);
         const char *fb0 = getenv("ANDROID_FBDEV") ? strdup(getenv("ANDROID_FBDEV")) : NULL;
         setenv("ANDROID_FBDEV", "/nonexistent/fb0", 1); setenv("UA_DISPLAY", "auto", 1);
         CHECK(display_sdl_possible() && glpresent_table(NULL, 0)[0].name != NULL);
         if (fb0) setenv("ANDROID_FBDEV", fb0, 1); else unsetenv("ANDROID_FBDEV");
         if (ud) setenv("UA_DISPLAY", ud, 1); else unsetenv("UA_DISPLAY");
         if (pt) setenv("UA_PRESENT_THREAD", pt, 1); else unsetenv("UA_PRESENT_THREAD");
+        if (sr) setenv("UA_DISPLAY_SRGB", sr, 1); else unsetenv("UA_DISPLAY_SRGB");
         glpresent_table(NULL, 0);                                         // as the run's own variables ask
         fprintf(stderr, "test: present-thread wrappers only where the SDL path can start one\n");
     }
     int present = getenv("TEST_PRESENT") != NULL;
     if (present) CHECK(glpresent_table(NULL, 0)[0].name != NULL);      // (ua_host's GL chain makes the table at its start)
     CHECK(display_init("test_display") == 0);
-    CHECK(glpresent_active() == present);
+    if (!getenv("TEST_SRGB")) CHECK(glpresent_active() == present);    // TEST_SRGB may use native sRGB or emulated present thread
     fprintf(stderr, "test: backend %s (expected %s)\n", display_backend(), expect);
     CHECK(!strcmp(display_backend(), expect));
     if (strcmp(display_backend(), "sdl")) {
@@ -402,7 +444,7 @@ int main(void)
     if (!g_done) { fprintf(stderr, "render thread stuck\n"); return 1; }
     pthread_join(t, NULL);
     CHECK(g_hook_calls == g_frames + 1 && g_hook_current == g_hook_calls);
-    if (present) {                              // the present thread shows each frame after Unity's swap returned
+    if (glpresent_active()) {                   // the present thread shows each frame after Unity's swap returned
         for (int k = 0; k < 300 && glpresent_frames() < g_frames + 1; k++) SDL_Delay(10);
         fprintf(stderr, "test: the present thread showed %ld frames\n", glpresent_frames());
         CHECK(glpresent_frames() == g_frames + 1);

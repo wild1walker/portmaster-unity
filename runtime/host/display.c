@@ -23,10 +23,14 @@
 // framebuffer may not overlap), or with UA_ASPECT in the middle of it, black around it. GLES 3.
 #define GL_TEXTURE_2D 0x0DE1
 #define GL_RGBA8 0x8058
+#define GL_SRGB 0x8C40
+#define GL_SRGB8_ALPHA8 0x8C43
 #define GL_RGBA 0x1908
 #define GL_UNSIGNED_BYTE 0x1401
 #define GL_LINEAR 0x2601
 #define GL_NEAREST 0x2600
+#define GL_BACK 0x0405
+#define GL_FRAMEBUFFER_ATTACHMENT_COLOR_ENCODING 0x8210
 #define GL_TEXTURE_MIN_FILTER 0x2801
 #define GL_TEXTURE_MAG_FILTER 0x2800
 #define GL_TEXTURE_BINDING_2D 0x8069
@@ -46,6 +50,7 @@
 #define GL_SCISSOR_BOX 0x0C10
 static struct {
     void (*GetIntegerv)(unsigned, int *);
+    void (*GetFramebufferAttachmentParameteriv)(unsigned, unsigned, unsigned, int *);
     void (*GetBooleanv)(unsigned, unsigned char *);
     unsigned char (*IsEnabled)(unsigned);
     void (*Enable)(unsigned), (*Disable)(unsigned);
@@ -93,7 +98,7 @@ static int gl_load(void)
     if (!h) h = dlopen("libGLESv2.so", RTLD_NOW | RTLD_GLOBAL);
     void *(*gpa)(const char *) = (void *(*)(const char *))egl_glue_real("eglGetProcAddress");
 #define L(f) do { *(void **)&G.f = h ? dlsym(h, "gl" #f) : NULL; if (!G.f && gpa) *(void **)&G.f = gpa("gl" #f); } while (0)
-    L(GetIntegerv); L(GetBooleanv); L(IsEnabled); L(Enable); L(Disable); L(ColorMask); L(GenTextures);
+    L(GetIntegerv); L(GetFramebufferAttachmentParameteriv); L(GetBooleanv); L(IsEnabled); L(Enable); L(Disable); L(ColorMask); L(GenTextures);
     L(BindTexture); L(TexImage2D); L(TexParameteri); L(GenFramebuffers); L(BindFramebuffer);
     L(FramebufferTexture2D); L(CheckFramebufferStatus); L(BlitFramebuffer); L(GetFloatv); L(ClearColor); L(Clear);
     L(InvalidateFramebuffer); L(Scissor);
@@ -106,14 +111,17 @@ static int gl_load(void)
 static int scale_setup(void)
 {
     if (!gl_load()) return 0;
-    int tex0 = 0, rfb = 0, dfb = 0;
+    int tex0 = 0, rfb = 0, dfb = 0, enc = 0;
     unsigned tex;
     G.GetIntegerv(GL_TEXTURE_BINDING_2D, &tex0);
     G.GetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &rfb);
     G.GetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &dfb);
+    G.BindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    G.GetFramebufferAttachmentParameteriv(GL_READ_FRAMEBUFFER, GL_BACK, GL_FRAMEBUFFER_ATTACHMENT_COLOR_ENCODING, &enc);
+    int color_fmt = enc == GL_SRGB ? GL_SRGB8_ALPHA8 : GL_RGBA8;
     G.GenTextures(1, &tex);
     G.BindTexture(GL_TEXTURE_2D, tex);
-    G.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, g_srw, g_srh, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    G.TexImage2D(GL_TEXTURE_2D, 0, color_fmt, g_srw, g_srh, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
     G.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     G.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     G.GenFramebuffers(1, &g_sfbo);

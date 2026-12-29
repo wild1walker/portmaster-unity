@@ -27,6 +27,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include "glpresent.h"
 #include "display.h"
@@ -44,9 +45,13 @@ typedef unsigned char GLboolean; typedef void *GLsync; typedef uint64_t GLuint64
 #define GL_TEXTURE_2D 0x0DE1
 #define GL_TEXTURE_BINDING_2D 0x8069
 #define GL_RGBA8 0x8058
+#define GL_SRGB8_ALPHA8 0x8C43
 #define GL_DEPTH24_STENCIL8 0x88F0
 #define GL_TEXTURE_MIN_FILTER 0x2801
 #define GL_TEXTURE_MAG_FILTER 0x2800
+#define GL_TEXTURE_WRAP_S 0x2802
+#define GL_TEXTURE_WRAP_T 0x2803
+#define GL_CLAMP_TO_EDGE 0x812F
 #define GL_LINEAR 0x2601
 #define GL_NEAREST 0x2600
 #define GL_COLOR_ATTACHMENT0 0x8CE0
@@ -64,11 +69,19 @@ typedef unsigned char GLboolean; typedef void *GLsync; typedef uint64_t GLuint64
 #define GL_COLOR_BUFFER_BIT 0x4000
 #define GL_SYNC_GPU_COMMANDS_COMPLETE 0x9117
 #define GL_TIMEOUT_IGNORED 0xFFFFFFFFFFFFFFFFull
+#define GL_VERTEX_SHADER 0x8B31
+#define GL_FRAGMENT_SHADER 0x8B30
+#define GL_COMPILE_STATUS 0x8B81
+#define GL_LINK_STATUS 0x8B82
+#define GL_TEXTURE0 0x84C0
+#define GL_TRIANGLE_STRIP 0x0005
 
 static so_shim g_shims[16];
 static int g_want;                              // UA_PRESENT_THREAD=1 (the wrappers are in)
-static int g_wrapped;                           // the wrappers are in (UA_PRESENT_THREAD=1 or a turned panel)
+static int g_wrapped;                           // the wrappers are in (UA_PRESENT_THREAD=1, UA_DISPLAY_SRGB=1, or a turned panel)
 static int g_sync;                              // glpresent_start_sync: no thread, one frame
+static int g_srgb_fbo;                          // Unity's offscreen FB0 textures use GL_SRGB8_ALPHA8
+static int g_srgb_encode;                       // encode GL_SRGB8_ALPHA8 -> linear window FB0 via OETF shader
 static int g_rw, g_rh, g_dw, g_dh;              // render and window sizes (glpresent_start)
 static const glpresent_window *g_win;
 
@@ -94,6 +107,16 @@ static struct {                                 // the driver's, on the present 
     GLsync (*FenceSync)(GLenum, GLbitfield);
     void (*WaitSync)(GLsync, GLbitfield, GLuint64), (*DeleteSync)(GLsync), (*Flush)(void);
     void (*ReadPixels)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void *);
+    GLuint (*CreateShader)(GLenum), (*CreateProgram)(void);
+    void (*ShaderSource)(GLuint, GLsizei, const char *const *, const GLint *);
+    void (*CompileShader)(GLuint), (*DeleteShader)(GLuint);
+    void (*GetShaderiv)(GLuint, GLenum, GLint *), (*GetProgramiv)(GLuint, GLenum, GLint *);
+    void (*AttachShader)(GLuint, GLuint), (*LinkProgram)(GLuint), (*UseProgram)(GLuint);
+    GLint (*GetUniformLocation)(GLuint, const char *);
+    void (*Uniform1i)(GLint, GLint);
+    void (*GenVertexArrays)(GLsizei, GLuint *), (*BindVertexArray)(GLuint);
+    void (*ActiveTexture)(GLenum), (*BindTexture)(GLenum, GLuint);
+    void (*Viewport)(GLint, GLint, GLsizei, GLsizei), (*DrawArrays)(GLenum, GLint, GLsizei);
 } D;
 static char g_shot[512];                        // a screenshot of the window asked for (glpresent_shot)
 
@@ -182,11 +205,15 @@ static ring *ring_for(void *ctx)
         r_RenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, g_rw, g_rh);
         r_GenFramebuffers(g_slots, r->fbo);
         r->ok = 1;
+        GLenum color_fmt = g_srgb_fbo ? GL_SRGB8_ALPHA8 : GL_RGBA8;
+        GLint filt = (g_dw > 0 && g_rw == g_dw && g_rh == g_dh) ? GL_NEAREST : GL_LINEAR;
         for (int i = 0; i < g_slots; i++) {
             r_BindTexture(GL_TEXTURE_2D, r->tex[i]);
-            r_TexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, g_rw, g_rh);
-            r_TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-            r_TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            r_TexStorage2D(GL_TEXTURE_2D, 1, color_fmt, g_rw, g_rh);
+            r_TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filt);
+            r_TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filt);
+            r_TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            r_TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
             r_BindFramebuffer(GL_FRAMEBUFFER, r->fbo[i]);
             r_FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, r->tex[i], 0);
             r_FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, r->ds);
@@ -243,6 +270,65 @@ void glpresent_shot(const char *path)
     pthread_mutex_unlock(&g_lock);
 }
 
+static GLuint srgb_compile(GLenum type, const char *src)
+{
+    GLuint sh = D.CreateShader(type);
+    GLint ok = 0;
+    D.ShaderSource(sh, 1, &src, NULL);
+    D.CompileShader(sh);
+    D.GetShaderiv(sh, GL_COMPILE_STATUS, &ok);
+    if (!ok) { D.DeleteShader(sh); return 0; }
+    return sh;
+}
+
+static int srgb_prog_setup(GLuint *prog_out, GLuint *vao_out)
+{
+    if (!D.CreateShader || !D.ShaderSource || !D.CompileShader || !D.DeleteShader || !D.GetShaderiv ||
+        !D.GetProgramiv || !D.CreateProgram || !D.AttachShader || !D.LinkProgram || !D.UseProgram ||
+        !D.GetUniformLocation || !D.Uniform1i || !D.GenVertexArrays || !D.BindVertexArray ||
+        !D.ActiveTexture || !D.BindTexture || !D.Viewport || !D.DrawArrays) return 0;
+    static const char vs[] =
+        "#version 300 es\n"
+        "out highp vec2 uv;\n"
+        "void main() {\n"
+        "    highp vec2 p = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1));\n"
+        "    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);\n"
+        "    uv = p;\n"
+        "}\n";
+    static const char fs[] =
+        "#version 300 es\n"
+        "precision highp float;\n"
+        "uniform sampler2D t;\n"
+        "in highp vec2 uv;\n"
+        "out vec4 c;\n"
+        "void main() {\n"
+        "    vec4 s = texture(t, uv);\n"
+        "    vec3 lo = s.rgb * 12.92;\n"
+        "    vec3 hi = 1.055 * pow(max(s.rgb, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055;\n"
+        "    vec3 rgb = mix(lo, hi, step(vec3(0.0031308), s.rgb));\n"
+        "    c = vec4(rgb, s.a);\n"
+        "}\n";
+    GLuint v = srgb_compile(GL_VERTEX_SHADER, vs);
+    GLuint f = v ? srgb_compile(GL_FRAGMENT_SHADER, fs) : 0;
+    if (!f) { if (v) D.DeleteShader(v); return 0; }
+    GLuint prog = D.CreateProgram();
+    GLint ok = 0;
+    D.AttachShader(prog, v);
+    D.AttachShader(prog, f);
+    D.LinkProgram(prog);
+    D.DeleteShader(v);
+    D.DeleteShader(f);
+    D.GetProgramiv(prog, GL_LINK_STATUS, &ok);
+    if (!ok) return 0;
+    D.UseProgram(prog);
+    D.Uniform1i(D.GetUniformLocation(prog, "t"), 0);
+    GLuint vao = 0;
+    D.GenVertexArrays(1, &vao);
+    *prog_out = prog;
+    *vao_out = vao;
+    return 1;
+}
+
 static void *present_main(void *arg)
 {
     (void)arg;
@@ -256,6 +342,12 @@ static void *present_main(void *arg)
     for (int i = 0; i < SLOTS; i++) {
         D.BindFramebuffer(GL_READ_FRAMEBUFFER, fbo[i]);
         D.FramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_shown->tex[i], 0);
+    }
+    GLuint srgb_prog = 0, srgb_vao = 0;
+    int use_srgb_quad = 0;
+    if (g_srgb_encode) {
+        use_srgb_quad = srgb_prog_setup(&srgb_prog, &srgb_vao);
+        fprintf(stderr, "[present] sRGB->linear window shader: %s\n", use_srgb_quad ? "on (exact OETF)" : "FAILED (fallback blit)");
     }
     D.BindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
     static const GLenum all[3] = { GL_COLOR, GL_DEPTH, GL_STENCIL };
@@ -272,9 +364,18 @@ static void *present_main(void *arg)
         if (f) { D.WaitSync(f, 0, GL_TIMEOUT_IGNORED); D.DeleteSync(f); }
         D.BindFramebuffer(GL_READ_FRAMEBUFFER, fbo[s]);
         D.InvalidateFramebuffer(GL_DRAW_FRAMEBUFFER, 3, all);    // (the whole window is drawn: nothing of it loaded)
-        // (the same size: a plain copy, every pixel as Unity drew it)
-        D.BlitFramebuffer(0, 0, g_rw, g_rh, 0, 0, g_dw, g_dh, GL_COLOR_BUFFER_BIT,
-                          g_rw == g_dw && g_rh == g_dh ? GL_NEAREST : GL_LINEAR);
+        if (use_srgb_quad) {
+            D.Viewport(0, 0, g_dw, g_dh);
+            D.UseProgram(srgb_prog);
+            D.BindVertexArray(srgb_vao);
+            D.ActiveTexture(GL_TEXTURE0);
+            D.BindTexture(GL_TEXTURE_2D, g_shown->tex[s]);
+            D.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        } else {
+            // (the same size: a plain copy, every pixel as Unity drew it)
+            D.BlitFramebuffer(0, 0, g_rw, g_rh, 0, 0, g_dw, g_dh, GL_COLOR_BUFFER_BIT,
+                              g_rw == g_dw && g_rh == g_dh ? GL_NEAREST : GL_LINEAR);
+        }
         if (g_shot[0] && D.ReadPixels) window_shot(fbo[s]);
         GLsync rd = D.FenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
         D.Flush();
@@ -291,8 +392,11 @@ static void *present_main(void *arg)
 
 // ---- the display's calls (display_sdl.c)
 int glpresent_wanted(void) { return g_want; }
+int glpresent_wrapped(void) { return g_wrapped; }
 // UA_PRESENT_THREAD=full: the present thread also where Unity's window is the window's own size (no render size)
 int glpresent_full(void) { const char *e = getenv("UA_PRESENT_THREAD"); return g_want && e && !strcmp(e, "full"); }
+
+void glpresent_set_srgb(int fbo, int encode) { g_srgb_fbo = fbo; g_srgb_encode = encode; }
 
 void glpresent_start(int rw, int rh, int dw, int dh, const glpresent_window *w)
 {
@@ -381,12 +485,19 @@ static void *gl_driver(const char *name)
 const so_shim *glpresent_table(void *(*next)(const char *name), int sync)
 {
     memset(g_shims, 0, sizeof g_shims);
+    g_want = 0;
+    g_wrapped = 0;
     const char *e = getenv("UA_PRESENT_THREAD");
-    int thread = e && (!strcmp(e, "1") || !strcmp(e, "full"));
+    const char *se = getenv("UA_DISPLAY_SRGB");
+    int want_pt = e && (!strcmp(e, "1") || !strcmp(e, "full"));
+    int want_srgb = se && (atoi(se) > 0 || !strcasecmp(se, "fbo"));
+    int thread = want_pt || want_srgb;
     if (thread && !display_sdl_possible()) {
         // only the SDL path starts a present thread: elsewhere (the fbdev path) the wrappers would pass every call through
-        fprintf(stderr, "[present] UA_PRESENT_THREAD=%s: not on the SDL display path here: no present thread, no wrappers\n", e);
+        if (want_pt)
+            fprintf(stderr, "[present] UA_PRESENT_THREAD=%s: not on the SDL display path here: no present thread, no wrappers\n", e);
         thread = 0;
+        want_pt = 0;
     }
     if (!thread && !sync) return g_shims;
 #define N(f) do { void *p = next ? next("gl" #f) : NULL; *(void **)&r_##f = p ? p : gl_driver("gl" #f); } while (0)
@@ -398,6 +509,9 @@ const so_shim *glpresent_table(void *(*next)(const char *name), int sync)
 #define L(f) *(void **)&D.f = gl_driver("gl" #f)
     L(BindFramebuffer); L(GenFramebuffers); L(FramebufferTexture2D); L(BlitFramebuffer); L(InvalidateFramebuffer);
     L(FenceSync); L(WaitSync); L(DeleteSync); L(Flush); L(ReadPixels);
+    L(CreateShader); L(ShaderSource); L(CompileShader); L(DeleteShader); L(GetShaderiv); L(GetProgramiv);
+    L(CreateProgram); L(AttachShader); L(LinkProgram); L(UseProgram); L(GetUniformLocation); L(Uniform1i);
+    L(GenVertexArrays); L(BindVertexArray); L(ActiveTexture); L(BindTexture); L(Viewport); L(DrawArrays);
 #undef L
     if (!r_BindFramebuffer || !r_GetIntegerv || !r_GetFramebufferAttachmentParameteriv || !r_InvalidateFramebuffer || !r_DrawBuffers ||
         !r_ReadBuffer || !r_GenTextures || !r_BindTexture || !r_TexStorage2D || !r_TexParameteri || !r_GenRenderbuffers ||
@@ -416,7 +530,7 @@ const so_shim *glpresent_table(void *(*next)(const char *name), int sync)
     if (r_DiscardFramebufferEXT) g_shims[k++] = (so_shim){ "glDiscardFramebufferEXT", (void *)w_DiscardFramebufferEXT };
     g_shims[k++] = (so_shim){ "glDrawBuffers", (void *)w_DrawBuffers };
     g_shims[k++] = (so_shim){ "glReadBuffer", (void *)w_ReadBuffer };
-    g_want = thread;
+    g_want = want_pt;
     g_wrapped = 1;
     return g_shims;
 }

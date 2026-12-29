@@ -82,6 +82,9 @@ typedef struct egl_host_display {
     // the size eglQuerySurface reports for the host surface (0: the surface's own): Unity draws a
     // frame this size into the lower left of the surface, which the host scales up before the swap
     int width, height;
+    // nonzero when the host's offscreen framebuffer 0 is sRGB (GL_SRGB8_ALPHA8) even though the
+    // real EGL window surface is linear (e.g. KMSDRM GBM rejecting EGL_GL_COLORSPACE_SRGB_KHR)
+    int srgb;
 } egl_host_display;
 
 // Set before Unity's first EGL call (NULL: none, the default; Mali fbdev / UA_EGL_PBUFFER path).

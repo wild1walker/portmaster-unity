@@ -25,7 +25,10 @@
 //   UA_DISPLAY_SAMPLES=<n>  multisampled window surface (a game whose quality settings use MSAA:
 //                           Unity on Android renders MSAA into the window surface)
 //   UA_DISPLAY_SRGB=1       sRGB window surface (linear color space games; egl_glue warns when
-//                           Unity asks for one and this is off)
+//                           Unity asks for one and this is off). If the EGL driver rejects an
+//                           sRGB window surface or returns a linear one (e.g. KMSDRM GBM), falls
+//                           back to a linear window with a GL_SRGB8_ALPHA8 offscreen FB0 and an
+//                           IEC 61966-2-1 linear->sRGB present shader via glpresent.c
 //   UA_SWAP_INTERVAL=<n>    initial (and forced) swap interval; default 1, EGL's own default
 //   UA_RENDER_SIZE / UA_RENDER_SCALE / UA_RENDER_PIXELS  (as on the fbdev path, fbdev_pick_render_size) Unity is told
 //                           the smaller size; display.c's GPU scaler draws it over the whole window.
@@ -244,7 +247,9 @@ int display_sdl_open(const char *title, egl_host_display *out, int *width, int *
         if (w <= 0 || h <= 0) { w = 1280; h = 720; }
     }
     int samples = getenv("UA_DISPLAY_SAMPLES") ? atoi(getenv("UA_DISPLAY_SAMPLES")) : 0;
-    int srgb = getenv("UA_DISPLAY_SRGB") && atoi(getenv("UA_DISPLAY_SRGB")) > 0;
+    const char *se = getenv("UA_DISPLAY_SRGB");
+    int srgb_force_fbo = se && !strcasecmp(se, "fbo");
+    int srgb = srgb_force_fbo || (se && atoi(se) > 0);
     Uint32 flags = SDL_WINDOW_OPENGL | SDL_WINDOW_ALLOW_HIGHDPI | (windowed ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
 
     // what Unity's Android player asks for (32-bit display buffer, depth and stencil), then less
@@ -252,31 +257,37 @@ int display_sdl_open(const char *title, egl_host_display *out, int *width, int *
         { 3, 8, 24, 8 }, { 3, 0, 24, 8 }, { 3, 0, 16, 0 }, { 2, 8, 24, 8 }, { 2, 0, 16, 0 },
     };
     char err[256] = "";
-    unsigned t;
-    for (t = 0; t < sizeof tries / sizeof tries[0]; t++) {
-        SDL_GL_ResetAttributes();
-        SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
-        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, tries[t].major);
-        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
-        SDL_GL_SetAttribute(SDL_GL_RED_SIZE, 8);
-        SDL_GL_SetAttribute(SDL_GL_GREEN_SIZE, 8);
-        SDL_GL_SetAttribute(SDL_GL_BLUE_SIZE, 8);
-        SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, tries[t].alpha);
-        SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, tries[t].depth);
-        SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, tries[t].stencil);
-        SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
-        if (samples > 0) {
-            SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 1);
-            SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, samples);
+    unsigned t = 0;
+    for (int try_srgb = (srgb && !srgb_force_fbo) ? 1 : 0; try_srgb >= 0 && !g_ctx; try_srgb--) {
+        for (t = 0; t < sizeof tries / sizeof tries[0]; t++) {
+            SDL_GL_ResetAttributes();
+            SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+            SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, tries[t].major);
+            SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+            SDL_GL_SetAttribute(SDL_GL_RED_SIZE, 8);
+            SDL_GL_SetAttribute(SDL_GL_GREEN_SIZE, 8);
+            SDL_GL_SetAttribute(SDL_GL_BLUE_SIZE, 8);
+            SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, tries[t].alpha);
+            SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, tries[t].depth);
+            SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, tries[t].stencil);
+            SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+            if (samples > 0) {
+                SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 1);
+                SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, samples);
+            }
+            if (try_srgb) SDL_GL_SetAttribute(SDL_GL_FRAMEBUFFER_SRGB_CAPABLE, 1);
+            g_win = SDL_CreateWindow(title && *title ? title : "Unity", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, h, flags);
+            if (!g_win) { snprintf(err, sizeof err, "window: %s", SDL_GetError()); continue; }
+            g_ctx = SDL_GL_CreateContext(g_win);
+            if (g_ctx) break;
+            snprintf(err, sizeof err, "GLES %d.0 context: %s", tries[t].major, SDL_GetError());
+            SDL_DestroyWindow(g_win);
+            g_win = NULL;
         }
-        if (srgb) SDL_GL_SetAttribute(SDL_GL_FRAMEBUFFER_SRGB_CAPABLE, 1);
-        g_win = SDL_CreateWindow(title && *title ? title : "Unity", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, h, flags);
-        if (!g_win) { snprintf(err, sizeof err, "window: %s", SDL_GetError()); continue; }
-        g_ctx = SDL_GL_CreateContext(g_win);
-        if (g_ctx) break;
-        snprintf(err, sizeof err, "GLES %d.0 context: %s", tries[t].major, SDL_GetError());
-        SDL_DestroyWindow(g_win);
-        g_win = NULL;
+        if (!g_ctx && try_srgb) {
+            fprintf(stderr, "[display] SDL (%s) rejected sRGB window surface (%s); retrying linear window with sRGB offscreen FBO\n",
+                    driver ? driver : "?", err);
+        }
     }
     if (!g_ctx) {
         fprintf(stderr, "[display] SDL (%s) has no GLES window: %s\n", driver ? driver : "?", err);
@@ -383,21 +394,33 @@ int display_sdl_open(const char *title, egl_host_display *out, int *width, int *
             pw = g_rw; ph = g_rh;
         }
     }
-    if (!pw && tries[t].major >= 3 && glpresent_full()) {
-        pw = dw; ph = dh;   // UA_PRESENT_THREAD=full: at the window's size, copied 1:1
+    int srgb_emulated = srgb && cs != EGL_GL_COLORSPACE_SRGB_KHR;
+    if (!pw && tries[t].major >= 3 && (glpresent_full() || srgb_emulated)) {
+        pw = dw; ph = dh;   // UA_PRESENT_THREAD=full or emulated sRGB FBO: at the window's size
     }
-    if (pw && tries[t].major >= 3 && glpresent_wanted()) {
+    int srgb_fbo_active = 0;
+    if (pw && tries[t].major >= 3 && (glpresent_wanted() || (srgb_emulated && glpresent_wrapped()))) {
         const char *asp = getenv("UA_ASPECT");
         // (KMSDRM, where it was measured; X11 and Wayland, where display_test.sh checks it: ROCKNIX's
         // sway, a Mali Wayland driver there; the window's swaps on the present thread as they were
         // on Unity's render thread, the main thread still pumping the events)
         int pt_driver = driver && (!strcasecmp(driver, "KMSDRM") || !strcasecmp(driver, "x11") || !strcasecmp(driver, "wayland"));
         if (!(asp && *asp) && !pt_driver)
-            fprintf(stderr, "[display] UA_PRESENT_THREAD: not on SDL's %s driver: off\n", driver ? driver : "?");
+            fprintf(stderr, "[display] %s: not on SDL's %s driver: off\n",
+                    srgb_emulated && !glpresent_wanted() ? "UA_DISPLAY_SRGB fallback" : "UA_PRESENT_THREAD",
+                    driver ? driver : "?");
         if (!(asp && *asp) && pt_driver) {
             const char *ex = E.QueryString(dpy, EGL_EXTENSIONS);
             if (ex && strstr(ex, "EGL_KHR_surfaceless_context")) {
                 g_pt = 1; g_dpy = dpy; g_cfg = cfg;
+                if (srgb) {
+                    glpresent_set_srgb(1, srgb_emulated);
+                    if (srgb_emulated) {
+                        srgb_fbo_active = 1;
+                        fprintf(stderr, "[display] UA_DISPLAY_SRGB=1 on linear %s surface: GL_SRGB8_ALPHA8 offscreen FBO + sRGB present shader\n",
+                                driver ? driver : "?");
+                    }
+                }
                 glpresent_start(pw, ph, dw, dh, &g_ptw);
             } else fprintf(stderr, "[display] UA_PRESENT_THREAD: no EGL_KHR_surfaceless_context: off\n");
         }
@@ -411,6 +434,7 @@ int display_sdl_open(const char *title, egl_host_display *out, int *width, int *
     out->swap = sdl_swap;
     out->swap_interval = sdl_swap_interval;
     if (g_rw) { out->width = g_rw; out->height = g_rh; }
+    if (srgb_fbo_active) out->srgb = 1;
     *width = g_rw ? g_rw : dw;
     *height = g_rw ? g_rh : dh;
     *refresh = hz;
