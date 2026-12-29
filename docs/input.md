@@ -87,7 +87,7 @@ own assemblies. On the Android player:
 | mouse (`GetMouseButton*`, `mousePosition`, `OnMouse*`, UI pointer events) | Android mouse MotionEvents | pointer mode, `UA_POINTER=1` (below) |
 | touch (`Input.touches`) | Android touch MotionEvents | `UA_TOUCH=1` on a touchscreen or `UA_POINTER=touch` with a pad |
 | [Rewired](https://guavaman.com/projects/rewired/) | decides its platform from the desktop build's compile-time symbols, so it looks for the desktop's input APIs (Linux: libudev) and leaves the Android pad unused | `asmpatch` `rewired-android` (via `pmu android-data --asmpatch`): Rewired runs as on Android, reading pads through Unity's input. android-data always adds the `Joy<j>Axis<a>` axes it reads (`--rewired-joysticks`). Its UI input module (`RewiredStandaloneInputModule`) needs nothing: it reads Unity's mouse and touches as Unity's own module does (below) |
-| InControl | chooses device profiles at run time from the running platform: Android profiles, matched by the pad's name (below) | `UA_PAD_NAME` that one of its Android profiles knows (`asmpatch --survey` lists them), e.g. `Microsoft X-Box 360 pad` |
+| InControl | chooses device profiles at run time from `Utility.GetPlatformName()` and the pad's name (below). Linux/macOS builds read `SystemInfo.operatingSystem`; Windows builds compile `GetWindowsVersion()` and never match Android profiles without patching | `asmpatch` `incontrol-android` (Windows builds, and Bluetooth Xbox One trigger axes 6/7) + `UA_PAD_NAME` that an Android profile knows (`asmpatch --survey` lists them), e.g. `Xbox Wireless Controller` or `Microsoft X-Box 360 pad`; opt-in `incontrol-no-keyboard` if L1/R1/L2/R2/Start flicker prompts to keyboard |
 | Input System package (`Unity.InputSystem.dll`) | the engine's Android backend reports keyboards, mice and touchscreens in the package's common formats (they work as they are) and pads as Android game controllers, for which the package has layouts only in Android builds: a desktop build's copy has its own platform's (Linux: SDL) | `asmpatch` `inputsystem-android` (below): the pad is a `Gamepad`. The player setting "Active Input Handling" decides whether the legacy stack runs too |
 | soft keyboard (`TouchScreenKeyboard`, UI `InputField` / `TMP_InputField` on Android) | Unity opens its input dialog (`UnityPlayer.showSoftInput`) | nothing: ua_host's on-screen keyboard (below) |
 | Unity UI (uGUI) menus made for touch | the `EventSystem` moves and submits with the Input Manager's axes (arrows, the left stick, Submit, Cancel), but only from a selected button, and a touch game never selects one | `UA_UI_NAV=1` (below), IL2CPP players |
@@ -132,14 +132,20 @@ InControl device of every Input System `Gamepad` and reads its controls (`dpad.l
 (above) does. Older InControl (and newer with that manager left out) reads pads through Unity's
 legacy joystick input and picks a device profile for each joystick at run time: profiles name
 the platforms they apply to (`IncludePlatforms` / `SupportedPlatforms`, compared with
-`SystemInfo.operatingSystem`, which says Android on the Android player) and the joystick names
-they match (`JoystickNames` or a matcher's `NameLiteral`, and patterns). Nothing of this is
-compiled per platform, so a desktop build runs its Android profiles on the Android player
-unchanged: no patch is needed. What matters is the pad's name (`Input.GetJoystickNames()`, the
-InputDevice name ua_host reports): a name no Android profile matches makes the pad an *unknown
-controller* (raw buttons and axes, not InControl's Action1-4, bumpers, sticks), so the game's
-bindings do nothing. ua_host's pads have the standard Android layout of an Xbox pad, so a port
-sets the name of InControl's Xbox Android profile:
+`Utility.GetPlatformName()`) and the joystick names they match (`JoystickNames` or a matcher's
+`NameLiteral`, and patterns). Linux and macOS builds read `SystemInfo.operatingSystem` (which
+says Android on the Android player), so they run their Android profiles unchanged; **Windows**
+builds compile `#if UNITY_STANDALONE_WIN` into `Utility.GetPlatformName()` calling
+`GetWindowsVersion()`, which never reports Android. `asmpatch`'s default-on `incontrol-android`
+patch replaces `GetWindowsVersion()` with `UnityEngine.SystemInfo.get_operatingSystem()` (and
+remaps `XboxOneBluetoothAndroidUnityProfile`'s Left/Right Trigger from `Analog(12)`/`Analog(11)`
+to `Analog(6)`/`Analog(7)` for Unity's Android player); opt-in `incontrol-no-keyboard` disables
+`UnityKeyboardProvider` when Android's Shift/Alt/Return fallback keys for shoulder/trigger/Start
+buttons switch a game's HUD prompts to keyboard. What also matters is the pad's name
+(`Input.GetJoystickNames()`, the InputDevice name ua_host reports): a name no Android profile
+matches makes the pad an *unknown controller* (raw buttons and axes, not InControl's Action1-4,
+bumpers, sticks), so the game's bindings do nothing. ua_host's pads have the standard Android
+layout of an Xbox pad, so a port sets the name of InControl's Xbox Android profile:
 
 ```sh
 UA_PAD_NAME="Microsoft X-Box 360 pad"     # InControl's Xbox360AndroidProfile (also matches /360/)

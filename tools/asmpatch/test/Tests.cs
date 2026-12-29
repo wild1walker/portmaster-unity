@@ -34,6 +34,7 @@ static partial class TestMain
             RewiredNoKeyboardTests();
             InputSystemTests();
             InControlTests();
+            InControlPatchTests();
             InControlBindingsTests();
             SurveyTests();
             StreamingAssets();

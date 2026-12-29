@@ -44,6 +44,7 @@ abstract class Patch
     public static readonly Patch[] All =
     {
         new RewiredAndroid(), new RewiredNoKeyboard(),
+        new InControlAndroid(), new InControlNoKeyboard(),
         new InputSystemAndroid(),
         new BlasphemousPreload(),
         new StreamingAssetsPatch(), new StreamingAssetsAllPatch(), new DataPathPatch(),
