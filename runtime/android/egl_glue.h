@@ -87,6 +87,14 @@ typedef struct egl_host_display {
 // Set before Unity's first EGL call (NULL: none, the default; Mali fbdev / UA_EGL_PBUFFER path).
 void egl_glue_set_host_display(const egl_host_display *d);
 
+// For a host thread that takes Unity's context over with the host surface (glrec.c's GL thread, which makes
+// Unity's swaps), so that the window system knows which thread has its window: SDL_GL_SwapWindow does nothing
+// on a thread that did not make the window current through SDL, and without it KMSDRM never flips a page.
+// Whether the calling thread has the host surface current through make_current (0 too: no host display).
+int egl_glue_host_current(void);
+// make_current(context) on the calling thread, what this file keeps per thread with it; NULL: release. 0 on success.
+int egl_glue_host_make_current(void *context);
+
 // The size eglQuerySurface reports for the window surface (the fbdev path's GPU scaler: Unity draws
 // a frame that size in the lower left of the panel-sized surface); 0: the surface's own.
 void egl_glue_set_report_size(int width, int height);

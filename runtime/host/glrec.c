@@ -842,6 +842,20 @@ static unsigned long g_hand_seq;         // jobs handed over
 static double g_t_wait_s, g_t_glt_s;     // the render thread waiting for the GL thread; the GL thread working
 static unsigned long g_t_returns, g_t_jobs;
 static EGLBoolean (*e_MakeCurrent)(EGLDisplay, EGLSurface, EGLSurface, EGLContext);
+// Unity's context has the host display's surface (SDL's window): it changes threads through the host, whose
+// swap only shows a frame on the thread it knows to have the window (KMSDRM: else no page is ever flipped),
+// and which may have put another surface in place of this one since (KMSDRM again)
+static int g_thost;
+static void ctx_take(void)               // Unity's context, with its surfaces, current on this thread
+{
+    if (g_thost && egl_glue_host_make_current(g_ectx) == 0) return;
+    e_MakeCurrent(g_edpy, g_edraw, g_eread, g_ectx);
+}
+static void ctx_drop(EGLContext instead) // let go of here, `instead` (EGL_NO_CONTEXT: none) current without a surface
+{
+    if (g_thost) egl_glue_host_make_current(NULL);
+    e_MakeCurrent(g_edpy, EGL_NO_SURFACE, EGL_NO_SURFACE, instead);
+}
 static void replay_buf(const uint64_t *cmd, size_t from, size_t to);
 static void glrec_call(unsigned op, const uint64_t *a);
 // UA_GL_REC_DEBUG=<n>: the first <n> steps of the hand-overs logged
@@ -863,7 +877,7 @@ static void need_ctx(void)
     while (g_tjob || g_tbusy || g_tglt_ctx) pthread_cond_wait(&g_tc, &g_tm);
     g_tgive = 0;
     pthread_mutex_unlock(&g_tm);
-    e_MakeCurrent(g_edpy, g_edraw, g_eread, g_ectx);
+    ctx_take();
     glpresent_tstate_give(&g_pst);
     glspec_rethread(); glopt_rethread();
     g_ctx_here = 1;
@@ -882,7 +896,7 @@ static void hand(egl_glue_swap_fn swap, void *d, void *s)
     g_t_wait_s += now() - t0;
     if (g_ctx_here) {
         glpresent_tstate_take(&g_pst);
-        e_MakeCurrent(g_edpy, EGL_NO_SURFACE, EGL_NO_SURFACE, g_eaux);
+        ctx_drop(g_eaux);
         g_ctx_here = 0;
     }
     g_held_words += g_ncmd; g_held_blob += g_nblob;
@@ -915,7 +929,7 @@ static void *glt_main(void *u)
             double t0 = now();
             TDBG("glt: job %zu words%s (has ctx %d)", g_jncmd, g_jswap ? " + swap" : "", g_tglt_ctx);
             if (!g_tglt_ctx) {
-                e_MakeCurrent(g_edpy, g_edraw, g_eread, g_ectx);
+                ctx_take();
                 glpresent_tstate_give(&g_pst);
                 glspec_rethread(); glopt_rethread();
                 g_tglt_ctx = 1;
@@ -945,7 +959,7 @@ static void *glt_main(void *u)
         // the render thread wants the context: let it go
         TDBG("glt: giving the context back");
         glpresent_tstate_take(&g_pst);
-        e_MakeCurrent(g_edpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+        ctx_drop(EGL_NO_CONTEXT);
         g_tglt_ctx = 0;
         pthread_cond_broadcast(&g_tc);
     }
@@ -969,6 +983,7 @@ static int tstart(void)
         return -1;
     }
     g_edpy = cur_dpy(); g_ectx = cur_ctx(); g_edraw = cur_surf(EGL_DRAW); g_eread = cur_surf(EGL_READ);
+    g_thost = g_edraw != EGL_NO_SURFACE && egl_glue_host_current();   // (no surface: glpresent.c's thread has the window)
     // (Unity's view: through the layers under this one, egl_glue.c's host surface)
     EGLSurface (*u_surf)(EGLint) = g_resolve ? (EGLSurface (*)(EGLint))g_resolve("eglGetCurrentSurface") : NULL;
     EGLContext (*u_ctx)(void) = g_resolve ? (EGLContext (*)(void))g_resolve("eglGetCurrentContext") : NULL;
@@ -1276,6 +1291,19 @@ static unsigned w_eglMakeCurrent(void *d, void *dr, void *rd, void *c)
     return r_MakeCurrent(d, dr, rd, c);
 }
 
+// eglSwapInterval on the host's window: the host sets it on the thread that has the window
+static unsigned (*r_SwapInterval)(void *, int);
+static unsigned w_eglSwapInterval(void *d, int n)
+{
+    if (g_thost && !g_toff && mine()) need_ctx();
+    if (!r_SwapInterval) {
+        *(void **)&r_SwapInterval = g_resolve ? g_resolve("eglSwapInterval") : NULL;
+        if (!r_SwapInterval) { void *e = egl_open(); if (e) *(void **)&r_SwapInterval = dlsym(e, "eglSwapInterval"); }
+        if (!r_SwapInterval) return 0;
+    }
+    return r_SwapInterval(d, n);
+}
+
 // eglGetCurrentContext/Surface on the render thread while Unity's context is on the GL thread: what
 // Unity was told before (else it takes its window for gone, and draws frames it never shows)
 static EGLSurface (*r_GetCurrentSurface)(EGLint);
@@ -1417,7 +1445,7 @@ void glrec_swap(void)
     if (g_log_every > 0 && t >= g_log_next) { g_log_next = t + g_log_every; log_stats(); }
 }
 
-static so_shim g_table[OP_N + 4];
+static so_shim g_table[OP_N + 5];
 
 const so_shim *glrec_table(void *(*next)(const char *name))
 {
@@ -1471,6 +1499,7 @@ const so_shim *glrec_table(void *(*next)(const char *name))
     if (g_mode == 4) {
         g_table[k++] = (so_shim){ "eglGetCurrentContext", (void *)w_eglGetCurrentContext };
         g_table[k++] = (so_shim){ "eglGetCurrentSurface", (void *)w_eglGetCurrentSurface };
+        g_table[k++] = (so_shim){ "eglSwapInterval", (void *)w_eglSwapInterval };
         egl_glue_set_swap_offload(glrec_swap_offload);
     }
     if (g_mode == 3 && fg_init() != 0) g_mode = 2;

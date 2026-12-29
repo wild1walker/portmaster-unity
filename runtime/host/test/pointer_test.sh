@@ -2,7 +2,7 @@
 # pointer.c's and osk.c's unit tests (test_pointer.c, test_osk.c with fake_gles.c as libGLESv2.so.2), each scenario in its
 # own process, msaafix.c's (test_msaafix.c with fake_msaa_gl.c as its libGLESv2.so.2), gltrace.c's (test_gltrace.c with
 # fake_trace_gl.c), glopt.c's (test_glopt.c with fake_opt_gl.c), glpass.c's (test_glpass.c with fake_pass_gl.c),
-# glrename.c's (test_glrename.c with fake_rename_gl.c), glrec.c's (test_glrec.c with fake_rec_gl.c),
+# glrename.c's (test_glrename.c with fake_rename_gl.c), glrec.c's (test_glrec.c with fake_rec_gl.c, fake_rec_egl.c),
 # glmemo.c's (test_glmemo.c with fake_memo_gl.c), glstate.c's (test_glstate.c with fake_state_gl.c) and
 # glarena.c's (test_glarena.c with fake_arena_gl.c; test_arenascan.c: its wide index scan against the plain one), glspec.c's (test_glspec.c with fake_spec_gl.c) and glhooks.c's
 # UA_GL_PROGCACHE (test_progcache.c with fake_progcache_gl.c) and UA_GL_TEXGRAD (test_texgrad.c with gltexgrad.c and the
@@ -37,6 +37,8 @@ run='set -e
   mkdir -p $O/rec
   $CC -O2 -g -Wall -Wextra -shared -fPIC -Wl,-soname,libGLESv2.so.2 -o $O/rec/libGLESv2.so.2 test/fake_rec_gl.c
   $CC -O2 -g -Wall -Wextra -Wno-unused-parameter -o $O/test_glrec test/test_glrec.c glrec.c glrec_fg.c glmerge.c $O/rec/libGLESv2.so.2 -ldl -lpthread -lz
+  mkdir -p $O/rec/egl
+  $CC -O2 -g -Wall -Wextra -shared -fPIC -Wl,-soname,libEGL.so.1 -o $O/rec/egl/libEGL.so.1 test/fake_rec_egl.c -lpthread
   mkdir -p $O/replay
   $CC -O2 -g -Wall -Wextra -shared -fPIC -o $O/replay/libfakereplay.so test/fake_replay_gl.c
   $CC -O2 -g -Wall -Wextra -o $O/glreplay glreplay.c glreplay_hash.c glrename.c glpass.c glarena.c -ldl -lz -lpthread
@@ -98,6 +100,7 @@ docker run --rm --platform linux/arm64 -v "$PWD/..":/w -w /w/host ua-build-arm64
   for s in $PASS_TESTS; do LD_LIBRARY_PATH=\$O/pass \$O/test_glpass \$s; done
   for s in $RENAME_TESTS; do LD_LIBRARY_PATH=\$O/rename \$O/test_glrename \$s; done
   for s in $RECS; do LD_LIBRARY_PATH=\$O/rec \$O/test_glrec \$s; done
+  for s in thread threadegl; do LD_LIBRARY_PATH=\$O/rec/egl:\$O/rec \$O/test_glrec \$s; done
   $REPLAY
   for s in $MEMO; do LD_LIBRARY_PATH=\$O/memo \$O/test_glmemo \$s; done
   for s in random count off; do LD_LIBRARY_PATH=\$O/state \$O/test_glstate \$s; done
