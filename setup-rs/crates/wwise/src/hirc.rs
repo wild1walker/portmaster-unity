@@ -18,6 +18,7 @@ pub mod prop {
     pub const OUTPUT_BUS_VOLUME: u8 = 0x18;
     pub const LOOP: u8 = 0x3A;
     pub const INITIAL_DELAY: u8 = 0x3B;
+    pub const ATTENUATION_ID: u8 = 0x46;
     /// Properties whose value is an integer (the others are floats).
     pub fn is_int(id: u8) -> bool {
         matches!(id, 0x07 | 0x0F | 0x10 | 0x2D..=0x35 | 0x37..=0x39 | 0x3A | 0x46)
@@ -152,17 +153,46 @@ fn state_chunk(r: &mut Rd) -> Result<Vec<StateGroup>> {
 
 /// PositioningParams: None if the node takes its parent's positioning; else the attenuation of a
 /// 3D sound placed by the game (its emitter's position), 0 for any other (2D, or a 3D path).
-fn positioning(r: &mut Rd) -> Result<Option<u32>> {
+fn positioning(r: &mut Rd, ver: u32, props: &Props) -> Result<Option<u32>> {
     let bits = r.u8()?;
     if bits & 1 == 0 {
         return Ok(None);
     }
     let mut att = 0;
-    if (bits >> 4) & 1 != 0 {
+    if ver <= 129 {
+        if (bits >> 4) & 1 != 0 {
+            let bits3d = r.u8()?;
+            let a = r.u32()?;
+            if (bits3d >> 6) & 1 == 1 {
+                att = a; // game-defined
+            } else {
+                // an automated 3D path
+                r.u8()?; // path mode
+                r.i32()?; // transition time
+                let nv = r.u32()?;
+                let nv = r.count(nv, 16)?;
+                r.skip(nv * 16)?;
+                let ni = r.u32()?;
+                let ni = r.count(ni, 8 + 12)?;
+                r.skip(ni * 8 + ni * 12)?;
+            }
+        }
+    } else if (bits >> 1) & 1 != 0 {
         let bits3d = r.u8()?;
-        let a = r.u32()?;
-        if (bits3d >> 6) & 1 == 1 {
-            att = a; // game-defined
+        let pos_type = (bits >> 5) & 3;
+        if pos_type == 0 {
+            let enable_att = if ver <= 132 {
+                true
+            } else {
+                (bits3d >> 3) & 1 != 0
+            };
+            if enable_att {
+                att = match props.get(prop::ATTENUATION_ID) {
+                    Some(Val::I(i)) => i as u32,
+                    Some(Val::F(f)) => f.to_bits(),
+                    None => 0,
+                };
+            }
         } else {
             // an automated 3D path
             r.u8()?; // path mode
@@ -178,10 +208,13 @@ fn positioning(r: &mut Rd) -> Result<Option<u32>> {
     Ok(Some(att))
 }
 
-fn aux(r: &mut Rd) -> Result<()> {
+fn aux(r: &mut Rd, ver: u32) -> Result<()> {
     let bits = r.u8()?;
     if (bits >> 3) & 1 != 0 {
         r.skip(16)?;
+    }
+    if ver > 134 {
+        r.u32()?; // reflectionsAuxBus
     }
     Ok(())
 }
@@ -192,6 +225,17 @@ fn fx(r: &mut Rd) -> Result<()> {
     if n > 0 {
         r.u8()?; // bypass bits
         r.skip(n * 7)?; // index, fx id, share set, rendered
+    }
+    Ok(())
+}
+
+fn metadata(r: &mut Rd, has_override: bool) -> Result<()> {
+    if has_override {
+        r.u8()?; // bIsOverrideParentMetadata
+    }
+    let n = r.u8()? as usize;
+    if n > 0 {
+        r.skip(n * 6)?; // uFXIndex, fxID, bIsShareSet
     }
     Ok(())
 }
@@ -211,15 +255,18 @@ pub struct Base {
     pub att: Option<u32>,
 }
 
-fn base(r: &mut Rd) -> Result<Base> {
+fn base(r: &mut Rd, ver: u32) -> Result<Base> {
     fx(r)?;
+    if ver > 136 {
+        metadata(r, true)?;
+    }
     r.u8()?; // override attachment params
     let bus = r.u32()?;
     let parent = r.u32()?;
     r.u8()?; // priority bits
     let props = props(r, true)?;
-    let att = positioning(r)?;
-    aux(r)?;
+    let att = positioning(r, ver, &props)?;
+    aux(r, ver)?;
     // AdvSettingsParams
     let kill_newest = r.u8()? & 1 != 0;
     r.u8()?;
@@ -284,9 +331,9 @@ pub struct Rule {
 }
 
 /// MusicNodeParams (+ MusicTransNodeParams' rules when `trans`).
-fn music(r: &mut Rd, trans: bool) -> Result<(Base, Vec<u32>, Vec<Rule>)> {
+fn music(r: &mut Rd, trans: bool, ver: u32) -> Result<(Base, Vec<u32>, Vec<Rule>)> {
     r.u8()?; // flags
-    let b = base(r)?;
+    let b = base(r, ver)?;
     let ch = children(r)?;
     r.skip(8 + 8 + 4 + 1 + 1)?; // meter
     r.u8()?;
@@ -306,7 +353,7 @@ fn music(r: &mut Rd, trans: bool) -> Result<(Base, Vec<u32>, Vec<Rule>)> {
             let sync = r.u32()?;
             r.skip(5)?; // cue filter, play post-exit
             let fade_in = r.i32()?;
-            r.skip(20)?; // curve, offset, cue filter, jump to, entry type, pre-entry, match cue name
+            r.skip(if ver > 132 { 22 } else { 20 })?; // curve, offset, cue filter, jump to, [jump to type], entry type, pre-entry, match cue name
             let mut segment = 0;
             if r.u8()? != 0 {
                 segment = r.u32()?;
@@ -549,13 +596,16 @@ pub mod ty {
     pub const AUX_BUS: u8 = 18;
 }
 
-/// AttenuationInitialValues: a cone, the curve each of the 7 uses takes (dry volume, wet game,
-/// wet user, low pass, high pass, spread, focus; -1 none), the curves, RTPCs on them.
-fn attenuation(r: &mut Rd) -> Result<Obj> {
+/// AttenuationInitialValues: a cone, the curve each use takes (dry volume first, -1 none),
+/// the curves, RTPCs on them.
+fn attenuation(r: &mut Rd, ver: u32) -> Result<Obj> {
+    if ver > 136 {
+        r.u8()?; // bIsHeightSpreadEnabled
+    }
     if r.u8()? & 1 != 0 {
         r.skip(5 * 4)?; // cone: inside and outside angles, outside volume, low and high pass
     }
-    let uses = r.take(7)?.to_vec();
+    let uses = r.take(if ver <= 141 { 7 } else { 19 })?.to_vec();
     let n = r.u8()?;
     let mut curves = Vec::new();
     for _ in 0..n {
@@ -576,7 +626,7 @@ fn attenuation(r: &mut Rd) -> Result<Obj> {
     Ok(Obj::Attenuation { volume })
 }
 
-fn action(r: &mut Rd) -> Result<Obj> {
+fn action(r: &mut Rd, ver: u32) -> Result<Obj> {
     let ty = r.u16()?;
     let target = r.u32()?;
     let is_bus = r.u8()? & 1 != 0;
@@ -596,6 +646,9 @@ fn action(r: &mut Rd) -> Result<Obj> {
         0x04 => {
             p.curve = r.u8()? & 0x1f;
             p.bank = r.u32()?;
+            if ver >= 144 {
+                r.u32()?; // bankType
+            }
         }
         0x08..=0x0F | 0x20 | 0x30 => {
             p.curve = r.u8()? & 0x1f;
@@ -629,14 +682,14 @@ fn action(r: &mut Rd) -> Result<Obj> {
     })
 }
 
-fn bus(r: &mut Rd) -> Result<Obj> {
+fn bus(r: &mut Rd, ver: u32) -> Result<Obj> {
     let parent = r.u32()?;
     if parent == 0 {
         r.u32()?; // audio device share set
     }
     let props = props(r, false)?;
-    positioning(r)?;
-    aux(r)?;
+    positioning(r, ver, &props)?;
+    aux(r, ver)?;
     r.skip(1 + 2 + 4 + 1)?; // bits, max instances, channel config, HDR bits
     r.skip(8)?; // recovery time, max duck volume
     let nd = r.u32()?;
@@ -649,6 +702,9 @@ fn bus(r: &mut Rd) -> Result<Obj> {
     }
     r.skip(5)?; // fx 0, share set
     r.u8()?; // override attachment params
+    if ver > 136 {
+        metadata(r, false)?;
+    }
     let rtpcs = rtpcs(r)?;
     let states = state_chunk(r)?;
     Ok(Obj::Bus {
@@ -659,7 +715,7 @@ fn bus(r: &mut Rd) -> Result<Obj> {
     })
 }
 
-fn track(r: &mut Rd) -> Result<Obj> {
+fn track(r: &mut Rd, ver: u32) -> Result<Obj> {
     r.u8()?; // flags
     let ns = r.u32()?;
     let mut sources = Vec::new();
@@ -670,9 +726,13 @@ fn track(r: &mut Rd) -> Result<Obj> {
     let mut clips = Vec::new();
     let mut subtracks = 0;
     if np > 0 {
-        for _ in 0..r.count(np, 40)? {
+        let clip_sz = if ver > 132 { 44 } else { 40 };
+        for _ in 0..r.count(np, clip_sz)? {
             let sub = r.u32()?;
             let media = r.u32()?;
+            if ver > 132 {
+                r.u32()?; // eventID
+            }
             clips.push(Clip {
                 sub,
                 media,
@@ -690,7 +750,7 @@ fn track(r: &mut Rd) -> Result<Obj> {
         let n = r.u32()?;
         points(r, n)?;
     }
-    let base = base(r)?;
+    let base = base(r, ver)?;
     let kind = r.u8()?;
     let mut switch = None;
     if kind == 3 {
@@ -719,7 +779,7 @@ fn track(r: &mut Rd) -> Result<Obj> {
 }
 
 /// One object's body (after its type, size and id).
-pub fn parse(t: u8, body: &[u8]) -> Result<Obj> {
+pub fn parse(t: u8, body: &[u8], ver: u32) -> Result<Obj> {
     let r = &mut Rd::new(body);
     let o = match t {
         ty::STATE => {
@@ -738,16 +798,16 @@ pub fn parse(t: u8, body: &[u8]) -> Result<Obj> {
             let src = source(r)?;
             Obj::Sound {
                 src,
-                base: base(r)?,
+                base: base(r, ver)?,
             }
         }
-        ty::ACTION => action(r)?,
+        ty::ACTION => action(r, ver)?,
         ty::EVENT => {
             let n = r.var()?;
             Obj::Event { actions: r.ids(n)? }
         }
         ty::RANSEQ => {
-            let base = base(r)?;
+            let base = base(r, ver)?;
             let loop_count = r.u16()?;
             r.skip(4)?;
             let trans_time = r.f32()?;
@@ -777,7 +837,7 @@ pub fn parse(t: u8, body: &[u8]) -> Result<Obj> {
             }
         }
         ty::SWITCH => {
-            let base = base(r)?;
+            let base = base(r, ver)?;
             let state = r.u8()? == 1;
             let group = r.u32()?;
             let default = r.u32()?;
@@ -804,14 +864,14 @@ pub fn parse(t: u8, body: &[u8]) -> Result<Obj> {
             }
         }
         ty::MIXER => {
-            let base = base(r)?;
+            let base = base(r, ver)?;
             Obj::Mixer {
                 base,
                 children: children(r)?,
             }
         }
         ty::LAYER => {
-            let base = base(r)?;
+            let base = base(r, ver)?;
             let children = children(r)?;
             let n = r.u32()?;
             for _ in 0..r.count(n, 15)? {
@@ -829,18 +889,22 @@ pub fn parse(t: u8, body: &[u8]) -> Result<Obj> {
             r.u8()?; // continuous validation
             Obj::Layer { base, children }
         }
-        ty::BUS | ty::AUX_BUS => bus(r)?,
-        ty::ATTENUATION => attenuation(r)?,
+        ty::BUS | ty::AUX_BUS => bus(r, ver)?,
+        ty::ATTENUATION => attenuation(r, ver)?,
         ty::SEGMENT => {
-            let (base, children, _) = music(r, false)?;
+            let (base, children, _) = music(r, false, ver)?;
             let duration = r.f64()?;
             let n = r.u32()?;
             let mut markers = Vec::new();
-            for _ in 0..r.count(n, 16)? {
+            for _ in 0..r.count(n, 13)? {
                 let id = r.u32()?;
                 let pos = r.f64()?;
-                let ns = r.u32()? as usize;
-                r.skip(ns)?;
+                if ver <= 136 {
+                    let ns = r.u32()? as usize;
+                    r.skip(ns)?;
+                } else {
+                    r.stz()?;
+                }
                 markers.push((id, pos));
             }
             Obj::Segment {
@@ -850,9 +914,9 @@ pub fn parse(t: u8, body: &[u8]) -> Result<Obj> {
                 markers,
             }
         }
-        ty::TRACK => track(r)?,
+        ty::TRACK => track(r, ver)?,
         ty::MUSIC_SWITCH => {
-            let (base, children, rules) = music(r, true)?;
+            let (base, children, rules) = music(r, true, ver)?;
             let cont = r.u8()? != 0;
             let depth = r.u32()?;
             let d = r.count(depth, 5)?;
@@ -872,7 +936,7 @@ pub fn parse(t: u8, body: &[u8]) -> Result<Obj> {
             }
         }
         ty::PLAYLIST => {
-            let (base, children, rules) = music(r, true)?;
+            let (base, children, rules) = music(r, true, ver)?;
             let n = r.u32()?;
             let items = if n > 0 { Some(item(r, 0)?) } else { None };
             Obj::Playlist {
@@ -891,7 +955,10 @@ pub fn parse(t: u8, body: &[u8]) -> Result<Obj> {
 }
 
 /// The objects of a HIRC chunk: (type, id, object or the error reading it).
-pub fn objects(hirc: &[u8]) -> Result<Vec<(u8, u32, Result<Obj>)>> {
+pub fn objects(hirc: &[u8], ver: u32) -> Result<Vec<(u8, u32, Result<Obj>)>> {
+    if hirc.is_empty() {
+        return Ok(Vec::new());
+    }
     let r = &mut Rd::new(hirc);
     let n = r.u32()?;
     let mut v = Vec::new();
@@ -903,7 +970,7 @@ pub fn objects(hirc: &[u8]) -> Result<Vec<(u8, u32, Result<Obj>)>> {
             return Err("an object smaller than its id".into());
         }
         let id = u32::from_le_bytes(body[..4].try_into().unwrap());
-        v.push((t, id, parse(t, &body[4..])));
+        v.push((t, id, parse(t, &body[4..], ver)));
     }
     Ok(v)
 }

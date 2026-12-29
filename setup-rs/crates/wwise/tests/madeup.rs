@@ -1047,3 +1047,205 @@ fn vorbis_codebooks_from_the_games_library() {
     );
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// Synthetic Wwise 2019.1+ Platinum ADPCM (`0x8311`) WEM: `ch` channels, `fs` bytes per channel
+/// per block (`fs >= 6`), `blocks` full blocks, plus optional short tail (`tail_fs` >= 5).
+fn wem_ptadpcm(ch: u16, fs: usize, blocks: usize, tail_fs: Option<usize>) -> Vec<u8> {
+    let ba = (fs as u16) * ch;
+    let mut f = B::default();
+    f.u16(0x8311)
+        .u16(ch)
+        .u32(48000)
+        .u32(0)
+        .u16(ba)
+        .u16(4)
+        .u16(0);
+    let mut d = B::default();
+    let push_block = |d: &mut B, fsz: usize| {
+        for c in 0..ch as usize {
+            // h2 = 100, h1 = 100, idx = 0, nibbles = 0x77 (step 0, next idx 0) => constant 100
+            let v: i16 = 100 + (c as i16) * 50;
+            d.u16(v as u16).u16(v as u16).u8(0);
+            for _ in 5..fsz {
+                d.u8(0x77);
+            }
+        }
+    };
+    for _ in 0..blocks {
+        push_block(&mut d, fs);
+    }
+    if let Some(tfs) = tail_fs {
+        push_block(&mut d, tfs);
+    }
+    riff(&f.0, &d.0, None)
+}
+
+#[test]
+fn v135_and_v145_banks_and_media_dir() {
+    // Wwise 2019.2 (v135): positioning via ATTENUATION_ID (0x46), aux reflectionsAuxBus,
+    // Track clip eventID, RTPC 0x2B (BusVolume)
+    {
+        let d = tmp("v135");
+        let mut h = Vec::new();
+        // Attenuation (v135: 7 curve uses, no bIsHeightSpreadEnabled)
+        let mut att = B::default();
+        att.u8(0).bytes(&[0, 255, 255, 255, 255, 255, 255]).u8(1);
+        att.u8(2).u16(2).f32(0.0).f32(1.0).u32(4).f32(50.0).f32(0.0).u32(4);
+        att.u16(0);
+        obj(&mut h, 14, 900, att);
+        // Sound referencing ATTENUATION_ID=900 and RTPC 0x2B (BusVolume)
+        let mut snd = B::default();
+        snd.u32(0x00040001).u8(0).u32(2001).u32(100).u8(0); // source (non-streamed, loose in Media/)
+        snd.u8(0).u8(0).u8(0).u32(0).u32(0).u8(0); // fx, override, bus, parent, prio
+        snd.u8(1).u8(0x46).u32(900); // props: ATTENUATION_ID = 900
+        snd.u8(0); // ranged props
+        snd.u8(0x03).u8(0x08); // positioning: override + 3D + pos_type=0 + enable_att (bit 3)
+        snd.u8(0).u32(0); // aux + reflectionsAuxBus (v135+)
+        snd.u8(0).u8(0).u16(0).u8(0).u8(0); // adv
+        snd.u8(0).u8(0); // state props, states
+        snd.u16(1).u32(700).u8(0).u8(0x2B).u8(0).u32(1).u8(2).u16(2);
+        snd.f32(0.0).f32(0.0).u32(4).f32(1.0).f32(-1.0).u32(4);
+        obj(&mut h, 2, 200, snd);
+        // Music track with v133+ eventID per clip
+        let mut trk = B::default();
+        trk.u8(0).u32(1);
+        trk.u32(0x00040001).u8(0).u32(2001).u32(100).u8(0);
+        trk.u32(1).u32(0).u32(2001).u32(0); // sub, media, eventID (v133+)
+        trk.f64(0.0).f64(0.0).f64(0.0).f64(500.0);
+        trk.u32(1).u32(0); // subtracks, no clip automation
+        trk.u8(0).u8(0).u8(0).u32(0).u32(0).u8(0); // base: fx, override, bus, parent, prio
+        trk.u8(0).u8(0).u8(0).u8(0).u32(0); // props, ranged, pos, aux + reflectionsAuxBus
+        trk.u8(0).u8(0).u16(0).u8(0).u8(0).u8(0).u8(0).u16(0); // adv, states, rtpcs
+        trk.u8(0).u32(0); // normal track, look-ahead
+        obj(&mut h, 11, 210, trk);
+        std::fs::create_dir_all(d.join("banks/Media")).unwrap();
+        std::fs::write(d.join("banks/Media/2001.wem"), wem_pcm(1, 128)).unwrap();
+        bank(&d.join("banks/SFX.bnk"), 135, 111, &[], &h, None);
+        let o = wwise::Opts {
+            check: true,
+            ..Default::default()
+        };
+        let s = wwise::run(&d.join("banks"), &d.join("out"), &o, &mut |_| {}).unwrap();
+        assert!(s.problems.is_empty(), "{:?}", s.problems);
+        let j: Value = serde_json::from_str(&std::fs::read_to_string(d.join("out/SFX.uaww.json")).unwrap()).unwrap();
+        assert_eq!(j["bank"]["bank_version"], 135);
+        assert_eq!(j["bank"]["wwise"], "2019.2");
+        assert_eq!(j["nodes"]["200"]["att"], "900");
+        assert_eq!(j["rtpc"]["700"][0]["prop"], "volume");
+        assert!(j["media"]["2001"].is_object());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // Wwise 2022.1 (v145): STMG uFilterBehavior, metadata chunks, Attenuation 19 slots,
+    // Action bankType, Segment NUL-terminated marker string, Media/*.wem deduplicated via Init
+    {
+        let d = tmp("v145");
+        let mut ih = Vec::new();
+        let mut b = B::default();
+        b.u32(0).u32(0); // master bus
+        b.u8(0).u8(0).u8(0).u32(0); // props, pos, aux + reflectionsAuxBus
+        b.u8(0).u16(0).u32(0).u8(0).u32(0).f32(0.0).u32(0);
+        b.u8(0).u32(0).u8(0).u8(0); // fx, fx0, share set, override attachment
+        b.u8(0); // metadata count (v137+, has_override=false on Bus)
+        b.u16(0).u8(0).u8(0); // rtpc, states
+        obj(&mut ih, 8, MASTER, b);
+        let mut stmg = B::default();
+        stmg.u16(0).f32(-80.0).u16(64).u16(16).u32(0).u32(0).u32(0).u32(0);
+        bank(&d.join("banks/Init.bnk"), 145, 1, &[], &ih, Some(stmg.0));
+
+        let mut sh = Vec::new();
+        // Attenuation (v145: bIsHeightSpreadEnabled + 19 use slots)
+        let mut att = B::default();
+        att.u8(0).u8(0).bytes(&[0, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255]).u8(1);
+        att.u8(2).u16(2).f32(0.0).f32(1.0).u32(4).f32(20.0).f32(0.0).u32(4);
+        att.u16(0);
+        obj(&mut sh, 14, 901, att);
+        // Play Action (v145: trailing u32 bankType)
+        let mut act = B::default();
+        act.u16(0x0403).u32(300).u8(0).u8(0).u8(0).u8(4).u32(2).u32(0);
+        obj(&mut sh, 3, 301, act);
+        // Event
+        let mut ev = B::default();
+        ev.u8(1).u32(301);
+        obj(&mut sh, 4, 302, ev);
+        // Sound referencing Media/3001.wem (v145: metadata chunk after fx)
+        let mut snd = B::default();
+        snd.u32(0x00040001).u8(1).u32(3001).u32(100).u8(0); // streamed
+        snd.u8(0).u8(0).u8(0).u8(0).u8(0).u32(MASTER).u32(0).u8(0); // fx, metadata(override+0), override_att, bus, parent, prio
+        snd.u8(0).u8(0).u8(0).u8(0).u32(0); // props, ranged, pos, aux + reflectionsAuxBus
+        snd.u8(0).u8(0).u16(0).u8(0).u8(0).u8(0).u8(0).u16(0);
+        obj(&mut sh, 2, 300, snd);
+        // Segment with NUL-terminated marker string (v137+)
+        let mut seg = B::default();
+        seg.u8(0); // music flags
+        seg.u8(0).u8(0).u8(0).u8(0).u8(0).u32(MASTER).u32(0).u8(0); // fx, metadata, override_att, bus, parent, prio
+        seg.u8(0).u8(0).u8(0).u8(0).u32(0);
+        seg.u8(0).u8(0).u16(0).u8(0).u8(0).u8(0).u8(0).u16(0);
+        seg.u32(0).f64(500.0).f64(0.0).f32(120.0).u8(4).u8(4).u8(0).u32(0); // children, meter, stingers
+        seg.f64(4000.0).u32(1).u32(43573010).f64(250.0).bytes(b"Entry\0");
+        obj(&mut sh, 10, 310, seg);
+
+        std::fs::create_dir_all(d.join("banks/Media")).unwrap();
+        std::fs::write(d.join("banks/Media/3001.wem"), wem_pcm(2, 64)).unwrap();
+        bank(&d.join("banks/SFX.bnk"), 145, 2, &[], &sh, None);
+
+        let o = wwise::Opts {
+            check: true,
+            ..Default::default()
+        };
+        let s = wwise::run(&d.join("banks"), &d.join("out"), &o, &mut |_| {}).unwrap();
+        assert!(s.problems.is_empty(), "{:?}", s.problems);
+        let init_j: Value = serde_json::from_str(&std::fs::read_to_string(d.join("out/Init.uaww.json")).unwrap()).unwrap();
+        let sfx_j: Value = serde_json::from_str(&std::fs::read_to_string(d.join("out/SFX.uaww.json")).unwrap()).unwrap();
+        assert_eq!(sfx_j["bank"]["bank_version"], 145);
+        assert_eq!(sfx_j["bank"]["wwise"], "2022.1");
+        assert_eq!(sfx_j["nodes"]["310"]["entry_ms"], 250.0);
+        // Shared Media/3001.wem packed once into Init, not duplicated in SFX
+        assert!(init_j["media"]["3001"].is_object());
+        assert!(sfx_j["media"].get("3001").is_none());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+#[test]
+fn platinum_adpcm_0x8311_decodes_to_pcm() {
+    let d = tmp("ptadpcm");
+    let mono = wem_ptadpcm(1, 13, 2, Some(7)); // 2 * (2 + 8*2) + (2 + 2*2) = 42 samples
+    let stereo = wem_ptadpcm(2, 9, 3, None);   // 3 * (2 + 4*2) = 30 samples per channel
+    let mut h = Vec::new();
+    for (nid, mid) in [(400u32, 4001u32), (401, 4002)] {
+        let mut snd = B::default();
+        snd.u32(0x00040001).u8(0).u32(mid).u32(100).u8(0);
+        base(&mut snd, 0, 0, &[], None, None);
+        obj(&mut h, 2, nid, snd);
+    }
+    bank(
+        &d.join("banks/PT.bnk"),
+        128,
+        55,
+        &[(4001, mono), (4002, stereo)],
+        &h,
+        None,
+    );
+    let o = wwise::Opts {
+        check: true,
+        ..Default::default()
+    };
+    let s = wwise::run(&d.join("banks"), &d.join("out"), &o, &mut |_| {}).unwrap();
+    assert!(s.problems.is_empty(), "{:?}", s.problems);
+    let j: Value = serde_json::from_str(&std::fs::read_to_string(d.join("out/PT.uaww.json")).unwrap()).unwrap();
+    assert_eq!(j["media"]["4001"]["codec"], "pcm");
+    assert_eq!(j["media"]["4001"]["samples"], 42);
+    assert_eq!(j["media"]["4001"]["len"], 42 * 2);
+    assert_eq!(j["media"]["4002"]["codec"], "pcm");
+    assert_eq!(j["media"]["4002"]["samples"], 30);
+    assert_eq!(j["media"]["4002"]["len"], 30 * 4);
+    let pak = std::fs::read(d.join("out/PT.uaww.pak")).unwrap();
+    let off = j["media"]["4002"]["off"].as_u64().unwrap() as usize;
+    let first_l = i16::from_le_bytes([pak[off], pak[off + 1]]);
+    let first_r = i16::from_le_bytes([pak[off + 2], pak[off + 3]]);
+    let last_l = i16::from_le_bytes([pak[off + 29 * 4], pak[off + 29 * 4 + 1]]);
+    let last_r = i16::from_le_bytes([pak[off + 29 * 4 + 2], pak[off + 29 * 4 + 3]]);
+    assert_eq!((first_l, first_r, last_l, last_r), (100, 150, 100, 150));
+    let _ = std::fs::remove_dir_all(&d);
+}
