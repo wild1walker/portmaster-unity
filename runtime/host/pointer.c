@@ -92,7 +92,10 @@ static float stick[MAX_SLOTS][2], hat[MAX_SLOTS][2], scroll_y[MAX_SLOTS];
 static int held;                            // mouse buttons held (UP_BUTTON_*)
 static int pressed[8];                      // P.buttons[i] held
 static int touching;
-static double t_last, t_moved, t_sent, hat_held, t_scroll;
+static int touch_down, touch_release_pending; // touchscreen routed through mouse mode (EV_MOUSE)
+static long long touch_tid, touch_fid;
+static unsigned long cur_frames, touch_down_frame;
+static double t_last, t_moved, t_sent, hat_held, t_scroll, t_touch;
 static int sent_x = -1, sent_y = -1;
 
 static double now_s(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
@@ -329,11 +332,19 @@ static void set_buttons(int now_held)
     sent_x = (int)x; sent_y = (int)y;
 }
 
+static int recompute_buttons(void)
+{
+    int h = touch_down ? UP_BUTTON_PRIMARY : 0;
+    for (int j = 0; j < P.nbuttons; j++) if (pressed[j]) h |= P.buttons[j].button;
+    return h;
+}
+
 static void set_on(int on)
 {
     if (on == P.on) return;
     if (!on)
     {
+        touch_down = touch_release_pending = 0;
         set_buttons(0);                         // what is held is let go, and the mouse leaves
         memset(pressed, 0, sizeof pressed);
         if (P.events == EV_MOUSE) up_inject_mouse(P.mouse_dev, UP_ACTION_HOVER_EXIT, 0, (float)lround(px), (float)lround(py), 0, 0);
@@ -408,11 +419,11 @@ int pointer_key(int keycode, int down)
     for (int i = 0; i < P.nbuttons; i++)
         if (P.buttons[i].key == keycode)
         {
-            int h = 0;
+            double t = now_s();
+            if (touch_down && t - t_touch >= 0.35) touch_down = touch_release_pending = 0;
             pressed[i] = down;
-            for (int j = 0; j < P.nbuttons; j++) if (pressed[j]) h |= P.buttons[j].button;
-            set_buttons(h);
-            t_moved = now_s();
+            set_buttons(recompute_buttons());
+            t_moved = t;
             return 1;
         }
     return 0;
@@ -467,6 +478,55 @@ void pointer_warp(double x, double y, int fraction)
     if (P.on) send_move();
 }
 
+// Route touchscreen events through SOURCE_MOUSE while mouse pointer mode is active.
+// Mixing raw SOURCE_TOUCHSCREEN and SOURCE_MOUSE in Unity (especially Unity 6000.0 with
+// Input.simulateMouseWithTouches) causes any active or stuck touch contact to override
+// Input.mousePosition and completely ignore stick/dpad mouse events.
+int pointer_touch(int ev, long long tid, long long fid, float nx, float ny)
+{
+    if (!pointer_enabled() || P.events != EV_MOUSE) return 0;
+    double t = now_s();
+    if (nx < 0.f) nx = 0.f; else if (nx > 1.f) nx = 1.f;
+    if (ny < 0.f) ny = 0.f; else if (ny > 1.f) ny = 1.f;
+    double x = nx * (P.width - 1), y = ny * (P.height - 1);
+    if (ev == 1)
+    {
+        if (touch_down && !touch_release_pending && t - t_touch < 0.35) return 1;
+        if (touch_down) { touch_down = touch_release_pending = 0; set_buttons(recompute_buttons()); }
+        touch_tid = tid; touch_fid = fid;
+        px = x; py = y; draw_x = (int)lround(px); draw_y = (int)lround(py);
+        t_moved = t_touch = t;
+        touch_down_frame = cur_frames;
+        touch_release_pending = 0;
+        send_move();
+        touch_down = 1;
+        set_buttons(recompute_buttons());
+        return 1;
+    }
+    if (!touch_down || tid != touch_tid || fid != touch_fid) return 1;
+    if (ev == 0)
+    {
+        if (touch_release_pending) return 1;
+        px = x; py = y; draw_x = (int)lround(px); draw_y = (int)lround(py);
+        t_moved = t_touch = t;
+        if (t - t_sent >= 0.016) { t_sent = t; send_move(); }
+        return 1;
+    }
+    px = x; py = y; draw_x = (int)lround(px); draw_y = (int)lround(py);
+    t_moved = t;
+    send_move();
+    if (cur_frames <= touch_down_frame) touch_release_pending = 1;
+    else { touch_down = touch_release_pending = 0; set_buttons(recompute_buttons()); }
+    return 1;
+}
+
+void pointer_touch_cancel(void)
+{
+    if (!touch_down && !touch_release_pending) return;
+    touch_down = touch_release_pending = 0;
+    if (pointer_enabled() && P.events == EV_MOUSE) set_buttons(recompute_buttons());
+}
+
 void pointer_start(void)
 {
     if (!pointer_enabled()) return;
@@ -490,6 +550,7 @@ void pointer_start(void)
 void pointer_frames(unsigned long presented)
 {
     static int resent;
+    cur_frames = presented;
     if (resent || presented < RESEND_FRAME || !pointer_enabled() || P.events != EV_MOUSE) return;
     resent = 1;
     int x = (int)lround(px), y = (int)lround(py);
@@ -529,8 +590,18 @@ void pointer_tick(void)
         dx += hx * s * dt; dy += hy * s * dt;
     }
     else hat_held = 0;
+    if (touch_release_pending && (cur_frames > touch_down_frame || t - t_touch >= 0.05))
+    {
+        touch_down = touch_release_pending = 0;
+        set_buttons(recompute_buttons());
+    }
     if (dx || dy)
     {
+        if (touch_down && t - t_touch >= 0.35)
+        {
+            touch_down = touch_release_pending = 0;
+            set_buttons(recompute_buttons());
+        }
         px += dx; py += dy;
         if (px < 0) px = 0;
         if (py < 0) py = 0;

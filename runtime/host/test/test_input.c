@@ -42,6 +42,8 @@ void pointer_axes(int s, float *v) { (void)s; (void)v; }
 void pointer_pad(int s, int l) { (void)s; (void)l; }
 int pointer_axes_changed(void) { return 0; }
 void pointer_warp(double x, double y, int f) { (void)x; (void)y; (void)f; }
+int pointer_touch(int ev, long long tid, long long fid, float nx, float ny) { (void)ev; (void)tid; (void)fid; (void)nx; (void)ny; return 0; }
+void pointer_touch_cancel(void) {}
 void pointer_tick(void) {}
 int up_add_input_device(const struct up_input_device *d) { (void)d; return 1; }
 void up_remove_input_device(int id) { (void)id; }

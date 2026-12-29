@@ -647,6 +647,8 @@ void up_input_register(void)
        the history is empty, so historical values are the current ones (as getHistoricalX) */
     MU(ME, "getPressure", "()F", m_axis0, 2);
     MU(ME, "getOrientation", "()F", m_axis0, 8);
+    MU(ME, "getTouchMajor", "()F", m_axis0, 6);
+    MU(ME, "getTouchMinor", "()F", m_axis0, 7);
     MU(ME, "getTouchMajor", "(I)F", m_axisp, 6);
     MU(ME, "getTouchMinor", "(I)F", m_axisp, 7);
     MU(ME, "getHistoricalPressure", "(II)F", m_axisp, 2);

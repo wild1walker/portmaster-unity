@@ -384,6 +384,33 @@ static void toggle(void)
     CHECK(pad[0] == 0 && pad[5] == 0);
 }
 
+// Touchscreen routed through mouse pointer mode (UA_POINTER=mouse + UA_TOUCH=1)
+static void touchmouse(void)
+{
+    setenv("UA_POINTER", "mouse", 1);
+    int id = 1;
+    CHECK(pointer_init(640, 480, &id) == 1);
+    pointer_start();
+    pointer_frames(5);
+    nev = 0;
+    // Tap down and up on the same frame: primary button stays held until the next frame
+    CHECK(pointer_touch(1, 1, 7, 0.5f, 0.25f) == 1);
+    CHECK(last('m') && last('m')->action == UP_ACTION_DOWN && last('m')->a == UP_BUTTON_PRIMARY);
+    CHECK(fabsf(last('m')->x - 320.0f) <= 1.0f && fabsf(last('m')->y - 120.0f) <= 1.0f);
+    CHECK(pointer_touch(2, 1, 7, 0.5f, 0.25f) == 1);
+    CHECK(last('m')->a == UP_BUTTON_PRIMARY);               // still held on same frame
+    int n0 = nev;
+    pointer_frames(6);
+    pointer_tick();
+    CHECK(nev > n0 && evs[n0].action == UP_ACTION_UP && evs[n0].a == 0 && last('m')->action == UP_ACTION_HOVER_ENTER);
+    // Active touch cancelled (focus lost / OSK) releases primary button
+    CHECK(pointer_touch(1, 1, 8, 0.25f, 0.5f) == 1);
+    CHECK(last('m')->action == UP_ACTION_DOWN && last('m')->a == UP_BUTTON_PRIMARY);
+    n0 = nev;
+    pointer_touch_cancel();
+    CHECK(nev > n0 && evs[n0].action == UP_ACTION_UP && evs[n0].a == 0 && last('m')->action == UP_ACTION_HOVER_ENTER);
+}
+
 
 int main(int argc, char **argv)
 {
@@ -391,6 +418,7 @@ int main(int argc, char **argv)
     if (!strcmp(s, "off")) off();
     else if (!strcmp(s, "mouse")) mouse();
     else if (!strcmp(s, "touch")) touch();
+    else if (!strcmp(s, "touchmouse")) touchmouse();
     else if (!strcmp(s, "keymap")) keymap();
     else if (!strcmp(s, "keymapstick")) keymapstick();
     else if (!strcmp(s, "swap")) swap();
@@ -398,7 +426,7 @@ int main(int argc, char **argv)
     else if (!strcmp(s, "dstickauto")) dstickauto();
     else if (!strcmp(s, "toggle")) toggle();
     else if (!strcmp(s, "es2")) es2();
-    else { fprintf(stderr, "usage: test_pointer off|mouse|touch|keymap|keymapstick|swap|dstick|dstickauto|toggle|es2\n"); return 2; }
+    else { fprintf(stderr, "usage: test_pointer off|mouse|touch|touchmouse|keymap|keymapstick|swap|dstick|dstickauto|toggle|es2\n"); return 2; }
     printf("%s %s: %d failure(s)\n", failures ? "FAILED" : "PASSED", s, failures);
     return failures != 0;
 }
