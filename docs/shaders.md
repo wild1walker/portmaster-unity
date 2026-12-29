@@ -603,6 +603,16 @@ out-of-range cascade depths by `1 - sum`. On OpenGL ES 3.00 (standard non-revers
 break directional, point and screen-space shadows; `gl_reversed_z` rewrites the four patterns to
 their OpenGL forms (`[0, 1]` bias clamp, `max(-w, z)` pancaking, uninverted depth and cascade Z).
 
+**URP Forward+ and mobile light array limits** are adapted on the Direct3D 11 route too
+(`dxbc.gl_urp_forward_plus`, logged as `urp-fp-ubo`, `urp-mobile-lights` and `scale-bias-rt-y`):
+`URP_ZBins[1024]` and `urp_Tiles[4096]` are wrapped into GLES3 uniform blocks
+(`URP_ZBinBuffer` and `urp_TileBuffer` sized to 1,024 `vec4`s / 16 KB, matching
+`CommandBuffer.SetGlobalConstantBuffer` and GLES3's `maxTileWords`), desktop URP additional-light
+and reflection-probe arrays (`256 -> 32`, `64 -> 32`, `448 -> 224`) are sized to URP's mobile
+limits so fragment stages stay within Mali's 4,096 uniform components (as `urp_mobile_lights` does
+on the Metal route), and baked D3D11 `1.0 - (y * _ScaleBiasRt.x + _ScaleBiasRt.y)` flips in
+fragment stages are undone for OpenGL's bottom-up `gl_FragCoord.y`.
+
 ### GL binding info (Unity 2019.1+)
 
 From 2019.1 Unity's GL programs (GLCore and GLES3 alike) carry binding info of their own, which

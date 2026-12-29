@@ -1322,7 +1322,134 @@ pub fn translate_program(
         vs_glsl = unity_uniform_order(&vs_glsl, stages[0].2, &stages[0].0);
         ps_glsl = unity_uniform_order(&ps_glsl, stages[1].2, &stages[1].0);
     }
+    let (vs_fp, vs_fp_notes) = gl_urp_forward_plus(&vs_glsl, "VERTEX", new);
+    let (ps_fp, ps_fp_notes) = gl_urp_forward_plus(&ps_glsl, "FRAGMENT", new);
+    vs_glsl = vs_fp;
+    ps_glsl = ps_fp;
+    notes.extend(vs_fp_notes);
+    notes.extend(ps_fp_notes);
     Ok(gl_program(&vs_glsl, &ps_glsl, !new))
+}
+
+/// URP desktop light / reflection-probe uniform arrays -> Android GLES3 mobile limits
+/// (`UniversalRenderPipeline.maxVisibleAdditionalLights = 32`, `maxVisibleReflectionProbes = 32`).
+const URP_MOBILE_ARRAYS: [(&str, &str, &str); 16] = [
+    ("_AdditionalLightsPosition", "256", "32"),
+    ("_AdditionalLightsColor", "256", "32"),
+    ("_AdditionalLightsAttenuation", "256", "32"),
+    ("_AdditionalLightsSpotDir", "256", "32"),
+    ("_AdditionalLightsOcclusionProbes", "256", "32"),
+    ("_AdditionalLightsLayerMasks", "256", "32"),
+    ("_AdditionalShadowParams", "256", "32"),
+    ("hlslcc_mtx4x4_AdditionalLightsWorldToShadow", "1024", "128"),
+    ("hlslcc_mtx4x4_AdditionalLightsWorldToLights", "1024", "128"),
+    ("_AdditionalLightsCookieAtlasUVRects", "256", "32"),
+    ("_AdditionalLightsLightTypes", "256", "32"),
+    ("_AdditionalLightsCookieEnableBits", "8", "1"),
+    ("urp_ReflProbes_BoxMax", "64", "32"),
+    ("urp_ReflProbes_BoxMin", "64", "32"),
+    ("urp_ReflProbes_ProbePosition", "64", "32"),
+    ("urp_ReflProbes_MipScaleOffset", "448", "224"),
+];
+
+struct UrpFpPatterns {
+    zbins: Regex,
+    tiles: Regex,
+    arr_decl: Regex,
+    scale_bias: Regex,
+    one_minus: Regex,
+}
+
+static URP_FP: LazyLock<UrpFpPatterns> = LazyLock::new(|| UrpFpPatterns {
+    zbins: glsl::re(r"(?m)^uniform\s+(?:(?:highp|mediump|lowp)\s+)?vec4\s+URP_ZBins\[1024\]\s*;"),
+    tiles: glsl::re(r"(?m)^uniform\s+(?:(?:highp|mediump|lowp)\s+)?vec4\s+urp_Tiles\[4096\]\s*;"),
+    arr_decl: glsl::re(r"(?m)^uniform\s+((?:(?:highp|mediump|lowp)\s+)?\w+\s+)(\w+)\[(\d+)\]\s*;"),
+    scale_bias: full(
+        r"(\s*)(\w+(?:\.[xyzw])?)\s*=\s*(?:[^;]+\*\s*_ScaleBiasRt\.x|_ScaleBiasRt\.x\s*\*[^;]+)\s*\+\s*_ScaleBiasRt\.y\s*;",
+    ),
+    one_minus: full(r"(\s*)(\w+(?:\.[xyzw])?)\s*=\s*\(-(\w+(?:\.[xyzw])?)\)\s*\+\s*1\.0\s*;"),
+});
+
+/// Fix URP Forward+ & desktop-sized AdditionalLights arrays translated from D3D11 for Android GLES3:
+///   1. Wrap `URP_ZBins[1024]` and `urp_Tiles[4096->1024]` into explicit GLES3 UBO blocks
+///      (`URP_ZBinBuffer`, `urp_TileBuffer`), matching `CommandBuffer.SetGlobalConstantBuffer` and
+///      `UniversalRenderPipeline.maxTileWords * 4 == 16384` bytes on GLES3.
+///   2. Shrink desktop URP loose light & reflection-probe arrays (`256 -> 32`, `64 -> 32`, `448 -> 224`)
+///      so total fragment uniform components stay within Mali's `GL_MAX_FRAGMENT_UNIFORM_COMPONENTS` (4096).
+///   3. Undo baked D3D11 `UNITY_UV_STARTS_AT_TOP` `1.0 - (y * _ScaleBiasRt.x + _ScaleBiasRt.y)` Y-flip
+///      in fragment shaders so Forward+ screen-space tile lookups match OpenGL's bottom-up `gl_FragCoord.y`.
+pub fn gl_urp_forward_plus(src: &str, stage: &str, new: bool) -> (String, Vec<String>) {
+    let fp = &*URP_FP;
+    let mut out = src.to_string();
+    let mut notes = Vec::new();
+
+    if new && (out.contains("URP_ZBins") || out.contains("urp_Tiles")) {
+        let mut binding = 0usize;
+        let mut wrapped = 0usize;
+        if fp.zbins.is_match(&out) {
+            let repl = format!(
+                "UNITY_BINDING({binding}) uniform URP_ZBinBuffer {{\n\tvec4 URP_ZBins[1024];\n}};"
+            );
+            out = fp.zbins.replace(&out, NoExpand(&repl)).into_owned();
+            binding += 1;
+            wrapped += 1;
+        }
+        if fp.tiles.is_match(&out) {
+            let repl = format!(
+                "UNITY_BINDING({binding}) uniform urp_TileBuffer {{\n\tvec4 urp_Tiles[1024];\n}};"
+            );
+            out = fp.tiles.replace(&out, NoExpand(&repl)).into_owned();
+            wrapped += 1;
+        }
+        if wrapped > 0 {
+            notes.push(format!("{stage} urp-fp-ubo {wrapped}"));
+        }
+    }
+
+    if out.contains("_AdditionalLights") || out.contains("urp_ReflProbes_") {
+        let mut shrunk = 0usize;
+        out = fp
+            .arr_decl
+            .replace_all(&out, |c: &Captures| {
+                let name = &c[2];
+                let count = &c[3];
+                if let Some(&(_, _, mob)) = URP_MOBILE_ARRAYS
+                    .iter()
+                    .find(|&&(n, desk, _)| n == name && desk == count)
+                {
+                    shrunk += 1;
+                    format!("uniform {}{name}[{mob}];", &c[1])
+                } else {
+                    c[0].to_string()
+                }
+            })
+            .into_owned();
+        if shrunk > 0 {
+            notes.push(format!("{stage} urp-mobile-lights {shrunk}"));
+        }
+    }
+
+    if stage == "FRAGMENT" && out.contains("_ScaleBiasRt") {
+        let mut lines: Vec<String> = out.split('\n').map(String::from).collect();
+        let mut flipped = 0usize;
+        for i in 0..lines.len().saturating_sub(1) {
+            if let Some(sb) = fp.scale_bias.captures(&lines[i]) {
+                let v = sb[2].to_string();
+                if let Some(om) = fp.one_minus.captures(&lines[i + 1]) {
+                    if om[3] == v {
+                        lines[i + 1] = format!("{}{} = {v};", &om[1], &om[2]);
+                        flipped += 1;
+                    }
+                }
+            }
+        }
+        if flipped > 0 {
+            out = lines.join("\n");
+            notes.push(format!("{stage} scale-bias-rt-y {flipped}"));
+        }
+    }
+
+    (out, notes)
 }
 
 struct ReversedZPatterns {
@@ -1639,5 +1766,22 @@ mod tests {
         let (pv, pp, pnotes) = gl_reversed_z(plain, plain);
         assert_eq!((pv.as_str(), pp.as_str()), (plain, plain));
         assert!(pnotes.is_empty());
+    }
+
+    #[test]
+    fn urp_forward_plus_ubo_and_mobile_lights() {
+        let ps = "#version 150\nuniform \tvec4 _AdditionalLightsPosition[256];\nuniform \tvec4 URP_ZBins[1024];\nuniform \tvec4 urp_Tiles[4096];\nuniform \tvec4 urp_ReflProbes_MipScaleOffset[448];\nvoid main()\n{\n    u_xlat82 = u_xlat6.y * _ScaleBiasRt.x + _ScaleBiasRt.y;\n    u_xlat6.z = (-u_xlat82) + 1.0;\n}\n";
+        let (out, notes) = gl_urp_forward_plus(ps, "FRAGMENT", true);
+        assert!(out.contains("UNITY_BINDING(0) uniform URP_ZBinBuffer {\n\tvec4 URP_ZBins[1024];\n};"));
+        assert!(out.contains("UNITY_BINDING(1) uniform urp_TileBuffer {\n\tvec4 urp_Tiles[1024];\n};"));
+        assert!(out.contains("_AdditionalLightsPosition[32];"));
+        assert!(out.contains("urp_ReflProbes_MipScaleOffset[224];"));
+        assert!(out.contains("u_xlat6.z = u_xlat82;"));
+        assert_eq!(notes.len(), 3);
+        // Non-URP shader and vertex-stage _ScaleBiasRt stay untouched
+        let plain = "#version 150\nuniform vec4 _Color[256];\nvoid main()\n{\n    u_xlat0 = u_xlat1.y * _ScaleBiasRt.x + _ScaleBiasRt.y;\n    u_xlat2 = (-u_xlat0) + 1.0;\n}\n";
+        let (vout, vnotes) = gl_urp_forward_plus(plain, "VERTEX", true);
+        assert_eq!(vout, plain);
+        assert!(vnotes.is_empty());
     }
 }
