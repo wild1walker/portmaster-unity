@@ -864,6 +864,15 @@ static void test_host_display(const char *fakeegl)
     CHECK(CreateWindowSurface(D, C, w, srgb) == H && *surface_calls == before);
     v = 0;
     CHECK(QuerySurface(D, H, 0x3057, &v) == 1 && v == 77 && *queried == S);   // before any make-current: the host's
+    // offscreen sRGB FBO fallback (linear real surface): reports sRGB colorspace without touching the real surface
+    hd.srgb = 1;
+    egl_glue_set_host_display(&hd);
+    *queried = NULL;
+    v = 0;
+    CHECK(CreateWindowSurface(D, C, w, srgb) == H && *surface_calls == before);
+    CHECK(QuerySurface(D, H, 0x309D /* EGL_GL_COLORSPACE_KHR */, &v) == 1 && v == 0x3089 /* SRGB */ && *queried == NULL);
+    hd.srgb = 0;
+    egl_glue_set_host_display(&hd);
 
     int m = *currents;
     CHECK(MakeCurrent(D, H, H, ctx) == 1 && hd_currents == 1 && hd_ctx == ctx && *currents == m);

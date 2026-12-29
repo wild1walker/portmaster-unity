@@ -6,6 +6,7 @@
 // else an empty table; next(name): the next layer's function.
 const so_shim *glpresent_table(void *(*next)(const char *name), int sync);
 int glpresent_wanted(void);
+int glpresent_wrapped(void);                    // GL wrappers installed (UA_PRESENT_THREAD or UA_DISPLAY_SRGB fallback)
 int glpresent_full(void);                       // UA_PRESENT_THREAD=full: also at the window's own size
 // The window's side, from the display backend (display_sdl.c): a context that shares Unity's, made
 // current with the window on the present thread, its swap and swap interval there.
@@ -16,6 +17,7 @@ typedef struct glpresent_window {
     void (*swap_interval)(void *user, int interval);
     void *user;
 } glpresent_window;
+void glpresent_set_srgb(int fbo, int encode);   // fbo: GL_SRGB8_ALPHA8 FB0; encode: linear->sRGB OETF onto linear window
 void glpresent_start(int rw, int rh, int dw, int dh, const glpresent_window *w);   // on from here
 int glpresent_active(void);
 // No thread (fbdev.c's UA_ROTATE): Unity's framebuffer 0 is one rw x rh frame of the host's on the thread
