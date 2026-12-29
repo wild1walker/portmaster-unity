@@ -45,7 +45,7 @@ abstract class Patch
     {
         new RewiredAndroid(), new RewiredNoKeyboard(),
         new InControlAndroid(), new InControlNoKeyboard(),
-        new InputSystemAndroid(),
+        new InputSystemAndroid(), new InputSystemXInput(),
         new BlasphemousPreload(),
         new StreamingAssetsPatch(), new StreamingAssetsAllPatch(), new DataPathPatch(),
         new GenericUnion(), new ImageConversion(),

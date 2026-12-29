@@ -113,7 +113,12 @@ the package's `Gamepad` layout and place each of its controls, so the pad is a `
 (`AXIS_X/Y`, `AXIS_Z/RZ`; Android's y axes point down and are inverted), the triggers
 (`AXIS_BRAKE`/`AXIS_GAS`) and the d-pad from `AXIS_HAT_X/Y` (ua_host's pads report these axes).
 A pad with Microsoft's USB vendor id (0x045E) becomes an `XInputController` (Xbox glyphs), as
-the package's Android support makes it, where the build has that class. They match by interface
+the package's Android support makes it, where the build has that class. For games whose
+`.inputactions` bind `<XInputController>/...` directly or check `device is XInputController`
+for glyphs on handhelds with other USB vendor ids, opt-in `inputsystem-xinput`
+(`--with=inputsystem-xinput`) upgrades `AndroidGamepadForPlayer` to extend `XInputController`
+(which inherits from `Gamepad`) so every Android pad matches both `<Gamepad>` and
+`<XInputController>`. They match by interface
 and device class, so the package versions 1.0-1.8 take them the same way (the patch fails, and
 changes nothing, if `PerformDefaultPluginInitialization` or `RegisterLayout(string, string,
 InputDeviceMatcher?)` is missing). Not covered: pads without `SOURCE_GAMEPAD` (Android
