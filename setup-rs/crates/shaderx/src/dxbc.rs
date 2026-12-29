@@ -1314,12 +1314,255 @@ pub fn translate_program(
         vs_glsl = grab_vs;
         notes.push(format!("VERTEX grab-origin {grabs}"));
     }
-    let mut ps_glsl = ps_glsl;
+    let (vs_rz, ps_rz, rz_notes) = gl_reversed_z(&vs_glsl, &ps_glsl);
+    vs_glsl = vs_rz;
+    let mut ps_glsl = ps_rz;
+    notes.extend(rz_notes);
     if new {
         vs_glsl = unity_uniform_order(&vs_glsl, stages[0].2, &stages[0].0);
         ps_glsl = unity_uniform_order(&ps_glsl, stages[1].2, &stages[1].0);
     }
     Ok(gl_program(&vs_glsl, &ps_glsl, !new))
+}
+
+struct ReversedZPatterns {
+    bias_div: Regex,
+    min_zero: Regex,
+    max_neg1: Regex,
+    add2: Regex,
+    min2: Regex,
+    cube_div: Regex,
+    cube_sub: Regex,
+    one_minus: Regex,
+    depth_sample: Regex,
+    cascade_sum: Regex,
+    neg_add: Regex,
+    add_one: Regex,
+}
+
+static RZ: LazyLock<ReversedZPatterns> = LazyLock::new(|| ReversedZPatterns {
+    bias_div: full(r"(\s*)(\w+(?:\.[xyzw])?)\s*=\s*unity_LightShadowBias\.x\s*/\s*(\w+\.[xyzw])\s*;"),
+    min_zero: full(r"(\s*)(\w+(?:\.[xyzw])?)\s*=\s*min\((\w+(?:\.[xyzw])?),\s*0\.0\)\s*;"),
+    max_neg1: full(r"(\s*)(\w+(?:\.[xyzw])?)\s*=\s*max\((\w+(?:\.[xyzw])?),\s*-1\.0\)\s*;"),
+    add2: full(r"(\s*)(\w+(?:\.[xyzw])?)\s*=\s*(\w+(?:\.[xyzw])?)\s*\+\s*(\w+(?:\.[xyzw])?)\s*;"),
+    min2: full(r"(\s*)(\w+(?:\.[xyzw])?)\s*=\s*min\((\w+(?:\.[xyzw])?),\s*(\w+(?:\.[xyzw])?)\)\s*;"),
+    cube_div: full(r"(\s*)(\w+(?:\.[xyzw])?)\s*=\s*_LightProjectionParams\.y\s*/\s*(\w+(?:\.[xyzw])?)\s*;"),
+    cube_sub: full(r"(\s*)(\w+(?:\.[xyzw])?)\s*=\s*(\w+(?:\.[xyzw])?)\s*\+\s*\(-_LightProjectionParams\.x\)\s*;"),
+    one_minus: full(r"(\s*)(\w+(?:\.[xyzw])?)\s*=\s*\(-(\w+(?:\.[xyzw])?)\)\s*\+\s*1\.0\s*;"),
+    depth_sample: full(r"(\s*)(\w+)\s*=\s*texture\(_CameraDepthTexture,\s*[^)]+\)\s*;"),
+    cascade_sum: full(r"(\s*)(\w+(?:\.[xyzw])?)\s*=\s*dot\(\w+,\s*vec4\(1\.0,\s*1\.0,\s*1\.0,\s*1\.0\)\)\s*;"),
+    neg_add: full(r"(\s*)(\w+(?:\.[xyzw])?)\s*=\s*\(-(\w+(?:\.[xyzw])?)\)\s*\+\s*(\w+(?:\.[xyzw])?)\s*;"),
+    add_one: full(r"(\s*)(\w+(?:\.[xyzw])?)\s*=\s*(\w+(?:\.[xyzw])?)\s*\+\s*1\.0\s*;"),
+});
+
+/// Undo Direct3D 11 `UNITY_REVERSED_Z` idioms in translated GLSL (OpenGL / GLES3 uses standard
+/// non-reversed Z: near=-1/0, far=+1/1, positive linear shadow bias):
+///   1. Vertex `UnityApplyLinearShadowBias` (SHADOWCASTER bias clamp and near-plane pancaking)
+///   2. Fragment `UnitySampleShadowmap` cube shadow depth inversion (`1.0 - mydist`)
+///   3. Fragment `Internal-ScreenSpaceShadows` depth inversion (`1.0 - depth`)
+///   4. Fragment `Internal-ScreenSpaceShadows` multi-cascade out-of-range Z offset (`+ (1 - sum)`)
+pub fn gl_reversed_z(vs: &str, ps: &str) -> (String, String, Vec<String>) {
+    let r = &*RZ;
+    let mut notes = Vec::new();
+
+    // 1. Vertex: UnityApplyLinearShadowBias
+    let vs_out = if vs.contains("unity_LightShadowBias.x") {
+        let mut lines: Vec<String> = vs.split('\n').map(String::from).collect();
+        let mut fixed = 0usize;
+        let mut i = 0;
+        while i + 2 < lines.len() {
+            if let Some(c) = r.bias_div.captures(&lines[i]) {
+                let (ind, bvar, wvar) = (c[1].to_string(), c[2].to_string(), c[3].to_string());
+                let is_min0 = |s: &str| {
+                    r.min_zero
+                        .captures(s)
+                        .is_some_and(|m| m[2] == bvar && m[3] == bvar)
+                };
+                let is_maxm1 = |s: &str| {
+                    r.max_neg1
+                        .captures(s)
+                        .is_some_and(|m| m[2] == bvar && m[3] == bvar)
+                };
+                if (is_min0(&lines[i + 1]) && is_maxm1(&lines[i + 2]))
+                    || (is_maxm1(&lines[i + 1]) && is_min0(&lines[i + 2]))
+                {
+                    lines[i + 1] = format!("{ind}{bvar} = max({bvar}, 0.0);");
+                    lines[i + 2] = format!("{ind}{bvar} = min({bvar}, 1.0);");
+                    if i + 4 < lines.len() {
+                        if let Some(ca) = r.add2.captures(&lines[i + 3]) {
+                            let zvar = ca[2].to_string();
+                            if ca[3] == bvar || ca[4] == bvar {
+                                if let Some(cm) = r.min2.captures(&lines[i + 4]) {
+                                    let (cind, cvar) = (cm[1].to_string(), cm[2].to_string());
+                                    if (cm[3] == wvar && cm[4] == zvar)
+                                        || (cm[3] == zvar && cm[4] == wvar)
+                                    {
+                                        lines[i + 4] = format!("{cind}{cvar} = max(-{wvar}, {zvar});");
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    fixed += 1;
+                    i += 3;
+                    continue;
+                }
+            }
+            i += 1;
+        }
+        if fixed > 0 {
+            notes.push(format!("VERTEX shadow-bias {fixed}"));
+        }
+        lines.join("\n")
+    } else {
+        vs.to_string()
+    };
+
+    // 2-4. Fragment: cube shadow depth, ScreenSpaceShadows depth & cascade Z
+    let mut ps_lines: Vec<String> = ps.split('\n').map(String::from).collect();
+    let mut ps_changed = false;
+
+    if ps.contains("_LightProjectionParams") {
+        let mut cube_fixed = 0usize;
+        let mut out = Vec::with_capacity(ps_lines.len());
+        let mut i = 0;
+        while i < ps_lines.len() {
+            if i + 2 < ps_lines.len() {
+                if let Some(cd) = r.cube_div.captures(&ps_lines[i]) {
+                    let x = &cd[2];
+                    if cd[3] == *x
+                        && r.cube_sub
+                            .captures(&ps_lines[i + 1])
+                            .is_some_and(|m| m[2] == *x && m[3] == *x)
+                        && r.one_minus
+                            .captures(&ps_lines[i + 2])
+                            .is_some_and(|m| m[2] == *x && m[3] == *x)
+                    {
+                        out.push(ps_lines[i].clone());
+                        out.push(ps_lines[i + 1].clone());
+                        cube_fixed += 1;
+                        ps_changed = true;
+                        i += 3;
+                        continue;
+                    }
+                }
+            }
+            out.push(ps_lines[i].clone());
+            i += 1;
+        }
+        if cube_fixed > 0 {
+            notes.push(format!("FRAGMENT cube-shadow-z {cube_fixed}"));
+            ps_lines = out;
+        }
+    }
+
+    if ps.contains("_CameraDepthTexture") && ps.contains("hlslcc_zcmp_ShadowMapTexture") {
+        let mut depth_fixed = 0usize;
+        let mut out = Vec::with_capacity(ps_lines.len());
+        let mut depth_var: Option<String> = None;
+        let mut since_depth = 0usize;
+        for line in &ps_lines {
+            if let Some(c) = r.depth_sample.captures(line) {
+                depth_var = Some(c[2].to_string());
+                since_depth = 0;
+                out.push(line.clone());
+                continue;
+            }
+            if let Some(dv) = &depth_var {
+                since_depth += 1;
+                if since_depth <= 10 {
+                    if let Some(m) = r.one_minus.captures(line) {
+                        let dx = format!("{dv}.x");
+                        let dz = format!("{dv}.z");
+                        if m[3] == dx && m[2] == dz {
+                            out.push(format!("{}{dz} = {dx};", &m[1]));
+                            depth_fixed += 1;
+                            ps_changed = true;
+                            depth_var = None;
+                            continue;
+                        } else if m[3] == dx && m[2] == dx {
+                            depth_fixed += 1;
+                            ps_changed = true;
+                            depth_var = None;
+                            continue;
+                        }
+                    }
+                } else {
+                    depth_var = None;
+                }
+            }
+            out.push(line.clone());
+        }
+        if depth_fixed > 0 {
+            notes.push(format!("FRAGMENT sss-depth-z {depth_fixed}"));
+            ps_lines = out;
+        }
+    }
+
+    if ps.contains("hlslcc_mtx4x4unity_WorldToShadow")
+        && ps.contains("hlslcc_zcmp_ShadowMapTexture")
+    {
+        let mut casc_fixed = 0usize;
+        let mut out = Vec::with_capacity(ps_lines.len());
+        let mut sum_var: Option<String> = None;
+        let mut i = 0;
+        while i < ps_lines.len() {
+            if let Some(c) = r.cascade_sum.captures(&ps_lines[i]) {
+                let svar = c[2].to_string();
+                out.push(ps_lines[i].clone());
+                // Form B: immediate `S = (-S) + 1.0;`
+                if i + 1 < ps_lines.len() {
+                    if let Some(m) = r.one_minus.captures(&ps_lines[i + 1]) {
+                        if m[2] == svar && m[3] == svar {
+                            out.push(format!("{}{svar} = 0.0;", &m[1]));
+                            casc_fixed += 1;
+                            ps_changed = true;
+                            sum_var = None;
+                            i += 2;
+                            continue;
+                        }
+                    }
+                }
+                sum_var = Some(svar);
+                i += 1;
+                continue;
+            }
+            if let Some(svar) = &sum_var {
+                // Form A: `Z = (-S) + P.z;` followed by `Z = Z + 1.0;`
+                if i + 1 < ps_lines.len() {
+                    if let Some(mn) = r.neg_add.captures(&ps_lines[i]) {
+                        if mn[3] == *svar {
+                            let zvar = &mn[2];
+                            if r.add_one
+                                .captures(&ps_lines[i + 1])
+                                .is_some_and(|ma| ma[2] == *zvar && ma[3] == *zvar)
+                            {
+                                out.push(format!("{}{zvar} = {};", &mn[1], &mn[4]));
+                                casc_fixed += 1;
+                                ps_changed = true;
+                                sum_var = None;
+                                i += 2;
+                                continue;
+                            }
+                        }
+                    }
+                }
+            }
+            out.push(ps_lines[i].clone());
+            i += 1;
+        }
+        if casc_fixed > 0 {
+            notes.push(format!("FRAGMENT sss-cascade-z {casc_fixed}"));
+            ps_lines = out;
+        }
+    }
+
+    let ps_out = if ps_changed {
+        ps_lines.join("\n")
+    } else {
+        ps.to_string()
+    };
+    (vs_out, ps_out, notes)
 }
 
 #[cfg(test)]
@@ -1372,5 +1615,29 @@ mod tests {
         let (out, n) = gl_uv_origin(vs);
         assert_eq!(n, 1);
         assert!(out.contains("    vs_TEXCOORD0.y = u_xlat0.y;"));
+    }
+
+    #[test]
+    fn reversed_z_fixups() {
+        let vs = "void main()\n{\n    u_xlat1.x = unity_LightShadowBias.x / u_xlat0.w;\n    u_xlat1.x = min(u_xlat1.x, 0.0);\n    u_xlat1.x = max(u_xlat1.x, -1.0);\n    u_xlat6 = u_xlat0.z + u_xlat1.x;\n    u_xlat1.x = min(u_xlat0.w, u_xlat6);\n}\n";
+        let ps = "void main()\n{\n    u_xlat0 = texture(_CameraDepthTexture, vs_TEXCOORD0.xy);\n    u_xlat0.z = (-u_xlat0.x) + 1.0;\n    u_xlat12 = dot(u_xlat1, vec4(1.0, 1.0, 1.0, 1.0));\n    u_xlat8 = (-u_xlat12) + u_xlat0.z;\n    u_xlat8 = u_xlat8 + 1.0;\n    u_xlat0.x = textureLod(hlslcc_zcmp_ShadowMapTexture, vec3(u_xlat0.xy, u_xlat8), 0.0);\n    u_xlat23 = _LightProjectionParams.y / u_xlat23;\n    u_xlat23 = u_xlat23 + (-_LightProjectionParams.x);\n    u_xlat23 = (-u_xlat23) + 1.0;\n    // hlslcc_mtx4x4unity_WorldToShadow\n}\n";
+        let (vs_out, ps_out, notes) = gl_reversed_z(vs, ps);
+        assert!(vs_out.contains("u_xlat1.x = max(u_xlat1.x, 0.0);"));
+        assert!(vs_out.contains("u_xlat1.x = min(u_xlat1.x, 1.0);"));
+        assert!(vs_out.contains("u_xlat1.x = max(-u_xlat0.w, u_xlat6);"));
+        assert!(ps_out.contains("u_xlat0.z = u_xlat0.x;"));
+        assert!(ps_out.contains("u_xlat8 = u_xlat0.z;"));
+        assert!(!ps_out.contains("u_xlat8 = u_xlat8 + 1.0;"));
+        assert!(!ps_out.contains("u_xlat23 = (-u_xlat23) + 1.0;"));
+        assert_eq!(notes.len(), 4);
+        // Form B cascade offset & non-shadow shaders stay untouched
+        let ps_b = "void main()\n{\n    u_xlat12 = dot(u_xlat1, vec4(1.0, 1.0, 1.0, 1.0));\n    u_xlat12 = (-u_xlat12) + 1.0;\n    // hlslcc_mtx4x4unity_WorldToShadow hlslcc_zcmp_ShadowMapTexture\n}\n";
+        let (_, ps_b_out, b_notes) = gl_reversed_z("void main() {}\n", ps_b);
+        assert!(ps_b_out.contains("u_xlat12 = 0.0;"));
+        assert_eq!(b_notes, vec!["FRAGMENT sss-cascade-z 1"]);
+        let plain = "void main()\n{\n    u_xlat0.x = (-u_xlat0.x) + 1.0;\n}\n";
+        let (pv, pp, pnotes) = gl_reversed_z(plain, plain);
+        assert_eq!((pv.as_str(), pp.as_str()), (plain, plain));
+        assert!(pnotes.is_empty());
     }
 }

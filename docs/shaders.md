@@ -549,10 +549,10 @@ What the path does (`dxbc.py`, `convert.add_gles3_d3d11`), for Unity 5.6 and 201
 
 Not carried over, because it is not in the bytecode: what the HLSL decided per platform at
 compile time. Where a shader tested `UNITY_REVERSED_Z`, `UNITY_NEAR_CLIP_VALUE` or
-`UNITY_UV_STARTS_AT_TOP`, the program keeps Direct3D's choice: clip-space depth arithmetic for
-reversed Z (the shadow caster bias `UnityApplyLinearShadowBias`, fog distance from clip-space z
-`UNITY_Z_0_FAR_FROM_CLIPSPACE`, effects that turn depth values around or draw at the near plane)
-and flips for Direct3D's top-left texture origin (other than the two undone below).
+`UNITY_UV_STARTS_AT_TOP`, the program keeps Direct3D's choice (other than the shadow, full-screen
+and GrabPass idioms undone below): fog distance from clip-space z
+`UNITY_Z_0_FAR_FROM_CLIPSPACE` and custom effects that turn depth values around or draw at the
+near plane.
 Ordinary drawing is not affected: matrices, `_ProjectionParams`, `_ZBufferParams`,
 `_ScreenParams` and texel sizes are set by the engine for the API it runs on, so sprites, UI,
 lighting and post effects that only sample textures come out as on PC. A row-major matrix
@@ -593,6 +593,15 @@ stage, after the clip position `P` went to `gl_Position`, HLSLcc writes it as `T
 same HLSL gives. `ComputeScreenPos` (`_ProjectionParams.x`, a uniform the engine sets per API) is
 not this shape and stays. Checked on that game: its four GrabPass shaders (two distortion zones,
 two water shaders) were the only ones whose programs changed.
+
+**Shadow reversed-Z idioms** are undone too (`dxbc.gl_reversed_z`, logged as `shadow-bias`,
+`cube-shadow-z`, `sss-depth-z` and `sss-cascade-z`). Under `UNITY_REVERSED_Z`, Direct3D 11
+shadow casters clamp `unity_LightShadowBias.x / w` to `[-1, 0]` and pancake near-plane vertices
+with `min(w, z)`, point-light shadow reads invert `1.0 - mydist` after `_LightProjectionParams`,
+and `Internal-ScreenSpaceShadows` inverts `_CameraDepthTexture` (`1.0 - depth`) and shifts
+out-of-range cascade depths by `1 - sum`. On OpenGL ES 3.00 (standard non-reversed Z), those
+break directional, point and screen-space shadows; `gl_reversed_z` rewrites the four patterns to
+their OpenGL forms (`[0, 1]` bias clamp, `max(-w, z)` pancaking, uninverted depth and cascade Z).
 
 ### GL binding info (Unity 2019.1+)
 
