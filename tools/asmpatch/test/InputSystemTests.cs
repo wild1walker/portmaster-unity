@@ -190,5 +190,43 @@ static partial class TestMain
         // a game without the package
         (st, outp) = Patch(Path.Combine(tmp, "plain"), Path.Combine(tmp, "plain-isys-out"), only: new[] { "inputsystem-android" });
         Check(st == 0 && outp.Contains("n/a  inputsystem-android: no Unity.InputSystem.dll"), "Input System: no package: not applicable");
+
+        // opt-in inputsystem-xinput: skipped by default; single-pass with --with=inputsystem-xinput upgrades AndroidGamepadForPlayer -> XInputController
+        var dx = Dir("isys-xinput"); var oxDef = Path.Combine(tmp, "isys-xinput-def"); var ox = Path.Combine(tmp, "isys-xinput-out");
+        FakeInputSystem(dx);
+        (st, outp) = Patch(dx, oxDef);
+        Check(st == 0 && outp.Contains("skip inputsystem-xinput (opt-in"), "inputsystem-xinput: opt-in, skipped by default");
+        (st, outp) = Patch(dx, null); // --list on unpatched copy reports would
+        Check(st == 0 && outp.Contains("would inputsystem-xinput"), "inputsystem-xinput: --list on unpatched copy reports would");
+        (st, outp) = Patch(dx, ox, with: new[] { "inputsystem-xinput" });
+        Check(st == 0 && outp.Contains("ok   inputsystem-android:") && outp.Contains("ok   inputsystem-xinput:"),
+              "inputsystem-xinput: single run with --with=inputsystem-xinput applies both");
+        var xall = CallInit(ox, false).Split('\n').Where(l => l.StartsWith("{")).Select(l => JsonDocument.Parse(l).RootElement).ToList();
+        Check(xall.Count == 2 && Str(xall[0], "name") == InputSystemAndroid.GamepadLayout && Str(xall[0], "extend") == "XInputController",
+              "inputsystem-xinput: AndroidGamepadForPlayer now extends XInputController");
+        Check(Refs(Path.Combine(ox, "Unity.InputSystem.dll")).SequenceEqual(Refs(Path.Combine(dx, "Unity.InputSystem.dll"))),
+              "inputsystem-xinput: assembly references unchanged");
+        // second run on patched copy: already applied, nothing written
+        var dx2 = Dir("isys-xinput-again"); var ox2 = Path.Combine(tmp, "isys-xinput-again-out");
+        File.Copy(Path.Combine(ox, "Unity.InputSystem.dll"), Path.Combine(dx2, "Unity.InputSystem.dll"));
+        (st, outp) = Patch(dx2, ox2, with: new[] { "inputsystem-xinput" });
+        Check(st == 0 && outp.Contains("done inputsystem-xinput") && NoDlls(ox2), "inputsystem-xinput: patched twice: already applied, nothing written");
+        // two-pass: --only=inputsystem-xinput on a copy already patched by inputsystem-android
+        var dxTwo = Dir("isys-xinput-two"); var oxTwo = Path.Combine(tmp, "isys-xinput-two-out");
+        File.Copy(Path.Combine(o, "Unity.InputSystem.dll"), Path.Combine(dxTwo, "Unity.InputSystem.dll"));
+        (st, outp) = Patch(dxTwo, oxTwo, only: new[] { "inputsystem-xinput" });
+        var xtwo = CallInit(oxTwo, false).Split('\n').Where(l => l.StartsWith("{")).Select(l => JsonDocument.Parse(l).RootElement).ToList();
+        Check(st == 0 && outp.Contains("ok   inputsystem-xinput:") && Str(xtwo[0], "extend") == "XInputController",
+              "inputsystem-xinput: upgrades an already inputsystem-android-patched assembly");
+        // --only=inputsystem-xinput without inputsystem-android fails cleanly
+        var oxOnlyFail = Path.Combine(tmp, "isys-xinput-fail");
+        (st, outp) = Patch(dx, oxOnlyFail, only: new[] { "inputsystem-xinput" });
+        Check(st == 1 && outp.Contains("FAIL inputsystem-xinput") && NoDlls(oxOnlyFail),
+              "inputsystem-xinput: --only without inputsystem-android fails cleanly, writes nothing");
+        // without XInputController class: not applicable
+        var oxNoXi = Path.Combine(tmp, "isys-noxi-xinput");
+        (st, outp) = Patch(d3, oxNoXi, with: new[] { "inputsystem-xinput" });
+        Check(st == 0 && outp.Contains("n/a  inputsystem-xinput") && outp.Contains("no UnityEngine.InputSystem.XInput.XInputController"),
+              "inputsystem-xinput: without XInputController: not applicable");
     }
 }
