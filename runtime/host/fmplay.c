@@ -262,7 +262,14 @@ typedef struct {
     const char *name;
     int seq, last;              // sequential position, the last pick (shuffle avoids it)
 } inst_t;
-typedef struct { const char *name; float min, max, def, up, down; } param_t;
+typedef struct {
+    const char *name;
+    float min, max, def, up, down;
+    uint32_t flags;
+    fmp_guid id;
+    int nlabels;
+    const char **labels;
+} param_t;
 typedef struct {
     fmp_guid id;
     int bank, bus, max, steal, snapshot, persistent, oneshot, live;
@@ -315,6 +322,10 @@ static hmap g_guid_path;
 static int g_master_bus = -1;
 static float g_master_vol = 1.0f;
 static int g_all_paused;
+
+typedef struct { char name[96]; float value; } gparam_t;
+static gparam_t g_gparams[128];
+static int g_ngparams;
 
 // ------------------------------------------------------------------------------------- instances
 typedef struct {
@@ -475,7 +486,23 @@ static void event_load(event_t *e, const jv *o, int bank)
     e->params = calloc((size_t)e->nparams + 1, sizeof *e->params);
     for (int i = 0; i < e->nparams; i++) {
         const jv *p = &ps->v[i];
-        e->params[i] = (param_t){ jstr(p, "name"), (float)jnum(p, "min", 0), (float)jnum(p, "max", 1), (float)jnum(p, "def", 0), (float)jnum(p, "up", 0), (float)jnum(p, "down", 0) };
+        param_t *dst = &e->params[i];
+        memset(dst, 0, sizeof *dst);
+        dst->name = jstr(p, "name");
+        dst->min = (float)jnum(p, "min", 0);
+        dst->max = (float)jnum(p, "max", 1);
+        dst->def = (float)jnum(p, "def", 0);
+        dst->up = (float)jnum(p, "up", 0);
+        dst->down = (float)jnum(p, "down", 0);
+        dst->flags = (uint32_t)jnum(p, "flags", 0);
+        hexguid(jstr(p, "id"), dst->id);
+        const jv *lbls = jget(p, "labels");
+        dst->nlabels = jlen(lbls);
+        if (dst->nlabels > 0) {
+            dst->labels = calloc((size_t)dst->nlabels, sizeof *dst->labels);
+            for (int k = 0; k < dst->nlabels; k++)
+                dst->labels[k] = lbls->v[k].t == 's' ? lbls->v[k].s : "";
+        }
     }
     const jv *tr = jget(o, "tracks");
     e->ntracks = jlen(tr);
@@ -743,6 +770,89 @@ int fmp_event_param_index(int ev, const char *name)
     if (ev < 0 || ev >= g_nevents || !name) return -1;
     for (int i = 0; i < g_events[ev].nparams; i++) if (!strcasecmp(g_events[ev].params[i].name, name)) return i;
     return -1;
+}
+void fmp_event_param_meta(int ev, int i, uint32_t *flags, fmp_guid id_out)
+{
+    if (ev < 0 || ev >= g_nevents || i < 0 || i >= g_events[ev].nparams) {
+        if (flags) *flags = 0;
+        if (id_out) memset(id_out, 0, 16);
+        return;
+    }
+    const param_t *p = &g_events[ev].params[i];
+    if (flags) *flags = p->flags;
+    if (id_out) memcpy(id_out, p->id, 16);
+}
+const char *fmp_event_param_label(int ev, int i, int label_idx)
+{
+    if (ev < 0 || ev >= g_nevents || i < 0 || i >= g_events[ev].nparams) return NULL;
+    const param_t *p = &g_events[ev].params[i];
+    if (label_idx < 0 || label_idx >= p->nlabels || !p->labels) return NULL;
+    return p->labels[label_idx];
+}
+int fmp_event_param_label_index(int ev, int i, const char *label)
+{
+    if (ev < 0 || ev >= g_nevents || i < 0 || i >= g_events[ev].nparams || !label) return -1;
+    const param_t *p = &g_events[ev].params[i];
+    for (int k = 0; k < p->nlabels; k++) if (p->labels[k] && !strcasecmp(p->labels[k], label)) return k;
+    return -1;
+}
+int fmp_find_global_param(const char *name, float *min, float *max, float *def, uint32_t *flags, fmp_guid id_out, int *out_ev, int *out_pi)
+{
+    if (!name) return 0;
+    for (int ev = 0; ev < g_nevents; ev++) {
+        int i = fmp_event_param_index(ev, name);
+        if (i >= 0) {
+            const param_t *p = &g_events[ev].params[i];
+            if (min) *min = p->min;
+            if (max) *max = p->max;
+            if (def) *def = p->def;
+            if (flags) *flags = p->flags;
+            if (id_out) memcpy(id_out, p->id, 16);
+            if (out_ev) *out_ev = ev;
+            if (out_pi) *out_pi = i;
+            return 1;
+        }
+    }
+    return 0;
+}
+float fmp_get_global_param(const char *name, int *found)
+{
+    if (name) {
+        for (int k = 0; k < g_ngparams; k++) {
+            if (!strcasecmp(g_gparams[k].name, name)) {
+                if (found) *found = 1;
+                return g_gparams[k].value;
+            }
+        }
+    }
+    if (found) *found = 0;
+    float def = 0;
+    if (name && fmp_find_global_param(name, NULL, NULL, &def, NULL, NULL, NULL, NULL)) return def;
+    return 0;
+}
+void fmp_set_global_param(const char *name, float value, int immediate)
+{
+    if (!name || !*name) return;
+    int slot = -1;
+    for (int k = 0; k < g_ngparams; k++) if (!strcasecmp(g_gparams[k].name, name)) { slot = k; break; }
+    if (slot < 0 && g_ngparams < (int)(sizeof g_gparams / sizeof g_gparams[0])) {
+        slot = g_ngparams++;
+        snprintf(g_gparams[slot].name, sizeof g_gparams[slot].name, "%s", name);
+    }
+    if (slot >= 0) g_gparams[slot].value = value;
+    for (int s = 1; s < MAXINST; s++) {
+        inst_rt *x = &g_inst[s];
+        if (!x->used) continue;
+        int pi = fmp_event_param_index(x->ev, name);
+        if (pi >= 0 && pi < MAXP) {
+            float v = value;
+            const param_t *p = &g_events[x->ev].params[pi];
+            if (v < p->min) v = p->min;
+            if (v > p->max) v = p->max;
+            x->gp[pi] = v;
+            push((cmd_t){ Q_PARAM, s, pi, immediate ? 1 : 0, x->gen, v });
+        }
+    }
 }
 int fmp_event_length_ms(int ev) { return ev >= 0 && ev < g_nevents ? (int)(g_events[ev].len / 48) : 0; }
 int fmp_event_oneshot(int ev) { return ev >= 0 && ev < g_nevents ? g_events[ev].oneshot : 1; }
@@ -1586,7 +1696,16 @@ uint32_t fmp_create(int ev)
         x->used = 1; x->released = 0; x->created_sent = 0; x->ev = ev; x->mask = 0;
         x->gvol = 1; x->gpitch = 1; x->gpaused = 0;
         const event_t *e = &g_events[ev];
-        for (int i = 0; i < MAXP; i++) x->gp[i] = i < e->nparams ? e->params[i].def : 0;
+        for (int i = 0; i < MAXP; i++) {
+            if (i < e->nparams) {
+                int gf = 0;
+                float gv = fmp_get_global_param(e->params[i].name, &gf);
+                float v = gf ? gv : e->params[i].def;
+                if (v < e->params[i].min) v = e->params[i].min;
+                if (v > e->params[i].max) v = e->params[i].max;
+                x->gp[i] = v;
+            } else x->gp[i] = 0;
+        }
         for (int i = 0; i < e->nparams && i < MAXP; i++) push((cmd_t){ Q_PARAM, s, i, 1, x->gen, x->gp[i] });
         return ((uint32_t)x->gen << 16) | (uint32_t)s;
     }
@@ -1614,15 +1733,16 @@ int fmp_state(uint32_t id)
     if (g_inst[s].pending_start) return FMP_STARTING;
     return __atomic_load_n(&g_inst[s].state, __ATOMIC_ACQUIRE);
 }
-void fmp_set_param(uint32_t id, int i, float v)
+void fmp_set_param_ex(uint32_t id, int i, float v, int immediate)
 {
     int s = slot_of_id(id);
     if (s <= 0 || i < 0 || i >= MAXP) return;
     const event_t *e = &g_events[g_inst[s].ev];
     if (i < e->nparams) { if (v < e->params[i].min) v = e->params[i].min; if (v > e->params[i].max) v = e->params[i].max; }
     g_inst[s].gp[i] = v;
-    push((cmd_t){ Q_PARAM, s, i, 0, g_inst[s].gen, v });
+    push((cmd_t){ Q_PARAM, s, i, immediate ? 1 : 0, g_inst[s].gen, v });
 }
+void fmp_set_param(uint32_t id, int i, float v) { fmp_set_param_ex(id, i, v, 0); }
 float fmp_get_param(uint32_t id, int i) { int s = slot_of_id(id); return s > 0 && i >= 0 && i < MAXP ? g_inst[s].gp[i] : 0; }
 void fmp_set_volume(uint32_t id, float v) { int s = slot_of_id(id); if (s > 0) { g_inst[s].gvol = v; push((cmd_t){ Q_VOL, s, 0, 0, g_inst[s].gen, v }); } }
 float fmp_get_volume(uint32_t id) { int s = slot_of_id(id); return s > 0 ? g_inst[s].gvol : 0; }
@@ -1800,6 +1920,7 @@ void fmp_close(void)
     pthread_mutex_lock(&L);
     for (int i = 0; i < g_maxv; i++) if (g_voices[i].used) voice_free(&g_voices[i]);
     free(g_voices); g_voices = NULL;
+    g_ngparams = 0;
     g_open = 0;
     pthread_mutex_unlock(&L);
 }

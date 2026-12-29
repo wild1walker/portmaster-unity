@@ -111,6 +111,20 @@ static int test_fmod(const char *root)
     memcpy(&v, &o[18], 4); CHECK(v == .25f, "parameter instance value back: %g", v);
     CHECK(o[19] == 0 && o[20] == 0, "release, then not valid: %u %u", o[19], o[20]);
     CHECK(o[21] == 0, "an unimplemented entry point: %u", o[21]);
+    // FMOD 2.x Studio symbols and caller header-version echo
+    int (*studio_create)(uintptr_t *, uint32_t) = so_dlsym(h, "FMOD_Studio_System_Create");
+    int (*get_core)(uintptr_t, uintptr_t *) = so_dlsym(h, "FMOD_Studio_System_GetCoreSystem");
+    int (*get_ver)(uintptr_t, uint32_t *) = so_dlsym(h, "FMOD5_System_GetVersion");
+    int (*set_gp)(uintptr_t, const char *, float, int) = so_dlsym(h, "FMOD_Studio_System_SetParameterByName");
+    int (*get_gp)(uintptr_t, const char *, float *, float *) = so_dlsym(h, "FMOD_Studio_System_GetParameterByName");
+    CHECK(studio_create && get_core && get_ver && set_gp && get_gp, "FMOD 2.x Studio symbols resolved");
+    if (studio_create && get_core && get_ver && set_gp && get_gp) {
+        uintptr_t sys = 0, core = 0; uint32_t ver = 0; float gv = -1.0f, fv = -1.0f;
+        CHECK(studio_create(&sys, 0x00020218u) == 0 && sys != 0, "Studio_System_Create(2.02.24)");
+        CHECK(get_core(sys, &core) == 0 && core != 0, "Studio_System_GetCoreSystem");
+        CHECK(get_ver(core, &ver) == 0 && ver == 0x00020218u, "System_GetVersion echoed header: %#x", ver);
+        CHECK(set_gp(sys, "Intensity", 0.75f, 1) == 0 && get_gp(sys, "Intensity", &gv, &fv) == 0, "Studio_System global param");
+    }
     return 0;
 }
 
