@@ -92,7 +92,7 @@ done < <(printf '%s\n' "${want[@]}" | sort -u)
 mkdir -p "$X/tmp"
 # (--init: pmu is not the container's PID 1, which ignores a SIGTERM it has no handler for, so stopping this script
 # stops pmu too; a stopped pmu.sh port auto had left its pmu running, still queued for a handheld, 2026-11-30)
-args=(--rm --init --pull=never --platform linux/arm64 -w "$PWD" -e PMU_HOST_EXEC="$X" -e TMPDIR="$X/tmp" -e PMUNITY_REPO="$PM")
+args=(--rm --init --pull=never --platform linux/arm64 -w "$PWD" -e PMU_HOST_EXEC="$X" -e TMPDIR="$X/tmp" -e PMUNITY_REPO="$PM" -e PMU_HOST_HOME="${HOME:-}")
 for m in "${mounts[@]}"; do args+=(-v "$m:$m"); done
 for v in $VARS PMUNITY_ASMPATCH DOTNET PMU_DEVLOCK PMU_TEST_G350 PMU_TEST_MUOS PMU_TEST_KEY PMU_TEST_ADB_SERIAL PMU_TEST_MUX ${PMU_ENV:-}; do [ -z "${!v:-}" ] || args+=(-e "$v=${!v}"); done
 case $(uname -s) in Linux) args+=(--user "$(id -u):$(id -g)") ;; esac

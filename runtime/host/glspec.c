@@ -41,6 +41,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "../android/egl_open.h"
 #include "glspec.h"
 
 typedef unsigned GLenum; typedef unsigned GLuint; typedef int GLint; typedef int GLsizei; typedef unsigned char GLboolean;
@@ -713,7 +714,7 @@ static void *gl(void *(*next)(const char *), const char *name)
     if (!h) h = dlopen("libGLESv2.so", RTLD_NOW | RTLD_GLOBAL);
     p = h ? dlsym(h, name) : NULL;
     if (!p) {
-        void *e = dlopen("libEGL.so.1", RTLD_NOW | RTLD_GLOBAL);
+        void *e = egl_open();
         void *(*gpa)(const char *) = e ? (void *(*)(const char *))dlsym(e, "eglGetProcAddress") : NULL;
         if (gpa) p = gpa(name);
     }

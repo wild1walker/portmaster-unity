@@ -2009,17 +2009,17 @@ command 2: port new fresh --data <BASE>/in/linux --asmpatch <BASE>/in/asmpatch.s
   out:   - no cover (cover.png): optional, but expected; gameinfo.xml then shows the screenshot
 file fresh/.gitignore 644 260 b65b22e3a900afb4
 file fresh/.port_files 644 285 6f69b360b6fe1b89
-file fresh/My Game.sh 644 9989 a597b89e7e0135f5
+file fresh/My Game.sh 644 10052 248f73255bae1da9
 file fresh/README.md 644 2217 c6f3605163c2c302
 file fresh/fresh/README.md 644 2591 b1f2e5a975ef42df
 file fresh/fresh/fresh.ini 644 483 3b8d6ee4c6f53a0b
 file fresh/fresh/gamedata/PUT_GAME_FILES_HERE.txt 644 484 eac23188bc3f8bb8
 file fresh/fresh/gameinfo.xml 644 291 32d9c210d0285a6d
 file fresh/fresh/port.env 644 307 2910fefa642b0fa7
-file fresh/fresh/port.json 644 932 06ac2fb87eda3cdf
+file fresh/fresh/port.json 644 936 4255d1f5ee34baa4
 file fresh/fresh/setup.txt 644 265 d7323f2f73dd9d11
 file fresh/fresh/setup/convert.json 644 119 9b747d9590464036
-file fresh/fresh/setup/patchscript 644 27343 d2dce7506cdc04e4
+file fresh/fresh/setup/patchscript 644 27846 62fcdcb9f9ccc8c0
 file fresh/fresh/setup/setup.env 644 857 5ff9ec39fb631023
 file fresh/package.sh 755 1265 63886912f1de6ac4
 file fresh/port.build.json 644 8552 62e5889bd80cabe4
@@ -2027,17 +2027,17 @@ file fresh/port.toml 644 7495 38b128f581ee8146
 file fresh/testing_thread.txt 644 1250 693f770384267819
 file port/.gitignore 644 260 b65b22e3a900afb4
 file port/.port_files 644 286 a8da3b005284abb8
-file port/My Game.sh 644 9996 a523f1efea7da1a7
+file port/My Game.sh 644 10059 437a150369166683
 file port/README.md 644 2222 008346ac177add68
 file port/mygame/README.md 644 2596 29de07ccbce36ea7
 file port/mygame/gamedata/PUT_GAME_FILES_HERE.txt 644 484 eac23188bc3f8bb8
 file port/mygame/gameinfo.xml 644 292 7cd0f790bda6862b
 file port/mygame/mygame.ini 644 483 3b8d6ee4c6f53a0b
 file port/mygame/port.env 644 305 f4ac962315c9f8ea
-file port/mygame/port.json 644 935 309645a6ef4a73ff
+file port/mygame/port.json 644 939 9df340efeab738c4
 file port/mygame/setup.txt 644 265 d7323f2f73dd9d11
 file port/mygame/setup/convert.json 644 119 9b747d9590464036
-file port/mygame/setup/patchscript 644 27343 d2dce7506cdc04e4
+file port/mygame/setup/patchscript 644 27846 62fcdcb9f9ccc8c0
 file port/mygame/setup/setup.env 644 859 965c5d86b75d980d
 file port/package.sh 755 1266 0c4794ba0bbacc96
 file port/port.build.json 644 8548 14cb75354512e15c
@@ -2083,16 +2083,16 @@ command 1: port new old2 --data <BASE>/in/net35 --asmpatch none --route box64 ->
 file old/.gitignore 644 260 b65b22e3a900afb4
 file old/.port_files 644 268 38afa7dc50c48f18
 file old/README.md 644 1923 3b319ca36a684912
-file old/The Old Game.sh 644 10022 f292d2f3c947cee4
+file old/The Old Game.sh 644 10085 ea870e79ef457eb4
 file old/old/README.md 644 2303 7e4f9a5138b34df0
 file old/old/gamedata/PUT_GAME_FILES_HERE.txt 644 500 498a6c07402291c9
 file old/old/gameinfo.xml 644 304 0860042e509d76ca
 file old/old/old.ini 644 483 3b8d6ee4c6f53a0b
 file old/old/port.env 644 234 98cffc44e15819b1
-file old/old/port.json 644 947 59f6aec359ec2c4f
+file old/old/port.json 644 951 ae35736bd29444b4
 file old/old/setup.txt 644 270 a494a1a4fb84c111
 file old/old/setup/convert.json 644 119 9b747d9590464036
-file old/old/setup/patchscript 644 27343 d2dce7506cdc04e4
+file old/old/setup/patchscript 644 27846 62fcdcb9f9ccc8c0
 file old/old/setup/setup.env 644 838 992eddfd225939cf
 file old/package.sh 755 1263 ab3bd83e0d9da2e3
 file old/port.build.json 644 3623 fcf02b5815187cf0
@@ -2727,13 +2727,13 @@ file datagame/datagame/datagame.ini 644 483 3b8d6ee4c6f53a0b
 file datagame/datagame/gamedata/PUT_GAME_FILES_HERE.txt 644 495 b18690df9b00ab46
 file datagame/datagame/gameinfo.xml 644 362 bddd30db4053bc08
 file datagame/datagame/port.env 644 188 029b9199574ee3e9
-file datagame/datagame/port.json 644 961 2a6bceeb052ba096
+file datagame/datagame/port.json 644 965 51eb824f40ccddc1
 file datagame/datagame/setup.txt 644 274 e5aa25c21d44f308
 file datagame/datagame/setup/convert.json 644 178 f450d5570273898b
-file datagame/datagame/setup/patchscript 644 27343 d2dce7506cdc04e4
+file datagame/datagame/setup/patchscript 644 27846 62fcdcb9f9ccc8c0
 file datagame/datagame/setup/setup.env 644 837 91c05d7ffe93be6f
 file datagame/package.sh 755 1268 f44c616d9aace70c
 file datagame/port.build.json 644 5742 680ebccbbd701807
 file datagame/port.toml 644 6725 d0a93b1325a3ef21
 file datagame/testing_thread.txt 644 874 0cc43eb87fc694f8
-file datagame/the made up game.sh 644 10052 fbebfb04a2b63c1d
+file datagame/the made up game.sh 644 10115 0f9ecb680536e59f

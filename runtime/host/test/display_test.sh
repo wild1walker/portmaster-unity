@@ -4,7 +4,7 @@
 #   SDL 2.0.10 (ua-display-test: ua-build-arm64 + Xvfb + weston, Ubuntu 20.04)
 #     X11       Xvfb, fullscreen and windowed; the presented frame is read back from the window; the
 #               present thread with a render size and at the window's size (UA_PRESENT_THREAD=full);
-#               UA_ASPECT's bars above and below, and at the sides
+#               UA_ASPECT's bars above and below, and at the sides; a second libEGL.so.1 beside SDL's own
 #     Wayland   weston's headless backend, UA_DISPLAY=auto; the present thread with a render size
 #     fallback  no usable SDL video driver: UA_DISPLAY=auto takes the fbdev path
 #   SDL 2.26 (ua-display-test-sway-2: Debian bookworm + sway + grim + Xvfb)
@@ -53,6 +53,12 @@ docker run --rm --platform linux/arm64 -v "$PWD":/w:ro -w /w -e SRC="$SRC" -e CF
   xrun UA_DISPLAY=sdl UA_DISPLAY_WINDOW=640x360 UA_ASPECT=1:1 TEST_SIZE=640x360 TEST_RENDER=360x360
   xrun UA_DISPLAY=sdl UA_RENDER_SIZE=640x360 UA_PRESENT_THREAD=1 TEST_SIZE=1280x720 TEST_PRESENT=1
   xrun UA_DISPLAY=sdl UA_PRESENT_THREAD=full TEST_SIZE=1280x720 TEST_PRESENT=1
+  # another libEGL.so.1 first in the search path, SDL told its own (dArkOS: glvnd beside the Mali driver)
+  mkdir -p /tmp/other
+  echo "const char *eglQueryString(void *d, int n) { (void)d; (void)n; return 0; }" >/tmp/other/egl.c
+  gcc -shared -fPIC -Wl,-soname,libEGL.so.1 -o /tmp/other/libEGL.so.1 /tmp/other/egl.c
+  xrun UA_DISPLAY=auto ANDROID_FBDEV=/dev/null LD_LIBRARY_PATH=/tmp/other SDL_VIDEO_EGL_DRIVER=/usr/lib/aarch64-linux-gnu/libEGL.so.1 \
+       TEST_NOT_MAPPED=/tmp/other TEST_SIZE=1280x720
 
   weston --backend=headless-backend.so --width=1280 --height=720 --socket=wayland-1 --idle-time=0 >/tmp/weston.log 2>&1 &
   sleep 2

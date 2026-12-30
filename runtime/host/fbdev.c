@@ -664,6 +664,8 @@ void fbdev_swap_done(int ok)
     pthread_mutex_unlock(&g_lock);
 }
 
+static int g_driver_whole;                      // fbdev_driver_presents: the EGL driver shows the whole screen itself
+
 // The crop of the pans from now on: the new window's size when it is smaller than the screen
 static void set_crop(int w, int h)
 {
@@ -684,6 +686,7 @@ static void set_crop(int w, int h)
 // on (the old window's queued flips keep theirs: they are waited for first).
 void fbdev_new_window(int w, int h)
 {
+    if (g_driver_whole) return;                 // (its presents do not go through our pans: no crop)
     if (g_mode != FLIP_HOST) { if (g_track) set_crop(w, h); return; }
     pthread_once(&g_cond_once, cond_init);
     pthread_mutex_lock(&g_lock);
@@ -987,6 +990,7 @@ int fbdev_driver_presents(int *w, int *h, int *pw, int *ph)
     g_mode = FLIP_DRIVER;                    // the driver's own flips: no gate waits for ours
     pthread_cond_broadcast(&g_cond);
     pthread_mutex_unlock(&g_lock);
+    g_driver_whole = 1;
     int had = g_rw > 0;
     if (had) { g_gw = g_rw; g_gh = g_rh; g_rw = g_rh = 0; }
     g_vh = 0;                                // (its presents do not go through our pans: the GPU places the frame)

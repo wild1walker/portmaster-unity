@@ -63,6 +63,7 @@
 // nothing queued can read it, and the commands made after it see it. Any other goes to the driver as
 // before. Once anything the layer does not follow reads a buffer (the "not moved" cases), every
 // glBufferSubData goes to the driver. UA_GL_ARENA_SUBDATA=1 turns this on (off by default).
+#include "../android/egl_open.h"
 #include "glarena.h"
 
 #include <dlfcn.h>
@@ -828,7 +829,7 @@ static void *gl(void *(*next)(const char *), const char *name)
     if (!h) h = dlopen("libGLESv2.so", RTLD_NOW | RTLD_GLOBAL);
     p = h ? dlsym(h, name) : NULL;
     if (!p) {
-        void *e = dlopen("libEGL.so.1", RTLD_NOW | RTLD_GLOBAL);
+        void *e = egl_open();
         void *(*gpa)(const char *) = e ? (void *(*)(const char *))dlsym(e, "eglGetProcAddress") : NULL;
         p = gpa ? gpa(name) : NULL;
     }

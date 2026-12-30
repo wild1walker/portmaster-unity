@@ -1315,7 +1315,10 @@ legitimate, and not done: writing `config/system/idle_inhibit` (muOS's `idle.sh`
    config into the port folder (with a GOG build's `goggame-*.info`, the game's own file, beside
    the APK: GOG builds read it at `Application.dataPath + "/../"`, which is that folder; it is
    not part of the release). The end, in this order: the game's copy in `gamedata/` (used up by
-   step 6) is removed, `sync`, `.setup_done` marks the game set up, `sync`, and only then the
+   step 6) is removed, with the desktop player's files beside a data folder that lies in `gamedata/` itself
+   (`<Game>.x86_64`, `UnityPlayer.so`, ...; anything else there stays: a file the game reads from beside its data
+   folder, such as a DLC's, is for the port's `post_install` hook, which runs before this), `sync`,
+   `.setup_done` marks the game set up, `sync`, and only then the
    tools (`setup/`), the work folder (`gamedata/.setup/`) and the donors (`donor/`) go: a setup
    cut off there leaves a game that starts, never one that is neither set up nor able to set
    itself up, and the launcher removes what was left. The launcher exports
@@ -1438,6 +1441,10 @@ it. The steps, on a Mac:
    files), removed when the build ends and kept when the editor fails (`build.sh` prints its path;
    its `build.log` is the whole log). Before 2026-11-12 it was never removed: look for
    `$TMPDIR/tmp.*/donor` folders an older `build.sh` left.
+   Unity writes the folders it was built in into the donor (the editor's into `libil2cpp.so`, the project's into
+   `Assembly-CSharp.dll`): with the editor (the Unity Hub on Linux) or `$TMPDIR` under your home folder, the release
+   names it. `port package` warns of such a donor. Build with both outside it (`TMPDIR=/tmp/donor`; the editor
+   installed, or bound with `bwrap --bind`, elsewhere).
 5. **Package** with them: `DONORS=<DONORS dir> <port>/package.sh`, or `port package --donors <dir>`.
 
 Donors are never committed (a port's repository holds no Unity files; `port new`'s `.gitignore`
@@ -1813,7 +1820,7 @@ been tried in its Discord testing channel. What PortMaster asks for, and what `p
 
 | PortMaster wants | made by | the porter's part |
 |---|---|---|
-| `port.json`, version 4 (`name`, `items`, `attr`: title, porter, desc, inst, genres, `rtr`, `exp`, runtime, store, availability, reqs, arch, min_glibc) | `port new` (`<name>/port.json`; route hooks set Westonpack, `armhf`, glibc) | porter, desc, genres, store in port.toml |
+| `port.json`, version 4 (`name`, `items`, `attr`: title, porter, desc, inst, genres, `rtr`, `exp`, runtime, store, availability, reqs, arch, min_glibc) | `port new` (`<name>/port.json`; route hooks set Westonpack, `armhf`; min_glibc: 2.30, what ua_host needs, box64 2.29) | porter, desc, genres, store in port.toml |
 | `gameinfo.xml` (path, name, desc, release date, developer, publisher, genre, image) | `port new` (`<name>/gameinfo.xml`; the image: `./<name>/cover.png` when the port has a cover, else the screenshot) | developer, publisher, release date (look them up) |
 | `README.md`: Notes (a thank-you to the game's makers first), Controls (a row per bound button), Compile | `port new` (`README.md`) | `port.thanks`, `[controls]` |
 | `screenshot.png`: a real capture of the game running, 4:3, at least 640x480 | `package` ships it and checks its size; `tools/device/drive.sh` takes one | the capture |

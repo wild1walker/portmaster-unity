@@ -52,8 +52,14 @@ to the letters printed on the buttons that do each thing. Cuphead's `Pad.Letters
   anything but `xbox`, the Nintendo layout's letters; `xbox` the game's Xbox letters, for handhelds
   printed like an Xbox pad.
 - The firmware's SDL map decides where `a` is, and the letters follow it. PortMaster's own maps
-  are by position (its `mapper.py` turns EmulationStation's `b` into SDL's `a`), and so are Knulli's
-  (checked on the RG34XX-SP). muOS has two maps for its pad and a setting for them: **Modern** by
+  are by position where its `mapper.py` makes them (it turns EmulationStation's `b` into SDL's `a`), and so are
+  Knulli's (checked on the RG34XX-SP). `control.txt` runs `mapper.py` only where
+  `~/.config/emulationstation/es_input.cfg` exists; elsewhere a port gets the pad's line of PortMaster's stock
+  `gamecontrollerdb.txt`, which can be by letter. dArkOS4Clone on a GameConsole R36H is such a one (its `es_input.cfg`
+  is in `/etc/emulationstation`): `a:b1,b:b0`, with the pad's button 0 the one its device tree names B, so the game's
+  `a` is the button named A (where that handheld prints its letters was not looked at). Other firmwares were not
+  checked: `/tmp/gamecontrollerdb.txt` has the line a port got, and a README's table of buttons written on a handheld
+  with a map by position names A/B and X/Y the wrong way round on one by letter. muOS has two maps for its pad and a setting for them: **Modern** by
   position, and **Retro**, its default, by the printed letters (`a` = the button printed A, on the
   right; `x` the top one), as in muOS's own menus and its other ports. On Retro the game's jump is on
   the right button, as muOS set it, and the game's own Xbox letters are the printed ones, so the

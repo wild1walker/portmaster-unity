@@ -7,6 +7,7 @@
 #include "gldriver.h"
 #include "../android/android_shims.h"
 #include "../android/egl_glue.h"
+#include "../android/egl_open.h"
 
 #include <dlfcn.h>
 #include <stdint.h>
@@ -130,7 +131,8 @@ static int g_srot;                              // degrees the panel is turned (
 
 void display_frame_rect(int *x, int *y, int *w, int *h)
 {
-    if (g_sbars && g_sstate > 0 && !g_srot) { *x = g_sx; *y = g_sy; *w = g_sfw; *h = g_sfh; }
+    // (a frame the GPU scaler takes lies in the lower left until display_present_scaled, the swap's last step)
+    if (g_inplace) { *x = g_sx; *y = g_sy; *w = g_sfw; *h = g_sfh; }
 }
 
 // The surface's rectangles r[0..n) (GL's x, y, w, h; empty ones skipped) black: the bars around the
@@ -421,16 +423,23 @@ static int pbuffer_mode(void)
     return e && *e && *e != '0';
 }
 
-// The libEGL egl_glue will use (same search), opened RTLD_LOCAL: egl_glue still opens it
-// RTLD_GLOBAL on Unity's first EGL call, as it always has.
-static void *open_egl(void)
+// The libEGL an SDL window would come with (egl_open.h): ANDROID_SHIM_LIBEGL, else SDL's own choice. Opened
+// RTLD_LOCAL: egl_glue still opens its RTLD_GLOBAL on Unity's first EGL call, as it always has.
+static void *open_egl(const char **name)
 {
-    const char *names[] = { getenv("ANDROID_SHIM_LIBEGL"), "libEGL.so.1", "libEGL.so" };
-    for (int i = 0; i < 3; i++) {
-        void *h = names[i] && *names[i] ? dlopen(names[i], RTLD_NOW | RTLD_LOCAL) : NULL;
-        if (h) return h;
+    const char *glue = getenv("ANDROID_SHIM_LIBEGL");
+    return egl_open_first(glue && *glue ? glue : getenv("SDL_VIDEO_EGL_DRIVER"), RTLD_NOW | RTLD_LOCAL, name);
+}
+
+const char *display_choose_egl(void)
+{
+    const char *glue = getenv("ANDROID_SHIM_LIBEGL"), *sdl = getenv("SDL_VIDEO_EGL_DRIVER"), *name = NULL;
+    if (!(glue && *glue) && sdl && *sdl && display_sdl_possible() && open_egl(&name) && !strcmp(name, sdl)) {
+        setenv("ANDROID_SHIM_LIBEGL", sdl, 1);
+        fprintf(stderr, "[display] libEGL: %s, SDL's (SDL_VIDEO_EGL_DRIVER)\n", sdl);
     }
-    return NULL;
+    glue = getenv("ANDROID_SHIM_LIBEGL");
+    return glue && *glue && open_egl(&name) && !strcmp(name, glue) ? glue : NULL;
 }
 
 const char *display_auto_choice(char *why, size_t n)
@@ -439,7 +448,7 @@ const char *display_auto_choice(char *why, size_t n)
     const char *fb = getenv("ANDROID_FBDEV");
     if (!fb || !*fb) fb = "/dev/fb0";
     if (access(fb, F_OK) != 0) { snprintf(why, n, "no %s", fb); return "sdl"; }
-    void *egl = open_egl();
+    void *egl = open_egl(NULL);
     if (!egl) { snprintf(why, n, "no libEGL"); return "fbdev"; }   // Unity fails later, as before
     const char *(*query)(void *, int32_t) = (const char *(*)(void *, int32_t))dlsym(egl, "eglQueryString");
     int32_t (*get_error)(void) = (int32_t (*)(void))dlsym(egl, "eglGetError");

@@ -143,6 +143,22 @@ layout differs from glibc armhf (st_size etc.), so stat/fstat/lstat need convert
   - `--video-zero-copy` (port.toml `android_data.video_zero_copy = true`, off by default) lets `ua_host`
     give hardware-decoded pictures to that shader without a copy ([runtime.md](runtime.md#hardware-pictures-without-a-copy-um_zerocopy)).
 
+### A game that sets its own screen size
+
+`Screen.SetResolution` with a size other than the window's (often at a game's first start, before its options are saved)
+relies on Android's scaler, which is not there. Unity logs `Hardware resolution scaling not supported, falling back to
+software scaling (blit)`, and with the default `--blit never` makes no blit: the picture is drawn at the game's size from
+the bottom left corner, cut off at the right and the top where it is larger than the window. `[android_data] args` in
+port.toml sets the blit (seen with a 2022.3 game):
+
+- `["--blit", "auto"]` cures it on PowerVR handhelds. Until the game sets a size it costs nothing; from then on a copy of
+  the screen in every frame of that start (4 - 5 ms of the GPU's time at 1280x720 on a GE8300). On a Mali it changes
+  nothing: Unity's player takes that way by the GPU's name.
+- `["--blit", "always"]` cures it on a Mali too, with the copy in every frame of every start (about 0.6 ms a frame on a
+  Mali-G31 at 640x480; not run on a PowerVR).
+
+A game whose own options file or PlayerPrefs hold the screen size is better given the window's size there.
+
 ## 3. Managed assemblies
 
 - Shipped:

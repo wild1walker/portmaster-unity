@@ -384,6 +384,14 @@ hook post_install
 # the copy of the game the setup used up (its files went into the APK and OBB)
 top=${D#"$GD"/}; top=${top%%/*}
 case "$D" in "$W"/*) ;; *) [ -n "$top" ] && [ "$top" != "$(basename "$W")" ] && rm -rf "${GD:?}/$top";; esac
+# the folder's contents copied, not the folder: the desktop player's files beside the data folder too (nothing
+# reads them here). Anything else there stays: a DLC's files may be among it (a port's post_install hook takes those)
+if [ "$D" = "$GD/$top" ]; then
+  for f in "$GD/${top%_Data}".x86_64 "$GD/${top%_Data}".x86 "$GD/${top%_Data}".exe "$GD"/UnityPlayer.so "$GD"/UnityPlayer.dll \
+           "$GD"/UnityCrashHandler64.exe "$GD"/UnityCrashHandler32.exe; do
+    [ -f "$f" ] && rm -f "$f"
+  done
+fi
 # the game is marked set up, on the card, before the tools, the work folder and the donors go: a
 # power cut in between leaves a game that starts (the launcher removes what is left), never one
 # without the tools to finish it
