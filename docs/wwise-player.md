@@ -43,7 +43,8 @@ first: it has the buses and the game syncs' defaults that the other banks use.
   (little-endian), u8 step index (clamp to 0..88), u8 unused, 32 bytes of 4-bit codes, low nibble
   first. A channel's block is 64 samples: the header's sample, then 63 codes (the last code is
   unused). Standard IMA expansion. A last, short block holds fewer samples (`samples` says how many).
-- `pcm`: little-endian signed 16-bit, interleaved.
+- `pcm`: little-endian signed 16-bit, interleaved. Wwise 2019.1+ Platinum ADPCM (`0x8311`) media
+  are decoded to `pcm` during conversion so `wwplay` plays them with no extra runtime decoder.
 
 ### Vorbis codebooks: from the game's own Wwise
 
@@ -93,7 +94,9 @@ whether it found the library and its codebooks.
 Ids are Wwise's 32-bit ids as decimal strings (an event's id is the FNV-1 hash of its lower-case
 name, as `GetIDFromString` gives it). Volumes are in dB, pitch in cents, times in milliseconds. A
 key with its default value is left out: the defaults are given below. `wwise` is the release the
-bank format names (bank version 128 = 2017.2).
+bank format names (`128` = 2017.2, `135` = 2019.2, `145` = 2022.1). External media placed under a
+`Media/<id>.wem` subfolder (Wwise 2022+) are resolved alongside root `<id>.wem` files and packed
+once into `Init.uaww.pak` when an `Init` bank is present.
 
 ### MEDIA
 

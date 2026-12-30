@@ -70,4 +70,17 @@ impl<'a> Rd<'a> {
         let n = self.count(n, 4)?;
         (0..n).map(|_| self.u32()).collect()
     }
+    /// A NUL-terminated UTF-8 string (Wwise 2019.2+ / bank version 137+).
+    pub fn stz(&mut self) -> Result<String> {
+        let start = self.p;
+        while self.p < self.b.len() {
+            if self.b[self.p] == 0 {
+                let s = String::from_utf8_lossy(&self.b[start..self.p]).into_owned();
+                self.p += 1;
+                return Ok(s);
+            }
+            self.p += 1;
+        }
+        Err(format!("unterminated string at {start}"))
+    }
 }

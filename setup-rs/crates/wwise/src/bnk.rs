@@ -120,9 +120,12 @@ pub struct Globals {
     pub rtpc: Vec<(u32, f32)>,
 }
 
-pub fn globals(stmg: &[u8]) -> Result<Globals> {
+pub fn globals(stmg: &[u8], version: u32) -> Result<Globals> {
     let r = &mut Rd::new(stmg);
     let mut g = Globals::default();
+    if version > 140 {
+        r.u16()?; // uFilterBehavior (v141+)
+    }
     r.f32()?; // volume threshold
     r.u16()?; // max voices
     r.u16()?; // max dangerous virtual voices

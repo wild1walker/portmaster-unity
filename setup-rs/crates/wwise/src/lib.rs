@@ -21,7 +21,7 @@ use hirc::{prop, Base, Obj, Props, Tree};
 pub use rd::Result;
 
 /// The bank versions this reader knows.
-pub const VERSIONS: &[u32] = &[128];
+pub const VERSIONS: &[u32] = &[128, 135, 145];
 pub const FORMAT: u32 = 1;
 
 /// Wwise's release of a bank version (as docs/plugins.md lists them).
@@ -34,6 +34,8 @@ pub fn wwise_line(v: u32) -> &'static str {
         134 => "2019.1",
         135 => "2019.2",
         140 => "2021.1",
+        141 => "2021.1",
+        145 => "2022.1",
         _ => "?",
     }
 }
@@ -164,9 +166,23 @@ pub fn run(
     };
     log(&line);
     sum.lines.push(line);
+    let has_init = opened
+        .iter()
+        .any(|b| stem(&b.path).eq_ignore_ascii_case("init"));
+    let mut shared_media = BTreeSet::new();
     let mut docs = Vec::new();
     for b in &opened {
-        let doc = bank(b, banks, out, opts, &libs, &mut sum, log)?;
+        let doc = bank(
+            b,
+            banks,
+            out,
+            opts,
+            &libs,
+            has_init,
+            &mut shared_media,
+            &mut sum,
+            log,
+        )?;
         docs.push(doc);
     }
     if opts.check {
@@ -201,11 +217,14 @@ fn bank(
     out: &Path,
     opts: &Opts,
     libs: &[codebooks::Library],
+    has_init: bool,
+    shared_media: &mut BTreeSet<u32>,
     sum: &mut Summary,
     log: &mut dyn FnMut(&str),
 ) -> Result<Value> {
     let name = stem(&b.path);
-    let objs = hirc::objects(&b.hirc).map_err(|e| format!("{}: HIRC: {e}", b.path.display()))?;
+    let objs = hirc::objects(&b.hirc, b.version)
+        .map_err(|e| format!("{}: HIRC: {e}", b.path.display()))?;
     let mut ok = Vec::new();
     for (t, i, o) in &objs {
         match o {
@@ -236,8 +255,9 @@ fn bank(
     let mut events = Map::new();
     let mut attenuations = Map::new();
     let mut streamed = BTreeSet::new();
+    let mut loose = BTreeSet::new();
     for (_, i, o) in &ok {
-        if let Some(v) = node(*i, o, &mut cx, &mut streamed) {
+        if let Some(v) = node(*i, o, &mut cx, &mut streamed, &mut loose) {
             nodes.insert(i.to_string(), v);
         }
         match o {
@@ -311,15 +331,64 @@ fn bank(
             .iter()
             .map(|&(i, o, s)| (i, Some((o, s)), None))
             .collect();
+        let is_init = name.eq_ignore_ascii_case("init");
+        if is_init && has_init {
+            let mdir = dir.join("Media");
+            if let Ok(rd) = fs::read_dir(&mdir) {
+                let mut mfiles: Vec<(u32, PathBuf)> = rd
+                    .filter_map(|e| e.ok().map(|e| e.path()))
+                    .filter(|p| {
+                        p.is_file()
+                            && p.extension()
+                                .is_some_and(|x| x.eq_ignore_ascii_case("wem"))
+                    })
+                    .filter_map(|p| {
+                        p.file_stem()
+                            .and_then(|s| s.to_str())
+                            .and_then(|s| s.parse::<u32>().ok())
+                            .map(|id| (id, p))
+                    })
+                    .collect();
+                mfiles.sort_by_key(|x| x.0);
+                for (mid, p) in mfiles {
+                    shared_media.insert(mid);
+                    list.retain(|x| x.0 != mid);
+                    list.push((mid, None, Some(p)));
+                }
+            }
+        }
+        let find_wem = |s: u32| -> Option<PathBuf> {
+            let p_root = dir.join(format!("{s}.wem"));
+            if p_root.is_file() {
+                return Some(p_root);
+            }
+            let p_media = dir.join("Media").join(format!("{s}.wem"));
+            if p_media.is_file() {
+                return Some(p_media);
+            }
+            None
+        };
         for &s in &streamed {
-            let p = dir.join(format!("{s}.wem"));
-            if p.is_file() {
+            if !is_init && shared_media.contains(&s) {
+                continue;
+            }
+            if let Some(p) = find_wem(s) {
                 list.retain(|x| x.0 != s);
                 list.push((s, None, Some(p)));
             } else if !b.media.iter().any(|m| m.0 == s) {
                 problems.push(format!(
                     "{name}: streamed media {s}: no {s}.wem beside the banks"
                 ));
+            }
+        }
+        for &s in &loose {
+            if !is_init && shared_media.contains(&s) {
+                continue;
+            }
+            if !list.iter().any(|x| x.0 == s) {
+                if let Some(p) = find_wem(s) {
+                    list.push((s, None, Some(p)));
+                }
             }
         }
         for (mid, inbank, file) in list {
@@ -370,6 +439,16 @@ fn bank(
                                 w.data.1
                             ));
                         }
+                        wem::Codec::PtAdpcm
+                            if outbuf.len() as u64 != samples * 2 * w.channels as u64 =>
+                        {
+                            check_fail += 1;
+                            problems.push(format!(
+                                "check: media {mid}: PTADPCM decoded {} bytes, expected {}",
+                                outbuf.len(),
+                                samples * 2 * w.channels as u64
+                            ));
+                        }
                         _ => {}
                     }
                 }
@@ -401,7 +480,7 @@ fn bank(
                 match codec {
                     wem::Codec::Vorbis => n_vorbis += 1,
                     wem::Codec::Adpcm => n_adpcm += 1,
-                    wem::Codec::Pcm => n_pcm += 1,
+                    wem::Codec::PtAdpcm | wem::Codec::Pcm => n_pcm += 1,
                 }
                 Ok(())
             })();
@@ -446,7 +525,7 @@ fn bank(
     }
     let mut defaults = Map::new();
     if !b.stmg.is_empty() {
-        match bnk::globals(&b.stmg) {
+        match bnk::globals(&b.stmg, b.version) {
             Ok(g) => defaults = globals_json(&g),
             Err(e) => sum.problems.push(format!(
                 "{name}: STMG (the game syncs' defaults) left out: {e}"
@@ -534,7 +613,7 @@ fn scaling_name(s: u8) -> Option<&'static str> {
 fn add_rtpcs(rtpc: &mut Map<String, Value>, target: u32, list: &[hirc::Rtpc]) {
     for r in list {
         let p = match (r.kind, r.param) {
-            (0, 0 | 5 | 7) => "volume",
+            (0, 0 | 5 | 7 | 0x2B) => "volume",
             (0, 2) => "pitch",
             _ => continue,
         };
@@ -684,7 +763,13 @@ const NO_CODEBOOKS: &str = "(no codebooks)";
 const ENTRY_CUE: u32 = 43573010;
 const EXIT_CUE: u32 = 1539036744;
 
-fn node(nid: u32, o: &Obj, cx: &mut Ctx, streamed: &mut BTreeSet<u32>) -> Option<Value> {
+fn node(
+    nid: u32,
+    o: &Obj,
+    cx: &mut Ctx,
+    streamed: &mut BTreeSet<u32>,
+    loose: &mut BTreeSet<u32>,
+) -> Option<Value> {
     let mut m = Map::new();
     let t = match o {
         Obj::Sound { src, base } => {
@@ -693,6 +778,8 @@ fn node(nid: u32, o: &Obj, cx: &mut Ctx, streamed: &mut BTreeSet<u32>) -> Option
                 m.insert("media".into(), id(src.id));
                 if src.stream != 0 {
                     streamed.insert(src.id);
+                } else {
+                    loose.insert(src.id);
                 }
             } else {
                 m.insert("plugin".into(), json!(src.plugin));
@@ -844,8 +931,12 @@ fn node(nid: u32, o: &Obj, cx: &mut Ctx, streamed: &mut BTreeSet<u32>) -> Option
         } => {
             base_json(&mut m, nid, base, cx);
             for s in sources {
-                if s.stream != 0 {
-                    streamed.insert(s.id);
+                if s.plugin & 0x0f == 1 && s.id != 0 {
+                    if s.stream != 0 {
+                        streamed.insert(s.id);
+                    } else {
+                        loose.insert(s.id);
+                    }
                 }
             }
             let cl: Vec<Value> = clips

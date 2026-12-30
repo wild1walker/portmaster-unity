@@ -37,6 +37,7 @@ pub struct Marker {
 pub enum Codec {
     Vorbis,
     Adpcm,
+    PtAdpcm,
     Pcm,
 }
 
@@ -45,7 +46,7 @@ impl Codec {
         match self {
             Codec::Vorbis => "vorbis",
             Codec::Adpcm => "adpcm",
-            Codec::Pcm => "pcm",
+            Codec::PtAdpcm | Codec::Pcm => "pcm",
         }
     }
 }
@@ -175,6 +176,13 @@ impl Wem {
             0x0002 if self.bits == 4 && self.block_align as u32 == 0x24 * self.channels as u32 => {
                 Ok(Codec::Adpcm)
             }
+            0x8311
+                if self.channels > 0
+                    && self.block_align as u32 % self.channels as u32 == 0
+                    && (self.block_align as u32 / self.channels as u32) >= 6 =>
+            {
+                Ok(Codec::PtAdpcm)
+            }
             0x0001 | 0xFFFE if self.bits == 16 => Ok(Codec::Pcm),
             f => Err(format!(
                 "codec 0x{f:04x} ({} bits, block {}) is not one the player reads",
@@ -200,8 +208,131 @@ impl Wem {
                 }
                 n
             }
+            Codec::PtAdpcm => {
+                let ba = self.block_align as u64;
+                let fs = ba / ch;
+                let spf = 2 + (fs - 5) * 2;
+                let mut n = (size / ba) * spf;
+                let rest = size % ba;
+                let rch = rest / ch;
+                if rch >= 5 {
+                    n += 2 + (rch - 5) * 2;
+                }
+                n
+            }
             Codec::Pcm => size / (2 * ch),
         })
+    }
+}
+
+/// Wwise 2019.1+ Platinum ADPCM (`0x8311`) lookup table `[index][nibble] -> (step, next_index)`.
+const PTADPCM_TABLE: [[(i32, u8); 16]; 16] = [
+    [
+        (-14, 2), (-10, 2), (-7, 1), (-5, 1), (-3, 0), (-2, 0), (-1, 0), (0, 0),
+        (0, 0), (1, 0), (2, 0), (3, 0), (5, 1), (7, 1), (10, 2), (14, 2),
+    ],
+    [
+        (-28, 3), (-20, 3), (-14, 2), (-10, 2), (-7, 1), (-5, 1), (-3, 1), (-1, 0),
+        (1, 0), (3, 1), (5, 1), (7, 1), (10, 2), (14, 2), (20, 3), (28, 3),
+    ],
+    [
+        (-56, 4), (-40, 4), (-28, 3), (-20, 3), (-14, 2), (-10, 2), (-6, 2), (-2, 1),
+        (2, 1), (6, 2), (10, 2), (14, 2), (20, 3), (28, 3), (40, 4), (56, 4),
+    ],
+    [
+        (-112, 5), (-80, 5), (-56, 4), (-40, 4), (-28, 3), (-20, 3), (-12, 3), (-4, 2),
+        (4, 2), (12, 3), (20, 3), (28, 3), (40, 4), (56, 4), (80, 5), (112, 5),
+    ],
+    [
+        (-224, 6), (-160, 6), (-112, 5), (-80, 5), (-56, 4), (-40, 4), (-24, 4), (-8, 3),
+        (8, 3), (24, 4), (40, 4), (56, 4), (80, 5), (112, 5), (160, 6), (224, 6),
+    ],
+    [
+        (-448, 7), (-320, 7), (-224, 6), (-160, 6), (-112, 5), (-80, 5), (-48, 5), (-16, 4),
+        (16, 4), (48, 5), (80, 5), (112, 5), (160, 6), (224, 6), (320, 7), (448, 7),
+    ],
+    [
+        (-896, 8), (-640, 8), (-448, 7), (-320, 7), (-224, 6), (-160, 6), (-96, 6), (-32, 5),
+        (32, 5), (96, 6), (160, 6), (224, 6), (320, 7), (448, 7), (640, 8), (896, 8),
+    ],
+    [
+        (-1792, 9), (-1280, 9), (-896, 8), (-640, 8), (-448, 7), (-320, 7), (-192, 7), (-64, 6),
+        (64, 6), (192, 7), (320, 7), (448, 7), (640, 8), (896, 8), (1280, 9), (1792, 9),
+    ],
+    [
+        (-3584, 10), (-2560, 10), (-1792, 9), (-1280, 9), (-896, 8), (-640, 8), (-384, 8), (-128, 7),
+        (128, 7), (384, 8), (640, 8), (896, 8), (1280, 9), (1792, 9), (2560, 10), (3584, 10),
+    ],
+    [
+        (-7168, 11), (-5120, 11), (-3584, 10), (-2560, 10), (-1792, 9), (-1280, 9), (-768, 9), (-256, 8),
+        (256, 8), (768, 9), (1280, 9), (1792, 9), (2560, 10), (3584, 10), (5120, 11), (7168, 11),
+    ],
+    [
+        (-14336, 11), (-10240, 11), (-7168, 11), (-5120, 11), (-3584, 10), (-2560, 10), (-1536, 10), (-512, 9),
+        (512, 9), (1536, 10), (2560, 10), (3584, 10), (5120, 11), (7168, 11), (10240, 11), (14336, 11),
+    ],
+    [
+        (-28672, 11), (-20480, 11), (-14336, 11), (-10240, 11), (-7168, 11), (-5120, 11), (-3072, 11), (-1024, 10),
+        (1024, 10), (3072, 11), (5120, 11), (7168, 11), (10240, 11), (14336, 11), (20480, 11), (28672, 11),
+    ],
+    [(0, 0); 16],
+    [(0, 0); 16],
+    [(0, 0); 16],
+    [(0, 0); 16],
+];
+
+fn decode_ptadpcm(data: &[u8], ch: usize, block_align: usize, out: &mut Vec<u8>) {
+    let fs = block_align / ch;
+    let spf = 2 + (fs - 5) * 2;
+    let nblocks = data.len() / block_align;
+    let rest = data.len() % block_align;
+    let rch = rest / ch;
+    let tail_samples = if rch >= 5 { 2 + (rch - 5) * 2 } else { 0 };
+    out.reserve((nblocks * spf + tail_samples) * ch * 2);
+    let mut chbuf = vec![0i16; ch * spf];
+    let decode_block = |blk: &[u8], fsz: usize, ns: usize, chbuf: &mut [i16], out: &mut Vec<u8>| {
+        for c in 0..ch {
+            let f = &blk[c * fsz..(c + 1) * fsz];
+            let mut h2 = i16::from_le_bytes([f[0], f[1]]) as i32;
+            let mut h1 = i16::from_le_bytes([f[2], f[3]]) as i32;
+            let mut idx = (f[4] as usize).min(12);
+            let dst = &mut chbuf[c * ns..(c + 1) * ns];
+            dst[0] = h2 as i16;
+            dst[1] = h1 as i16;
+            for i in 0..ns - 2 {
+                let b = f[5 + (i >> 1)];
+                let nib = if (i & 1) == 0 { b & 0x0f } else { b >> 4 } as usize;
+                let (step, next) = PTADPCM_TABLE[idx][nib];
+                idx = next as usize;
+                let s = (step + 2 * h1 - h2).clamp(-32768, 32767);
+                dst[2 + i] = s as i16;
+                h2 = h1;
+                h1 = s;
+            }
+        }
+        for i in 0..ns {
+            for c in 0..ch {
+                out.extend_from_slice(&chbuf[c * ns + i].to_le_bytes());
+            }
+        }
+    };
+    for bi in 0..nblocks {
+        decode_block(
+            &data[bi * block_align..(bi + 1) * block_align],
+            fs,
+            spf,
+            &mut chbuf,
+            out,
+        );
+    }
+    if tail_samples > 0 {
+        decode_block(
+            &data[nblocks * block_align..nblocks * block_align + rch * ch],
+            rch,
+            tail_samples,
+            &mut chbuf,
+            out,
+        );
     }
 }
 
@@ -218,6 +349,15 @@ pub fn convert(
     match w.codec()? {
         Codec::Adpcm | Codec::Pcm => {
             out.extend_from_slice(&wem[w.data.0..w.data.0 + w.data.1]);
+            Ok(())
+        }
+        Codec::PtAdpcm => {
+            decode_ptadpcm(
+                &wem[w.data.0..w.data.0 + w.data.1],
+                w.channels as usize,
+                w.block_align as usize,
+                out,
+            );
             Ok(())
         }
         Codec::Vorbis => {
