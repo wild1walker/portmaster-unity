@@ -32,6 +32,14 @@
 //               uniform's values and the location it was asked for, a map's flushed bytes, a texture upload
 //               as its size (row length, alignment), client-side indices, a frame per swap, the file closed
 //               after UA_GL_REC_FILE_FRAMES; argv[2] keeps the file there for glreplay's test
+//   thread      UA_GL_REC=thread with a host display (fake_rec_egl.c as libEGL.so.1): each swap is made on the GL
+//               thread, which has the host's window current through the host (else SDL's swap shows nothing);
+//               the render thread gets context and window back when it needs them, and for its swap interval,
+//               with the surface the host has by then
+//   threadegl   the same without a host display: through eglMakeCurrent, on the surface it was made with
+#include <dlfcn.h>
+#include <pthread.h>
+#include <EGL/egl.h>
 #include <stdio.h>
 #include <stdint.h>
 #include <zlib.h>
@@ -43,13 +51,44 @@
 #include "../glpresent.h"
 #include "../../android/egl_glue.h"
 
-// (glrec.c's UA_GL_REC=thread hands Unity's context over through these; not tested here)
+// (glrec.c's UA_GL_REC=thread hands Unity's context over through these)
 void glopt_rethread(void) {}
 void glspec_rethread(void) {}
 void glpresent_tstate_take(glpresent_tstate *s) { (void)s; }
 void glpresent_tstate_give(const glpresent_tstate *s) { (void)s; }
 int glpresent_active(void) { return 0; }
-void egl_glue_set_swap_offload(int (*offload)(egl_glue_swap_fn, void *, void *)) { (void)offload; }
+static int (*g_offload)(egl_glue_swap_fn, void *, void *);
+void egl_glue_set_swap_offload(int (*offload)(egl_glue_swap_fn, void *, void *)) { g_offload = offload; }
+
+// the host display as SDL is: the thread that has its window current is the one that made it so through it,
+// and the window's surface may be another one from one swap to the next
+static EGLBoolean (*f_MakeCurrent)(EGLDisplay, EGLSurface, EGLSurface, EGLContext);
+static EGLContext (*f_GetCurrentContext)(void);
+static EGLSurface (*f_GetCurrentSurface)(EGLint);
+static EGLSurface h_surface = (EGLSurface)0x50;
+static __thread int h_window;
+int egl_glue_host_current(void) { return h_window; }
+int egl_glue_host_make_current(void *ctx)
+{
+    EGLSurface s = ctx ? h_surface : EGL_NO_SURFACE;
+    if (!f_MakeCurrent((EGLDisplay)0xd1, s, s, ctx)) return -1;
+    h_window = ctx != NULL;
+    return 0;
+}
+static pthread_t t_render;
+static int t_swaps, t_shown;                     // the swaps made on another thread than the render thread; with all current there
+static int t_host, t_replace;                    // a host display; it puts another surface in place at the swap
+static unsigned t_swap(void *d, void *s)
+{
+    (void)d; (void)s;
+    if (!pthread_equal(pthread_self(), t_render)) t_swaps++;
+    if (h_window == t_host && f_GetCurrentContext() == (EGLContext)0xc0 && f_GetCurrentSurface(EGL_DRAW) == h_surface) t_shown++;
+    if (t_replace) { t_replace = 0; h_surface = (EGLSurface)0x51; f_MakeCurrent((EGLDisplay)0xd1, h_surface, h_surface, (EGLContext)0xc0); }
+    return 1;
+}
+static int t_interval_ok;
+static unsigned t_interval(void *d, int n) { (void)d; (void)n; t_interval_ok += h_window && f_GetCurrentContext() == (EGLContext)0xc0; return 1; }
+static void *t_next(const char *name) { return !strcmp(name, "eglSwapInterval") ? (void *)t_interval : NULL; }
 
 extern char fake_log[16384];
 static int failures;
@@ -82,6 +121,8 @@ int main(int argc, char **argv)
     const char *mode = !strcmp(m, "census") || !strcmp(m, "file") ? "census" : (!strcmp(m, "hold") || !strcmp(m, "copy") || !strcmp(m, "clientidx") ||
                                                           !strcmp(m, "clientarray") || !strcmp(m, "map") || !strcmp(m, "texsub") ||
                                                           !strcmp(m, "blackbox")) ? "1" : "2";
+    int threaded = !strcmp(m, "thread") || !strcmp(m, "threadegl");
+    if (threaded) mode = "thread";
     setenv("UA_GL_REC", mode, 1);
     setenv("UA_GL_REC_LOG", "0", 1);
     if (!strcmp(m, "opt")) setenv("UA_GL_REC_OPT", "end", 1);
@@ -101,7 +142,20 @@ int main(int argc, char **argv)
         setenv("UA_GL_REC_FILE", trf, 1);
         setenv("UA_GL_REC_FILE_FRAMES", "2", 1);
     }
-    g_t = glrec_table(NULL);
+    int *refused = NULL;
+    if (threaded) {
+        void *e = dlopen("libEGL.so.1", RTLD_NOW | RTLD_GLOBAL);
+        *(void **)&f_MakeCurrent = e ? dlsym(e, "eglMakeCurrent") : NULL;
+        *(void **)&f_GetCurrentContext = e ? dlsym(e, "eglGetCurrentContext") : NULL;
+        *(void **)&f_GetCurrentSurface = e ? dlsym(e, "eglGetCurrentSurface") : NULL;
+        refused = e ? dlsym(e, "fake_egl_refused") : NULL;
+        if (!refused) { printf("FAIL: not the fake libEGL\n"); return 1; }
+        t_render = pthread_self();
+        t_host = !strcmp(m, "thread");
+        if (t_host) egl_glue_host_make_current((void *)0xc0);
+        else f_MakeCurrent((EGLDisplay)0xd1, h_surface, h_surface, (EGLContext)0xc0);
+    }
+    g_t = glrec_table(threaded ? t_next : NULL);
     CHECK(g_t && g_t[0].name);
     SWAP();                                     // (the render thread: this one; recording from now on)
     RESET();
@@ -109,6 +163,31 @@ int main(int argc, char **argv)
         BIND(1); CLEAR(GL_COLOR_BUFFER_BIT); DRAW(3);
         CHECK(HAS("bind(1) clear(C fb1") && HAS("draw(fb1 3)"));
         SWAP();
+    } else if (threaded) {
+#define TSWAP() CHECK(g_offload && g_offload(t_swap, (void *)0xd1, (void *)0x50) == 1)
+#define HERE() (f_GetCurrentContext() == (EGLContext)0xc0 && f_GetCurrentSurface(EGL_DRAW) == h_surface && h_window == t_host)
+        BIND(1); CLEAR(GL_COLOR_BUFFER_BIT); DRAW(3);
+        TSWAP();
+        CHECK(f_GetCurrentContext() == (EGLContext)0xa0 && !h_window);   // its own context, and not the window
+        BIND(1); DRAW(6);
+        t_replace = t_host;                      // (before the hand-over: the first frame's swap may take it as well)
+        TSWAP();
+        CALL(glGetError, GLenum (*)(void));      // Unity's context wanted here
+        CHECK(HERE());
+        CHECK(t_swaps == 2 && t_shown == 2 && HAS("draw(fb1 3)") && HAS("draw(fb1 6)") && at("draw(fb1 6)") < at("geterror"));
+        CHECK(h_surface == (t_host ? (EGLSurface)0x51 : (EGLSurface)0x50));
+        BIND(1); DRAW(9);
+        TSWAP();                                 // and over again
+        BIND(1); DRAW(12);
+        if (t_host) {
+            CALL(eglSwapInterval, unsigned (*)(void *, int), (void *)0xd1, 1);
+            CHECK(t_interval_ok == 1 && HERE());
+        }
+        TSWAP();
+        CALL(glGetError, GLenum (*)(void));
+        CHECK(HERE());
+        CHECK(t_swaps == 4 && t_shown == 4 && HAS("draw(fb1 9)") && HAS("draw(fb1 12)"));
+        CHECK(*refused == 0);
     } else if (!strcmp(m, "hold")) {
         BIND(1); CLEAR(GL_COLOR_BUFFER_BIT); DRAW(3);
         CHECK(fake_log[0] == 0);

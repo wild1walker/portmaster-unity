@@ -185,7 +185,7 @@ android_window_set_size(w, h);          // the drawable size: what Unity is told
 | `eglGetCurrentSurface`, `eglQuerySurface` | that handle when the real current surface is the one the host made current on this thread (Unity's `IsCurrentInternal` compares it before every present); queries go to the real surface |
 | `eglDestroySurface` of it | no-op; the next `eglCreateWindowSurface` returns it again (pause/resume) |
 | `eglMakeCurrent(host surface, ctx)` | `make_current(ctx)` (`SDL_GL_MakeCurrent(window, ctx)`, which keeps SDL's per-thread current window right); releases and other surfaces go to the real call after `make_current(NULL)` |
-| `eglSwapBuffers(host surface)` | the swap hook, then `swap()` (`SDL_GL_SwapWindow`: KMSDRM flips there, newer SDLs pace Wayland there); the real call if this thread did not make the surface current through `make_current` |
+| `eglSwapBuffers(host surface)` | the swap hook, then `swap()` (`SDL_GL_SwapWindow`: KMSDRM flips there, newer SDLs pace Wayland there); the real call if this thread did not make the surface current through `make_current`. A host thread that makes the swaps (`UA_GL_REC=thread`) takes the window over with `egl_glue_host_make_current` |
 | `eglSwapInterval` | `swap_interval()` (`SDL_GL_SetSwapInterval`; SDL keeps its own copy for Wayland and KMSDRM) |
 | `eglSurfaceAttrib(host surface)` (2020.3+) | the real surface the host has current; attributes the driver accepted are set again on a surface the window system puts in its place (KMSDRM) |
 | `eglGetProcAddress` | what an import of that name resolves to (the loader's tables in order, these wrappers first without the loader) |

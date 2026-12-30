@@ -485,6 +485,18 @@ static void host_track_current(void)
     }
 }
 
+int egl_glue_host_current(void) { return g_host_set && t_host_made; }
+
+int egl_glue_host_make_current(void *ctx)
+{
+    if (!g_host_set || !ensure()) return -1;
+    if (g_host.make_current(g_host.user, ctx) != 0) return -1;
+    t_host_made = ctx != NULL;
+    if (ctx) host_track_current();
+    else t_host_real = NULL;
+    return 0;
+}
+
 static EGLDisplay host_eglGetDisplay(void *native)
 {
     if (!g_host_set) return ensure() && real.GetDisplay ? real.GetDisplay(native) : NULL;

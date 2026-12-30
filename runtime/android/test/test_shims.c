@@ -906,6 +906,13 @@ static void test_host_display(const char *fakeegl)
     CHECK(CreateWindowSurface(D, C, w, NULL) == H && window_calls == 0);
     egl_glue_set_window_hook(NULL);
     egl_glue_set_swap_hook(NULL, NULL);
+    // Unity's context handed to a host thread and back through the host (glrec.c's GL thread; one thread here)
+    int c1 = hd_currents, r1 = hd_releases;
+    CHECK(egl_glue_host_current() == 1);
+    CHECK(egl_glue_host_make_current(NULL) == 0 && hd_releases == r1 + 1 && egl_glue_host_current() == 0 && GetCurrentSurface(0x3059) == NULL);
+    hd_real = (void *)0x5f10;                              // the window system's surface is another one by now
+    CHECK(egl_glue_host_make_current(ctx) == 0 && hd_currents == c1 + 1 && egl_glue_host_current() == 1 && GetCurrentSurface(0x3059) == H);
+    CHECK(QuerySurface(D, H, 0x3057, &v) == 1 && *queried == (void *)0x5f10 && *attrib_surface == (void *)0x5f10);
     CHECK(SwapInterval(D, 2) == 1 && hd_interval == 2 && *interval == -1);
     CHECK(SwapInterval((void *)0xd0, 0) == 1 && *interval == 0);
     CHECK(MakeCurrent(D, NULL, NULL, NULL) == 1);
@@ -926,6 +933,7 @@ static void test_host_display(const char *fakeegl)
     CHECK(GetProcAddress("eglGetFrameTimestampsANDROID") == NULL);
     egl_glue_set_host_display(NULL);
     CHECK(GetDisplay(NULL) == (void *)0xd0);
+    CHECK(egl_glue_host_current() == 0 && egl_glue_host_make_current(ctx) != 0);
 }
 
 // ---- libmediandk: stubs failing the NDK way (Unity 2022.3 links against it) ---------------------
