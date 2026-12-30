@@ -1166,7 +1166,9 @@ thread-pool worker ended, in its first level's load on the G350 (2026-11-28); `t
 same hunk) fixed it. So has the 2022.3 line: Streets of Rogue (2022.3.60f1) crashed there on every way back to
 its main menu (a TrimUI Smart Pro, 2026-12-25: the same frames in a thread named UnityMain or in its pathfinding
 thread, then a picture that stands still); `thread-exit-2022.3.patch` (the same hunk again: the 2021.3 file fits
-that tree as it is) fixed it. build-mono.sh now applies the patch to every line that has one, 2017.4 only with the
+that tree as it is) fixed it. `thread-exit-2019.4.patch` and `thread-exit-2021.2.patch` carry the same fix for
+the 2019.4 and 2021.2 lines (seen on a 2019.4 and a 2021.2 Windows Mono game when worker threads exited).
+build-mono.sh now applies the patch to every line that has one, 2017.4 only with the
 managed allocator.
 
 **The 2017.4 line (Mono 5.0.1, Cuphead)**: its collector (bdwgc 7.6) has no thread-local free lists on
