@@ -549,10 +549,10 @@ What the path does (`dxbc.py`, `convert.add_gles3_d3d11`), for Unity 5.6 and 201
 
 Not carried over, because it is not in the bytecode: what the HLSL decided per platform at
 compile time. Where a shader tested `UNITY_REVERSED_Z`, `UNITY_NEAR_CLIP_VALUE` or
-`UNITY_UV_STARTS_AT_TOP`, the program keeps Direct3D's choice: clip-space depth arithmetic for
-reversed Z (the shadow caster bias `UnityApplyLinearShadowBias`, fog distance from clip-space z
-`UNITY_Z_0_FAR_FROM_CLIPSPACE`, effects that turn depth values around or draw at the near plane)
-and flips for Direct3D's top-left texture origin (other than the two undone below).
+`UNITY_UV_STARTS_AT_TOP`, the program keeps Direct3D's choice (other than the shadow, full-screen
+and GrabPass idioms undone below): fog distance from clip-space z
+`UNITY_Z_0_FAR_FROM_CLIPSPACE` and custom effects that turn depth values around or draw at the
+near plane.
 Ordinary drawing is not affected: matrices, `_ProjectionParams`, `_ZBufferParams`,
 `_ScreenParams` and texel sizes are set by the engine for the API it runs on, so sprites, UI,
 lighting and post effects that only sample textures come out as on PC. A row-major matrix
@@ -574,9 +574,14 @@ upside down, and the passes that compute values from the coordinate got them mir
 dark ones belong), so with post-processing on, the final `UberPost` turned a dark picture
 green (Die to Play, Unity 6000.1, URP 17). In a vertex stage that reads `gl_VertexID`, HLSLcc's
 `<t> = (-<v>) + 1.0;` where `<v>` is traced back (through the stage's temporaries) to
-`float(id & 2)` or `float(((id >> 1) + (id & 1)) & 1)` becomes `<t> = <v>;`, which is what
+`float(id & 2)` or `float(((id >> 1) + (id & 1)) & 1)` becomes `<t> = <v>;` (and likewise for
+the `vec2` form `<v> * vec2(1.0, -1.0) + vec2(0.0, 1.0)`), which is what
 Unity's own GL compile of the same HLSL gives; Shader Graph's full-screen target flips under the
 macro unless its global `_FlipY` is set (URP never sets it), so its `_FlipY<0.5` becomes `false`.
+Post-Processing Stack v2's `VertDefault` / `TransformTriangleVertexToUV` passes draw a clip-space
+triangle mesh (`in_POSITION0` copied straight to `gl_Position`, no MVP matrices) instead of
+`gl_VertexID`, and their baked `vec2(0.5, -0.5)` / `vec4(0.5, -0.5, 0.5, -0.5)` flips are undone
+the same way (`dxbc.gl_ppv2_origin`, logged as `ppv2-origin`).
 Other flips of such geometry stay (the lens flare's own `u = 1 - u`). Still Direct3D's: the
 fragment-side reconstruction of clip-space positions (`ComputeClipSpacePosition`'s `y = -y`,
 used where a pass rebuilds world positions from depth: SSAO, motion vectors, depth of field) and
@@ -589,10 +594,30 @@ not stored upside down, so every read of a GrabPass texture came out upside down
 Windows game's distortion zones and water: the whole picture inside them turned over). In a vertex
 stage, after the clip position `P` went to `gl_Position`, HLSLcc writes it as `T.y = (-P.y);` then
 `D.xy = P.ww + T.xy;`, or as `D.xy = P.xy * vec2(1.0, -1.0) + P.ww;`, and then
-`vs_X.xy = D.xy * vec2(0.5, 0.5);`: the negation goes, which is what Unity's own GL compile of the
-same HLSL gives. `ComputeScreenPos` (`_ProjectionParams.x`, a uniform the engine sets per API) is
+`vs_X.xy = D.xy * vec2(0.5, 0.5);`, or pre-halved as `T.xyz = P.xwy * vec3(0.5, 0.5, -0.5);` (or
+`P.wxy`) followed by `vs_X.xy = T.xz + T.yy;` (`T.yz + T.xx`): the negation goes, which is what
+Unity's own GL compile of the same HLSL gives. `ComputeScreenPos` (`_ProjectionParams.x`, a uniform the engine sets per API) is
 not this shape and stays. Checked on that game: its four GrabPass shaders (two distortion zones,
 two water shaders) were the only ones whose programs changed.
+
+**Shadow reversed-Z idioms** are undone too (`dxbc.gl_reversed_z`, logged as `shadow-bias`,
+`cube-shadow-z`, `sss-depth-z` and `sss-cascade-z`). Under `UNITY_REVERSED_Z`, Direct3D 11
+shadow casters clamp `unity_LightShadowBias.x / w` to `[-1, 0]` and pancake near-plane vertices
+with `min(w, z)`, point-light shadow reads invert `1.0 - mydist` after `_LightProjectionParams`,
+and `Internal-ScreenSpaceShadows` inverts `_CameraDepthTexture` (`1.0 - depth`) and shifts
+out-of-range cascade depths by `1 - sum`. On OpenGL ES 3.00 (standard non-reversed Z), those
+break directional, point and screen-space shadows; `gl_reversed_z` rewrites the four patterns to
+their OpenGL forms (`[0, 1]` bias clamp, `max(-w, z)` pancaking, uninverted depth and cascade Z).
+
+**URP Forward+ and mobile light array limits** are adapted on the Direct3D 11 route too
+(`dxbc.gl_urp_forward_plus`, logged as `urp-fp-ubo`, `urp-mobile-lights` and `scale-bias-rt-y`):
+`URP_ZBins[1024]` and `urp_Tiles[4096]` are wrapped into GLES3 uniform blocks
+(`URP_ZBinBuffer` and `urp_TileBuffer` sized to 1,024 `vec4`s / 16 KB, matching
+`CommandBuffer.SetGlobalConstantBuffer` and GLES3's `maxTileWords`), desktop URP additional-light
+and reflection-probe arrays (`256 -> 32`, `64 -> 32`, `448 -> 224`) are sized to URP's mobile
+limits so fragment stages stay within Mali's 4,096 uniform components (as `urp_mobile_lights` does
+on the Metal route), and baked D3D11 `1.0 - (y * _ScaleBiasRt.x + _ScaleBiasRt.y)` flips in
+fragment stages are undone for OpenGL's bottom-up `gl_FragCoord.y`.
 
 ### GL binding info (Unity 2019.1+)
 

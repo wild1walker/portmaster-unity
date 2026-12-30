@@ -959,7 +959,8 @@ pub fn add_gles3_d3d11(
     }
     let gl_info = line >= (2019, 1);
     let compact = line >= (2020, 1);
-    let separate = serializer == Some(bindings::SEPARATE_PARAMS_FROM);
+    let separate = serializer == Some(bindings::SEPARATE_PARAMS_FROM)
+        && entries.iter().any(|e| matches!(e, Some(Slot::Params { .. })));
     let mut cache: HashMap<((i64, Option<i64>), (i64, Option<i64>)), Cached> = HashMap::new();
 
     // the binding info of a subprogram (its entry, parameter entry, shared parameters), or why not
@@ -1060,17 +1061,23 @@ pub fn add_gles3_d3d11(
                 let pss = pick(&flist, &fpbi, &dxbc::PIXEL_TYPES);
                 let vuse: KeySet = vss.iter().flat_map(|(sp, _)| keyset(sp)).collect();
                 let puse: KeySet = pss.iter().flat_map(|(sp, _)| keyset(sp)).collect();
+                let shared: KeySet = vuse.intersection(&puse).cloned().collect();
+                let mut p_by_key: HashMap<(Option<i128>, KeySet), Vec<(&Value, Option<i64>, KeySet)>> =
+                    HashMap::new();
+                for (psp, ppi) in &pss {
+                    let b = keyset(psp);
+                    let ptier = psp.get("m_ShaderHardwareTier").and_then(Value::as_int);
+                    let bk: KeySet = b.intersection(&shared).cloned().collect();
+                    p_by_key.entry((ptier, bk)).or_default().push((psp, *ppi, b));
+                }
                 for (vsp, vpi) in &vss {
                     let a = keyset(vsp);
                     let tier = vsp.get("m_ShaderHardwareTier").and_then(Value::as_int);
+                    let ak: KeySet = a.intersection(&shared).cloned().collect();
                     let mut pairs: Vec<(Option<(&Value, Option<i64>)>, KeySet)> = Vec::new();
-                    for (psp, ppi) in &pss {
-                        let b = keyset(psp);
-                        if psp.get("m_ShaderHardwareTier").and_then(Value::as_int) == tier
-                            && b.intersection(&vuse).all(|k| a.contains(k))
-                            && a.intersection(&puse).all(|k| b.contains(k))
-                        {
-                            pairs.push((Some((psp, *ppi)), a.union(&b).cloned().collect()));
+                    if let Some(matches) = p_by_key.get(&(tier, ak)) {
+                        for (psp, ppi, b) in matches {
+                            pairs.push((Some((*psp, *ppi)), a.union(b).cloned().collect()));
                         }
                     }
                     if pairs.is_empty() {
