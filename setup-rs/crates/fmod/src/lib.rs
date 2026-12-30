@@ -92,7 +92,7 @@ fn g(x: &Guid) -> Value {
 /// The game's FMOD library: the file, or `libfmod.so` in the folder, or in the `Plugins` folder
 /// nearest above the banks (any architecture below it).
 pub fn find_lib(banks: &Path, given: Option<&Path>) -> Option<PathBuf> {
-    let names = ["libfmod.so", "libfmodL.so"];
+    let names = ["libfmod.so", "libfmodL.so", "fmodstudio.dll", "fmod.dll", "fmodstudioL.dll", "fmodL.dll"];
     let in_dir = |d: &Path| -> Option<PathBuf> {
         for n in names {
             let p = d.join(n);
@@ -203,6 +203,30 @@ impl Conv<'_> {
                     }
                 }
             }
+            for bx in t.async_boxes.iter().chain(&t.locked) {
+                if let Some(it) = b.insts.get(&bx.inst) {
+                    if let Some(body) = &it.body {
+                        for c in &body.cond {
+                            if !params.contains(&c.0) && b.params.contains_key(&c.0) {
+                                params.push(c.0);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for l in &lays {
+            for ig in &l.instruments {
+                if let Some(it) = b.insts.get(ig) {
+                    if let Some(body) = &it.body {
+                        for c in &body.cond {
+                            if !params.contains(&c.0) && b.params.contains_key(&c.0) {
+                                params.push(c.0);
+                            }
+                        }
+                    }
+                }
+            }
         }
         let pidx = |p: &Guid, params: &Vec<Guid>| params.iter().position(|x| x == p).map(|i| i as i64).unwrap_or(-1);
         o.insert(
@@ -231,6 +255,12 @@ impl Conv<'_> {
                     if p.kind != 0 {
                         m.insert("kind".into(), json!(p.kind));
                     }
+                    if p.flags != 0 {
+                        m.insert("flags".into(), json!(p.flags));
+                    }
+                    if !p.labels.is_empty() {
+                        m.insert("labels".into(), json!(p.labels));
+                    }
                     Value::Object(m)
                 })
                 .collect::<Vec<_>>()),
@@ -243,14 +273,12 @@ impl Conv<'_> {
             list.iter().filter_map(|x| { let i = add(&x.inst, this, insts, inst_ix); (i >= 0).then(|| json!([i, x.start, x.len])) }).collect()
         };
         let mut len = 0u32;
+        let mut a = Vec::new();
         if let Some(t) = tl {
-            let a = boxes(&t.async_boxes, self, &mut insts, &mut inst_ix);
+            a = boxes(&t.async_boxes, self, &mut insts, &mut inst_ix);
             let l = boxes(&t.locked, self, &mut insts, &mut inst_ix);
             for x in t.async_boxes.iter().chain(&t.locked) {
                 len = len.max(x.start.saturating_add(x.len));
-            }
-            if !a.is_empty() {
-                o.insert("async".into(), json!(a));
             }
             if !l.is_empty() {
                 o.insert("locked".into(), json!(l));
@@ -293,12 +321,25 @@ impl Conv<'_> {
                 o.insert("jumps".into(), json!(jumps));
             }
         }
+        // FMOD 2.02 Action Sheet instruments (EventTriggeredInstruments): fire at t=0
+        for ig in &e.event_triggered {
+            let i = add(ig, self, &mut insts, &mut inst_ix);
+            if i >= 0 {
+                a.push(json!([i, 0, 48000]));
+                len = len.max(48000);
+            }
+        }
+        if !a.is_empty() {
+            o.insert("async".into(), json!(a));
+        }
         // a sheet's box: an instrument on the parameter's axis (start, length); an instrument that is
         // also on the timeline takes it as a condition instead (format 0x67: the timeline triggers
-        // it only while the parameter is in [start, start + length])
+        // it only while the parameter is in [start, start + length]; format >= 0x82: parameter sheet
+        // instruments are listed in l.instruments and carry their range in body.cond evaluators)
         let on_timeline: HashSet<Guid> = tl.map(|t| t.async_boxes.iter().chain(&t.locked).map(|x| x.inst).collect()).unwrap_or_default();
         let mut sheets = Vec::new();
         let mut conds: HashMap<usize, Vec<Value>> = HashMap::new();
+        let mut sheet_covered: HashSet<(Guid, Guid)> = HashSet::new();
         for l in &lays {
             let mut bx = Vec::new();
             for x in &l.boxes {
@@ -312,8 +353,50 @@ impl Conv<'_> {
                     bx.push(json!([i, num(x.1), num(x.2)]));
                 }
             }
+            for ig in &l.instruments {
+                let i = add(ig, self, &mut insts, &mut inst_ix);
+                if i < 0 {
+                    continue;
+                }
+                let ranges: Vec<(f32, f32)> = b
+                    .insts
+                    .get(ig)
+                    .and_then(|it| it.body.as_ref())
+                    .map(|body| body.cond.iter().filter(|c| c.0 == l.param).map(|c| (c.1, c.2)).collect())
+                    .unwrap_or_default();
+                if ranges.is_empty() {
+                    if !on_timeline.contains(ig) {
+                        if let Some(p) = b.params.get(&l.param) {
+                            bx.push(json!([i, num(p.min), num(p.max - p.min)]));
+                        }
+                    }
+                } else {
+                    sheet_covered.insert((*ig, l.param));
+                    for (mn, mx) in ranges {
+                        if on_timeline.contains(ig) {
+                            conds.entry(i as usize).or_default().push(json!([pidx(&l.param, &params), num(mn), num(mx)]));
+                        } else {
+                            bx.push(json!([i, num(mn), num(mx - mn)]));
+                        }
+                    }
+                }
+            }
             if !bx.is_empty() {
                 sheets.push(json!([pidx(&l.param, &params), bx]));
+            }
+        }
+        // Any remaining FMOD 2.02 instrument trigger conditions (body.cond evaluators)
+        for (ig, &ix) in &inst_ix {
+            if let Some(body) = b.insts.get(ig).and_then(|it| it.body.as_ref()) {
+                for &(pg, mn, mx) in &body.cond {
+                    if sheet_covered.contains(&(*ig, pg)) {
+                        continue;
+                    }
+                    let pi = pidx(&pg, &params);
+                    if pi >= 0 {
+                        conds.entry(ix).or_default().push(json!([pi, num(mn), num(mx)]));
+                    }
+                }
             }
         }
         for (i, c) in conds {
@@ -540,7 +623,7 @@ pub fn run(banks: &Path, out: &Path, opts: &Opts, log: &mut dyn FnMut(&str)) -> 
         return Err(Error::Unsupported(format!("banks of a format this converter does not read ({}); the port stays silent", unsupported.join(", "))));
     }
     for u in unsupported {
-        sum.problems.push(format!("{u}: not read (the converter reads 0x67)"));
+        sum.problems.push(format!("{u}: not read (the converter reads 0x67, 0x8c-0x8e, 0x92)"));
     }
     Ok(sum)
 }

@@ -163,8 +163,9 @@ static int r_ok(void) { return OK; }
 
 // --- core
 static int Memory_GetStats(int *cur, int *max, int blocking) { (void)blocking; if (cur) *cur = 0; if (max) *max = 0; return OK; }
+static uint32_t g_header_ver;
 static int System_Create(uintptr_t *sys) { if (sys) *sys = CORE; return OK; }
-static int System_GetVersion(uintptr_t s, uint32_t *v) { (void)s; if (v) *v = 0x00011013; return OK; }   // 1.10.13, the integration's
+static int System_GetVersion(uintptr_t s, uint32_t *v) { (void)s; if (v) *v = g_header_ver ? g_header_ver : 0x00011013; return OK; }   // matches caller's header version (1.10 or 2.02)
 static int System_GetMasterChannelGroup(uintptr_t s, uintptr_t *cg) { (void)s; if (cg) *cg = MASTER_CG; return OK; }
 static int System_GetSoftwareFormat(uintptr_t s, int *rate, int *mode, int *raw) { (void)s; if (rate) *rate = 48000; if (mode) *mode = 3; if (raw) *raw = 2; return OK; }
 static int System_GetDSPBufferSize(uintptr_t s, uint32_t *len, int *n) { (void)s; if (len) *len = 1024; if (n) *n = 4; return OK; }
@@ -179,7 +180,7 @@ static int System_MixerResume(uintptr_t s) { (void)s; if (g_player) fmp_pause_al
 static int ChannelGroup_GetVolume(uintptr_t cg, float *v) { if (v) *v = cg == MASTER_CG ? g_master_vol : 1.0f; return OK; }
 
 // --- Studio: system
-static int Studio_System_Create(uintptr_t *sys, uint32_t header) { TRACE("Studio_System_Create(%#x)", header); if (sys) *sys = SYS; return OK; }
+static int Studio_System_Create(uintptr_t *sys, uint32_t header) { TRACE("Studio_System_Create(%#x)", header); if (header) g_header_ver = header; if (sys) *sys = SYS; return OK; }
 static int Studio_System_IsValid(uintptr_t s) { return s == SYS; }
 // the audio output (runtime/android/opensles.c); weak: the unit tests link no shims
 extern void android_sles_set_mix(void (*fn)(float *, int, int, int), int rate) __attribute__((weak));
@@ -289,7 +290,20 @@ static int bus_get(bus_t *arr, int n, int type, const char *path, uintptr_t *out
         if (i > 0) {
             snprintf(arr[i].path, sizeof arr[i].path, "%s", path ? path : "");
             arr[i].vol = 1.0f; arr[i].paused = arr[i].mute = 0;
-            arr[i].pbus = g_player && type == T_BUS && path ? fmp_bus(path) : -1;
+            int pb = -1;
+            if (g_player && path) {
+                if (type == T_BUS) pb = fmp_bus(path);
+                else if (type == T_VCA && !strncasecmp(path, "vca:/", 5)) {
+                    const char *sub = path + 5;
+                    if (!strcasecmp(sub, "Master") || !*sub) pb = fmp_bus("bus:/");
+                    else {
+                        char bp[200];
+                        snprintf(bp, sizeof bp, "bus:/%s", sub);
+                        pb = fmp_bus(bp);
+                    }
+                }
+            }
+            arr[i].pbus = pb;
         }
     }
     uintptr_t h = i > 0 ? mk(type, i, arr[i].h.gen) : 0;
@@ -397,6 +411,111 @@ static int fill_desc(int ev, int i, param_desc *out)
 }
 static int Studio_EventDescription_GetParameterByIndex(uintptr_t d, int i, param_desc *out) { int ev = DESC_EV(d); return ev >= 0 ? fill_desc(ev, i, out) : ERR_INVALID_PARAM; }
 static int Studio_EventDescription_GetParameter(uintptr_t d, const char *name, param_desc *out) { int ev = DESC_EV(d); return ev >= 0 ? fill_desc(ev, fmp_event_param_index(ev, name), out) : ERR_EVENT_NOTFOUND; }
+
+// --- FMOD 2.02 PARAMETER_ID & PARAMETER_DESCRIPTION
+typedef struct { uint32_t data1, data2; } param_id_v2;
+typedef struct {
+    const char *name;
+    param_id_v2 id;
+    float min, max, def;
+    int type;
+    uint32_t flags;
+    uint8_t guid[16];
+} param_desc_v2;
+
+typedef struct { param_id_v2 id; char name[96]; } pid_entry_t;
+static pid_entry_t g_pid_map[256];
+static int g_npid_map;
+
+static param_id_v2 pid_for_name(const char *name)
+{
+    uint32_t h1 = 2166136261u, h2 = 0x9e3779b9u;
+    for (const char *p = name ? name : ""; *p; p++) {
+        uint8_t c = (uint8_t)tolower((unsigned char)*p);
+        h1 = (h1 ^ c) * 16777619u;
+        h2 = (h2 ^ c) * 2654435761u + 1u;
+    }
+    param_id_v2 id = { h1 ? h1 : 1u, h2 ? h2 : 1u };
+    pthread_mutex_lock(&M);
+    int found = 0;
+    for (int i = 0; i < g_npid_map; i++) {
+        if (g_pid_map[i].id.data1 == id.data1 && g_pid_map[i].id.data2 == id.data2) { found = 1; break; }
+    }
+    if (!found && g_npid_map < (int)(sizeof g_pid_map / sizeof g_pid_map[0])) {
+        g_pid_map[g_npid_map].id = id;
+        snprintf(g_pid_map[g_npid_map].name, sizeof g_pid_map[0].name, "%s", name ? name : "");
+        g_npid_map++;
+    }
+    pthread_mutex_unlock(&M);
+    return id;
+}
+
+static const char *name_for_pid(param_id_v2 id)
+{
+    for (int i = 0; i < g_npid_map; i++) {
+        if (g_pid_map[i].id.data1 == id.data1 && g_pid_map[i].id.data2 == id.data2) return g_pid_map[i].name;
+    }
+    return NULL;
+}
+
+static int fill_desc_v2(int ev, int i, param_desc_v2 *out)
+{
+    float mn, mx, df;
+    const char *n = fmp_event_param(ev, i, &mn, &mx, &df);
+    if (!n) return ERR_INVALID_PARAM;
+    uint32_t flags = 0;
+    uint8_t guid[16] = { 0 };
+    fmp_event_param_meta(ev, i, &flags, guid);
+    if (out) {
+        memset(out, 0, sizeof *out);
+        out->name = n;
+        out->id = pid_for_name(n);
+        out->min = mn;
+        out->max = mx;
+        out->def = df;
+        out->type = 0;
+        out->flags = flags;
+        memcpy(out->guid, guid, 16);
+    }
+    return OK;
+}
+
+static int Studio_EventDescription_GetParameterDescriptionCount(uintptr_t d, int *n) { return Studio_EventDescription_GetParameterCount(d, n); }
+static int Studio_EventDescription_GetParameterDescriptionByIndex(uintptr_t d, int i, param_desc_v2 *out) { int ev = DESC_EV(d); return ev >= 0 ? fill_desc_v2(ev, i, out) : ERR_INVALID_PARAM; }
+static int Studio_EventDescription_GetParameterDescriptionByName(uintptr_t d, const char *name, param_desc_v2 *out)
+{
+    int ev = DESC_EV(d);
+    if (ev < 0 || !name) return ERR_EVENT_NOTFOUND;
+    int i = fmp_event_param_index(ev, name);
+    return i >= 0 ? fill_desc_v2(ev, i, out) : ERR_EVENT_NOTFOUND;
+}
+static int Studio_EventDescription_GetParameterDescriptionByID(uintptr_t d, param_id_v2 id, param_desc_v2 *out)
+{
+    const char *n = name_for_pid(id);
+    return n ? Studio_EventDescription_GetParameterDescriptionByName(d, n, out) : ERR_EVENT_NOTFOUND;
+}
+static int Studio_EventDescription_GetParameterLabelByIndex(uintptr_t d, int i, int labelidx, char *buf, int size, int *ret)
+{
+    int ev = DESC_EV(d);
+    const char *lbl = ev >= 0 ? fmp_event_param_label(ev, i, labelidx) : NULL;
+    if (!lbl) return ERR_INVALID_PARAM;
+    put_str(buf, size, ret, lbl);
+    return str_result(size, lbl);
+}
+static int Studio_EventDescription_GetParameterLabelByName(uintptr_t d, const char *name, int labelidx, char *buf, int size, int *ret)
+{
+    int ev = DESC_EV(d);
+    int i = ev >= 0 && name ? fmp_event_param_index(ev, name) : -1;
+    return i >= 0 ? Studio_EventDescription_GetParameterLabelByIndex(d, i, labelidx, buf, size, ret) : ERR_EVENT_NOTFOUND;
+}
+static int Studio_EventDescription_GetParameterLabelByID(uintptr_t d, param_id_v2 id, int labelidx, char *buf, int size, int *ret)
+{
+    const char *n = name_for_pid(id);
+    return n ? Studio_EventDescription_GetParameterLabelByName(d, n, labelidx, buf, size, ret) : ERR_EVENT_NOTFOUND;
+}
+static int Studio_EventDescription_GetMinMaxDistance(uintptr_t d, float *mn, float *mx) { (void)d; if (mn) *mn = 1.0f; if (mx) *mx = 20.0f; return OK; }
+static int Studio_EventDescription_IsDopplerEnabled(uintptr_t d, int *b) { (void)d; if (b) *b = 0; return OK; }
+static int Studio_EventDescription_HasSustainPoint(uintptr_t d, int *b) { (void)d; if (b) *b = 0; return OK; }
 static int Studio_EventDescription_GetInstanceCount(uintptr_t d, int *n)
 {
     int i = SLOT(d, T_DESC, g_desc), c = 0;
@@ -445,6 +564,7 @@ static void inst_free_params(int i)
 }
 static void inst_free(int i) { inst_free_params(i); g_inst[i].h.used = 0; }
 static int Studio_EventInstance_IsValid(uintptr_t e) { return INST(e) > 0; }
+static int Studio_EventInstance_GetSystem(uintptr_t e, uintptr_t *sys) { (void)e; if (sys) *sys = SYS; return OK; }
 static int Studio_EventInstance_GetDescription(uintptr_t e, uintptr_t *d) { int i = INST(e); if (i <= 0) return ERR_INVALID_HANDLE; if (d) *d = H(T_DESC, g_desc, g_inst[i].desc); return OK; }
 static int Studio_EventInstance_Start(uintptr_t e)
 {
@@ -558,6 +678,147 @@ static int Studio_EventInstance_GetParameterValue(uintptr_t e, const char *name,
     if (v) *v = x;
     if (fv) *fv = x;
     return k > 0 ? OK : ERR_INVALID_HANDLE;
+}
+static int Studio_EventInstance_SetParameterByName(uintptr_t e, const char *name, float v, int ignoreseek)
+{
+    pthread_mutex_lock(&M);
+    int i = INST(e), k = i > 0 && name ? param_for(i, name, -1) : -1;
+    if (k > 0) {
+        g_param[k].value = v;
+        if (g_param[k].index >= 0 && g_inst[i].pid) {
+            fmp_set_param_ex(g_inst[i].pid, g_param[k].index, v, ignoreseek);
+            g_param[k].value = fmp_get_param(g_inst[i].pid, g_param[k].index);
+        }
+    }
+    pthread_mutex_unlock(&M);
+    return k > 0 ? OK : (i > 0 ? ERR_EVENT_NOTFOUND : ERR_INVALID_HANDLE);
+}
+static int Studio_EventInstance_SetParameterByNameWithLabel(uintptr_t e, const char *name, const char *label, int ignoreseek)
+{
+    int i = INST(e);
+    if (i <= 0) return ERR_INVALID_HANDLE;
+    int ev = g_desc[g_inst[i].desc].ev;
+    int pi = ev >= 0 && name ? fmp_event_param_index(ev, name) : -1;
+    int li = pi >= 0 && label ? fmp_event_param_label_index(ev, pi, label) : -1;
+    if (li < 0) return ERR_INVALID_PARAM;
+    return Studio_EventInstance_SetParameterByName(e, name, (float)li, ignoreseek);
+}
+static int Studio_EventInstance_GetParameterByName(uintptr_t e, const char *name, float *v, float *fv)
+{
+    return Studio_EventInstance_GetParameterValue(e, name, v, fv);
+}
+static int Studio_EventInstance_SetParameterByID(uintptr_t e, param_id_v2 id, float v, int ignoreseek)
+{
+    const char *n = name_for_pid(id);
+    return n ? Studio_EventInstance_SetParameterByName(e, n, v, ignoreseek) : OK;
+}
+static int Studio_EventInstance_SetParameterByIDWithLabel(uintptr_t e, param_id_v2 id, const char *label, int ignoreseek)
+{
+    const char *n = name_for_pid(id);
+    return n ? Studio_EventInstance_SetParameterByNameWithLabel(e, n, label, ignoreseek) : OK;
+}
+static int Studio_EventInstance_GetParameterByID(uintptr_t e, param_id_v2 id, float *v, float *fv)
+{
+    const char *n = name_for_pid(id);
+    return n ? Studio_EventInstance_GetParameterValue(e, n, v, fv) : OK;
+}
+static int Studio_EventInstance_SetParametersByIDs(uintptr_t e, const param_id_v2 *ids, const float *vals, int count, int ignoreseek)
+{
+    if (!ids || !vals || count <= 0) return OK;
+    for (int c = 0; c < count; c++) Studio_EventInstance_SetParameterByID(e, ids[c], vals[c], ignoreseek);
+    return OK;
+}
+static int Studio_EventInstance_GetMinMaxDistance(uintptr_t e, float *mn, float *mx) { (void)e; if (mn) *mn = 1.0f; if (mx) *mx = 20.0f; return OK; }
+static int Studio_EventInstance_KeyOff(uintptr_t e) { (void)e; return OK; }
+
+// --- FMOD 2.02 Studio System Global Parameters
+static int Studio_System_SetParameterByName(uintptr_t s, const char *name, float v, int ignoreseek)
+{
+    (void)s;
+    if (!name || !*name) return ERR_INVALID_PARAM;
+    pid_for_name(name);
+    if (g_player) fmp_set_global_param(name, v, ignoreseek);
+    return OK;
+}
+static int Studio_System_SetParameterByNameWithLabel(uintptr_t s, const char *name, const char *label, int ignoreseek)
+{
+    (void)s;
+    int ev = -1, pi = -1;
+    if (!name || !label) return ERR_INVALID_PARAM;
+    if (g_player && fmp_find_global_param(name, NULL, NULL, NULL, NULL, NULL, &ev, &pi)) {
+        int li = fmp_event_param_label_index(ev, pi, label);
+        if (li >= 0) return Studio_System_SetParameterByName(s, name, (float)li, ignoreseek);
+    }
+    return OK;
+}
+static int Studio_System_GetParameterByName(uintptr_t s, const char *name, float *v, float *fv)
+{
+    (void)s;
+    int found = 0;
+    float x = g_player && name ? fmp_get_global_param(name, &found) : 0;
+    if (v) *v = x;
+    if (fv) *fv = x;
+    return OK;
+}
+static int Studio_System_SetParameterByID(uintptr_t s, param_id_v2 id, float v, int ignoreseek)
+{
+    const char *n = name_for_pid(id);
+    return n ? Studio_System_SetParameterByName(s, n, v, ignoreseek) : OK;
+}
+static int Studio_System_SetParameterByIDWithLabel(uintptr_t s, param_id_v2 id, const char *label, int ignoreseek)
+{
+    const char *n = name_for_pid(id);
+    return n ? Studio_System_SetParameterByNameWithLabel(s, n, label, ignoreseek) : OK;
+}
+static int Studio_System_GetParameterByID(uintptr_t s, param_id_v2 id, float *v, float *fv)
+{
+    const char *n = name_for_pid(id);
+    return n ? Studio_System_GetParameterByName(s, n, v, fv) : OK;
+}
+static int Studio_System_SetParametersByIDs(uintptr_t s, const param_id_v2 *ids, const float *vals, int count, int ignoreseek)
+{
+    if (!ids || !vals || count <= 0) return OK;
+    for (int c = 0; c < count; c++) Studio_System_SetParameterByID(s, ids[c], vals[c], ignoreseek);
+    return OK;
+}
+static int Studio_System_GetParameterDescriptionByName(uintptr_t s, const char *name, param_desc_v2 *out)
+{
+    (void)s;
+    if (!name || !*name) return ERR_EVENT_NOTFOUND;
+    float mn = 0, mx = 1, df = 0;
+    uint32_t flags = 0;
+    uint8_t guid[16] = { 0 };
+    int ev = -1, pi = -1;
+    if (g_player && fmp_find_global_param(name, &mn, &mx, &df, &flags, guid, &ev, &pi)) {
+        return fill_desc_v2(ev, pi, out);
+    }
+    if (out) {
+        memset(out, 0, sizeof *out);
+        out->id = pid_for_name(name);
+        out->name = name_for_pid(out->id);
+        out->max = 1.0f;
+    }
+    return OK;
+}
+static int Studio_System_GetParameterDescriptionByID(uintptr_t s, param_id_v2 id, param_desc_v2 *out)
+{
+    const char *n = name_for_pid(id);
+    return n ? Studio_System_GetParameterDescriptionByName(s, n, out) : ERR_EVENT_NOTFOUND;
+}
+static int Studio_System_GetParameterLabelByName(uintptr_t s, const char *name, int labelidx, char *buf, int size, int *ret)
+{
+    (void)s;
+    int ev = -1, pi = -1;
+    if (g_player && name && fmp_find_global_param(name, NULL, NULL, NULL, NULL, NULL, &ev, &pi)) {
+        const char *lbl = fmp_event_param_label(ev, pi, labelidx);
+        if (lbl) { put_str(buf, size, ret, lbl); return str_result(size, lbl); }
+    }
+    return ERR_INVALID_PARAM;
+}
+static int Studio_System_GetParameterLabelByID(uintptr_t s, param_id_v2 id, int labelidx, char *buf, int size, int *ret)
+{
+    const char *n = name_for_pid(id);
+    return n ? Studio_System_GetParameterLabelByName(s, n, labelidx, buf, size, ret) : ERR_EVENT_NOTFOUND;
 }
 #define PARAM(h) SLOT(h, T_PARAM, g_param)
 static int Studio_ParameterInstance_IsValid(uintptr_t p) { int k = PARAM(p); return k > 0 && g_inst[g_param[k].inst].h.used && g_inst[g_param[k].inst].h.gen == g_param[k].inst_gen; }
@@ -726,6 +987,20 @@ const so_shim *fmodstub_table(void)
         F("FMOD_Studio_System_IsValid", Studio_System_IsValid),
         F("FMOD_Studio_System_Initialize", Studio_System_Initialize),
         F("FMOD_Studio_System_GetLowLevelSystem", Studio_System_GetLowLevelSystem),
+        F("FMOD_Studio_System_GetCoreSystem", Studio_System_GetLowLevelSystem),
+        F("FMOD_Studio_System_SetParameterByName", Studio_System_SetParameterByName),
+        F("FMOD_Studio_System_SetParameterByNameWithLabel", Studio_System_SetParameterByNameWithLabel),
+        F("FMOD_Studio_System_GetParameterByName", Studio_System_GetParameterByName),
+        F("FMOD_Studio_System_SetParameterByID", Studio_System_SetParameterByID),
+        F("FMOD_Studio_System_SetParameterByIDWithLabel", Studio_System_SetParameterByIDWithLabel),
+        F("FMOD_Studio_System_GetParameterByID", Studio_System_GetParameterByID),
+        F("FMOD_Studio_System_SetParametersByIDs", Studio_System_SetParametersByIDs),
+        F("FMOD_Studio_System_GetParameterDescriptionByName", Studio_System_GetParameterDescriptionByName),
+        F("FMOD_Studio_System_GetParameterDescriptionByID", Studio_System_GetParameterDescriptionByID),
+        F("FMOD_Studio_System_GetParameterDescriptionCount", zero_count),
+        F("FMOD_Studio_System_GetParameterDescriptionList", zero_list),
+        F("FMOD_Studio_System_GetParameterLabelByName", Studio_System_GetParameterLabelByName),
+        F("FMOD_Studio_System_GetParameterLabelByID", Studio_System_GetParameterLabelByID),
         F("FMOD_Studio_System_SetUserData", Studio_System_SetUserData),
         F("FMOD_Studio_System_GetUserData", Studio_System_GetUserData),
         F("FMOD_Studio_System_LoadBankFile", Studio_System_LoadBankFile),
@@ -763,10 +1038,21 @@ const so_shim *fmodstub_table(void)
         F("FMOD_Studio_EventDescription_GetParameterCount", Studio_EventDescription_GetParameterCount),
         F("FMOD_Studio_EventDescription_GetParameterByIndex", Studio_EventDescription_GetParameterByIndex),
         F("FMOD_Studio_EventDescription_GetParameter", Studio_EventDescription_GetParameter),
+        F("FMOD_Studio_EventDescription_GetParameterDescriptionCount", Studio_EventDescription_GetParameterDescriptionCount),
+        F("FMOD_Studio_EventDescription_GetParameterDescriptionByIndex", Studio_EventDescription_GetParameterDescriptionByIndex),
+        F("FMOD_Studio_EventDescription_GetParameterDescriptionByName", Studio_EventDescription_GetParameterDescriptionByName),
+        F("FMOD_Studio_EventDescription_GetParameterDescriptionByID", Studio_EventDescription_GetParameterDescriptionByID),
+        F("FMOD_Studio_EventDescription_GetParameterLabelByIndex", Studio_EventDescription_GetParameterLabelByIndex),
+        F("FMOD_Studio_EventDescription_GetParameterLabelByName", Studio_EventDescription_GetParameterLabelByName),
+        F("FMOD_Studio_EventDescription_GetParameterLabelByID", Studio_EventDescription_GetParameterLabelByID),
+        F("FMOD_Studio_EventDescription_GetMinMaxDistance", Studio_EventDescription_GetMinMaxDistance),
+        F("FMOD_Studio_EventDescription_IsDopplerEnabled", Studio_EventDescription_IsDopplerEnabled),
+        F("FMOD_Studio_EventDescription_HasSustainPoint", Studio_EventDescription_HasSustainPoint),
         F("FMOD_Studio_EventDescription_IsSnapshot", Studio_EventDescription_IsSnapshot),
         F("FMOD_Studio_EventDescription_GetUserPropertyCount", zero_count),
         F("FMOD_Studio_EventDescription_CreateInstance", Studio_EventDescription_CreateInstance),
         F("FMOD_Studio_EventInstance_IsValid", Studio_EventInstance_IsValid),
+        F("FMOD_Studio_EventInstance_GetSystem", Studio_EventInstance_GetSystem),
         F("FMOD_Studio_EventInstance_GetDescription", Studio_EventInstance_GetDescription),
         F("FMOD_Studio_EventInstance_Start", Studio_EventInstance_Start),
         F("FMOD_Studio_EventInstance_Stop", Studio_EventInstance_Stop),
@@ -798,6 +1084,15 @@ const so_shim *fmodstub_table(void)
         F("FMOD5_System_MixerResume", System_MixerResume),
         F("FMOD_Studio_EventInstance_SetParameterValue", Studio_EventInstance_SetParameterValue),
         F("FMOD_Studio_EventInstance_GetParameterValue", Studio_EventInstance_GetParameterValue),
+        F("FMOD_Studio_EventInstance_SetParameterByName", Studio_EventInstance_SetParameterByName),
+        F("FMOD_Studio_EventInstance_SetParameterByNameWithLabel", Studio_EventInstance_SetParameterByNameWithLabel),
+        F("FMOD_Studio_EventInstance_GetParameterByName", Studio_EventInstance_GetParameterByName),
+        F("FMOD_Studio_EventInstance_SetParameterByID", Studio_EventInstance_SetParameterByID),
+        F("FMOD_Studio_EventInstance_SetParameterByIDWithLabel", Studio_EventInstance_SetParameterByIDWithLabel),
+        F("FMOD_Studio_EventInstance_GetParameterByID", Studio_EventInstance_GetParameterByID),
+        F("FMOD_Studio_EventInstance_SetParametersByIDs", Studio_EventInstance_SetParametersByIDs),
+        F("FMOD_Studio_EventInstance_GetMinMaxDistance", Studio_EventInstance_GetMinMaxDistance),
+        F("FMOD_Studio_EventInstance_KeyOff", Studio_EventInstance_KeyOff),
         F("FMOD_Studio_ParameterInstance_IsValid", Studio_ParameterInstance_IsValid),
         F("FMOD_Studio_ParameterInstance_SetValue", Studio_ParameterInstance_SetValue),
         F("FMOD_Studio_ParameterInstance_GetValue", Studio_ParameterInstance_GetValue),

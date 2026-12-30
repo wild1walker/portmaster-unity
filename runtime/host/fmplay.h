@@ -66,6 +66,12 @@ int fmp_event_params(int ev);
 // a parameter's description: its name (valid while the bank is loaded), range, default
 const char *fmp_event_param(int ev, int i, float *min, float *max, float *def);
 int fmp_event_param_index(int ev, const char *name);    // -1 unknown (case-insensitive)
+void fmp_event_param_meta(int ev, int i, uint32_t *flags, fmp_guid id_out);
+const char *fmp_event_param_label(int ev, int i, int label_idx);
+int fmp_event_param_label_index(int ev, int i, const char *label);
+int fmp_find_global_param(const char *name, float *min, float *max, float *def, uint32_t *flags, fmp_guid id_out, int *out_ev, int *out_pi);
+void fmp_set_global_param(const char *name, float value, int immediate);
+float fmp_get_global_param(const char *name, int *found);
 int fmp_event_length_ms(int ev);
 int fmp_event_oneshot(int ev);
 int fmp_event_instances(int ev);
@@ -81,6 +87,7 @@ void fmp_stop(uint32_t inst, int immediate);
 void fmp_release(uint32_t inst);
 int fmp_state(uint32_t inst);
 void fmp_set_param(uint32_t inst, int i, float value);
+void fmp_set_param_ex(uint32_t inst, int i, float value, int immediate);
 float fmp_get_param(uint32_t inst, int i);
 void fmp_set_volume(uint32_t inst, float v);
 float fmp_get_volume(uint32_t inst);

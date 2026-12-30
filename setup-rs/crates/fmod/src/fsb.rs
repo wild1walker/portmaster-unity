@@ -136,6 +136,49 @@ pub struct Setup {
     pub parsed: HashMap<u32, (IdentHeader, SetupHeader)>,
 }
 
+/// PE32 / PE32+ (Windows DLL): a virtual address to a file offset.
+fn pe_offset(lib: &[u8], va: u64) -> Option<usize> {
+    if lib.len() < 0x40 || &lib[0..2] != b"MZ" {
+        return None;
+    }
+    let pe = u32::from_le_bytes(lib[0x3c..0x40].try_into().ok()?) as usize;
+    if lib.get(pe..pe + 4)? != b"PE\0\0" {
+        return None;
+    }
+    let num_sec = u16::from_le_bytes(lib.get(pe + 6..pe + 8)?.try_into().ok()?) as usize;
+    let opt_sz = u16::from_le_bytes(lib.get(pe + 20..pe + 22)?.try_into().ok()?) as usize;
+    let opt = pe + 24;
+    let magic = u16::from_le_bytes(lib.get(opt..opt + 2)?.try_into().ok()?);
+    let image_base = match magic {
+        0x20b => u64::from_le_bytes(lib.get(opt + 24..opt + 32)?.try_into().ok()?),
+        0x10b => u32::from_le_bytes(lib.get(opt + 28..opt + 32)?.try_into().ok()?) as u64,
+        _ => return None,
+    };
+    let rva = va.checked_sub(image_base)?;
+    let sec_off = opt + opt_sz;
+    for i in 0..num_sec {
+        let s = lib.get(sec_off + i * 40..sec_off + (i + 1) * 40)?;
+        let vaddr = u32::from_le_bytes(s[12..16].try_into().ok()?) as u64;
+        let rsize = u32::from_le_bytes(s[16..20].try_into().ok()?) as u64;
+        let rptr = u32::from_le_bytes(s[20..24].try_into().ok()?) as u64;
+        if rva >= vaddr && rva < vaddr + rsize {
+            return Some((rva - vaddr + rptr) as usize);
+        }
+    }
+    None
+}
+
+fn crc32_ieee(data: &[u8]) -> u32 {
+    let mut c = 0xffff_ffffu32;
+    for &b in data {
+        c ^= b as u32;
+        for _ in 0..8 {
+            c = if c & 1 != 0 { (c >> 1) ^ 0xedb8_8320 } else { c >> 1 };
+        }
+    }
+    !c
+}
+
 /// ELF: a virtual address to a file offset (its PT_LOAD segment).
 fn elf_offset(lib: &[u8], va: u64) -> Option<usize> {
     if lib.len() < 64 || &lib[0..4] != b"\x7fELF" {
@@ -170,7 +213,14 @@ fn elf_offset(lib: &[u8], va: u64) -> Option<usize> {
 pub fn setup_headers(lib: &[u8], ids: &[(u32, u32)]) -> (HashMap<u32, Setup>, Vec<u32>) {
     let mut found: HashMap<u32, Setup> = HashMap::new();
     let mut missing = Vec::new();
-    let is64 = lib.get(4) == Some(&2);
+    let is_pe = lib.len() >= 0x40 && &lib[0..2] == b"MZ";
+    let is64 = if is_pe {
+        let pe = u32::from_le_bytes(lib[0x3c..0x40].try_into().unwrap()) as usize;
+        lib.get(pe + 24..pe + 26).is_some_and(|m| m == [0x0b, 0x02])
+    } else {
+        lib.get(4) == Some(&2)
+    };
+    let va_to_off = |va: u64| if is_pe { pe_offset(lib, va) } else { elf_offset(lib, va) };
     let word = |o: usize| -> Option<u64> {
         if is64 {
             lib.get(o..o + 8).map(|b| u64::from_le_bytes(b.try_into().unwrap()))
@@ -194,7 +244,52 @@ pub fn setup_headers(lib: &[u8], ids: &[(u32, u32)]) -> (HashMap<u32, Setup>, Ve
         while let Some(i) = lib[at..].windows(4).position(|w| w == pat) {
             let o = at + i;
             at = o + 1;
-            let Some(fo) = word(o + 4).and_then(|p| elf_offset(lib, p)) else { continue };
+            // FMOD 2.02 64-bit table entry (32 bytes, 8-byte aligned):
+            //   +0: ptr0 (full header if base_ptr == 0, else patch bytes)
+            //   +8: total_len
+            //  +12: crc32 id  (== o)
+            //  +16: base_ptr (shared \x05vorbis prefix, or 0)
+            //  +24: patch_off
+            //  +28: patch_len
+            if is64 && o >= 12 && o + 20 <= lib.len() {
+                if let (Some(ptr0), Some(total_len), Some(base_ptr), Some(patch_off), Some(patch_len)) =
+                    (word(o - 12), u32at(o - 4), word(o + 4), u32at(o + 12), u32at(o + 16))
+                {
+                    if (16..=65536).contains(&total_len) {
+                        if let Some(fo0) = va_to_off(ptr0) {
+                            let cand: Option<Vec<u8>> = if base_ptr == 0 {
+                                lib.get(fo0..fo0 + total_len).map(|s| s.to_vec())
+                            } else if let Some(fob) = va_to_off(base_ptr) {
+                                if let (Some(base), Some(patch)) = (lib.get(fob..fob + total_len), lib.get(fo0..fo0 + patch_len)) {
+                                    if patch_off + patch_len <= total_len {
+                                        let mut v = base.to_vec();
+                                        v[patch_off..patch_off + patch_len].copy_from_slice(patch);
+                                        Some(v)
+                                    } else {
+                                        None
+                                    }
+                                } else {
+                                    None
+                                }
+                            } else {
+                                None
+                            };
+                            if let Some(hdr) = cand {
+                                if hdr.starts_with(b"\x05vorbis") && crc32_ieee(&hdr) == id {
+                                    if let Ok(p) = parse_setup(&hdr, channels) {
+                                        let mut parsed = HashMap::new();
+                                        parsed.insert(channels, p);
+                                        hit = Some(Setup { bytes: hdr, parsed });
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            // FMOD 1.10 table layout: id (u32), ptr to \x05vorbis
+            let Some(fo) = word(o + 4).and_then(&va_to_off) else { continue };
             let Some(rest) = lib.get(fo..) else { continue };
             if !rest.starts_with(b"\x05vorbis") {
                 continue;
@@ -365,4 +460,35 @@ pub fn to_ogg(d: &[u8], s: &Sample, setup: &Setup, serial: u32) -> Result<Vec<u8
         o.pages(&[l], false, true);
     }
     Ok(o.out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pe64_va_mapping_and_crc32() {
+        // Minimal synthetic PE32+ image with one .rdata section:
+        // ImageBase = 0x1_8000_0000, VirtualAddress = 0x2000, PointerToRawData = 0x200, SizeOfRawData = 0x100
+        let mut pe = vec![0u8; 0x300];
+        pe[0..2].copy_from_slice(b"MZ");
+        let pe_off = 0x80usize;
+        pe[0x3c..0x40].copy_from_slice(&(pe_off as u32).to_le_bytes());
+        pe[pe_off..pe_off + 4].copy_from_slice(b"PE\0\0");
+        pe[pe_off + 6..pe_off + 8].copy_from_slice(&1u16.to_le_bytes()); // NumberOfSections
+        pe[pe_off + 20..pe_off + 22].copy_from_slice(&0xf0u16.to_le_bytes()); // SizeOfOptionalHeader
+        let opt = pe_off + 24;
+        pe[opt..opt + 2].copy_from_slice(&0x020bu16.to_le_bytes()); // PE32+
+        let base = 0x0000_0001_8000_0000u64;
+        pe[opt + 24..opt + 32].copy_from_slice(&base.to_le_bytes());
+        let sec = opt + 0xf0;
+        pe[sec..sec + 6].copy_from_slice(b".rdata");
+        pe[sec + 12..sec + 16].copy_from_slice(&0x2000u32.to_le_bytes()); // VirtualAddress
+        pe[sec + 16..sec + 20].copy_from_slice(&0x100u32.to_le_bytes()); // SizeOfRawData
+        pe[sec + 20..sec + 24].copy_from_slice(&0x200u32.to_le_bytes()); // PointerToRawData
+        assert_eq!(pe_offset(&pe, base + 0x2040), Some(0x240));
+        assert_eq!(pe_offset(&pe, base + 0x2100), None);
+        assert_eq!(pe_offset(&pe, base + 0x1000), None);
+        assert_eq!(crc32_ieee(b"123456789"), 0xcbf4_3926);
+    }
 }

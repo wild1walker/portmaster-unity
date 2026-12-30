@@ -88,11 +88,11 @@ runtime/host/fmodstub_names.h), no FMOD code, header or data.
 
 | calls | answer |
 |---|---|
-| `System_Create`, `Studio_System_Create` / `Initialize` / `GetLowLevelSystem`, `Memory_GetStats`, `GetVersion` (1.10.13) | success, valid handles |
+| `System_Create`, `Studio_System_Create` / `Initialize` / `GetLowLevelSystem` / `GetCoreSystem`, `Memory_GetStats`, `GetVersion` (echoes the caller's header version, default 1.10.13) | success, valid handles |
 | `LoadBankFile` / `LoadBankMemory`, `Bank_GetLoadingState` / `GetSampleLoadingState`, `EventDescription_GetSampleLoadingState` | success, `LOADED` (nothing waits for samples); `Bank_GetPath` `bank:/<file name>` |
 | `LookupID`, `GetEvent` / `GetEventByID`, `LookupPath`, `EventDescription_GetPath` | a GUID for every path (a hash of it), a description for every GUID, the path back |
 | `CreateInstance`, `Start`, `Stop`, `Release`, `IsValid`, `GetPlaybackState` | a valid instance until it is released; `STOPPED` (a started instance has nothing to play, so nothing waits for its end) |
-| parameters (`SetParameterValue`, `GetParameter` + `ParameterInstance_SetValue` / `GetValue`), instance volume, pitch, paused, properties, user data, callbacks | kept and given back; callbacks are never called |
+| parameters (`SetParameterValue`, `GetParameter` + `ParameterInstance_SetValue` / `GetValue`, FMOD 2.x `*ParameterByName`/`*ByID`/`*WithLabel` and `Studio_System_*` global parameters), instance volume, pitch, paused, properties, user data, callbacks | kept and given back; callbacks are never called |
 | `GetBus` / `GetVCA`, `Bus_SetVolume` / `GetVolume` / `SetPaused` / `SetMute`, the master channel group's volume | kept and given back (the options menu reads back what it set) |
 | `GetSoundInfo` (programmer sounds) | `ERR_EVENT_NOTFOUND` |
 | every other entry point | `FMOD_OK`, nothing written |

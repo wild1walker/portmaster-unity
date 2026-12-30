@@ -9,19 +9,19 @@ plays that format, selected by `UA_FMOD_DATA=<dir>`. Nothing of FMOD's code, hea
 the tools, the port or this repository: the Vorbis setup headers the samples need are read at setup
 from the player's own copy of the game's FMOD library.
 
-Bank format 0x67 (FMOD Studio 1.10; Blasphemous, FMOD 1.10.13). Step 1 plays: event timelines
-(asynchronous and time-locked instruments, loop and transition markers and regions with their
+Bank formats `0x67` (FMOD Studio 1.10), `0x8c`–`0x8e` (FMOD Studio 2.02) and `0x92` (FMOD Studio
+2.03). Step 1 plays: event timelines
+(asynchronous and time-locked instruments, FMOD 2.x Action Sheet triggered instruments, loop and transition markers and regions with their
 parameter conditions, chance and bar / beat quantization), markers and tempo for the game's
-TIMELINE_MARKER and TIMELINE_BEAT callbacks, parameter sheets and parameter conditions on timeline
-instruments, single, multi (sequential, random, shuffle, weights) and programmer instruments,
+TIMELINE_MARKER and TIMELINE_BEAT callbacks, parameter sheets (both 1.10 box layouts and 2.x evaluator conditions), FMOD 2.x global parameters and labelled parameters, single, multi (sequential, random, shuffle, weights) and programmer instruments,
 volume, pitch, loop count, chance, trigger delay, random volume / pitch / start modulators, AHDSR
 envelopes (event master and instruments; a stop with fade-out plays their release), tracks and
 master volumes, automation (controllers) of track / master / instrument volume, pitch and fade and of
 the panner's position, by the timeline or a parameter with its seek speed, the mixer's group buses
-(volumes, the game's bus volume, pause, mute, stop), event polyphony, the sound tables of programmer
+(volumes, the game's bus volume, pause, mute, stop, plus VCA-to-bus routing), event polyphony, the sound tables of programmer
 sounds (voice-over). Not in step 1: effects other than the panner (reverb sends and returns, EQs,
 compressors, echo), snapshots, 3D, event instruments, scatterers, sustain points, transition
-timelines (their fades), VCAs. Readers ignore keys they do not know.
+timelines (their fades). Readers ignore keys they do not know.
 
 ## Files
 
@@ -51,10 +51,13 @@ decoder plays it (stb_vorbis on the handheld, lewton in `--check`).
 ### Vorbis setup headers: from the game's own FMOD
 
 `pmu fmod` reads the setup headers from the copy of the game the player has: its FMOD library
-(`--fmod-lib <libfmod.so or a folder>`, by default `libfmod.so` in the `Plugins` folder nearest above
-the banks). In the library each setup header is a block of read-only data starting `\x05vorbis`; a
-table pairs each header's id (u32) with a pointer to it (the next pointer-sized word after the id,
-a virtual address mapped to the file through the ELF's load segments). The header's length is the
+(`--fmod-lib <library or folder>`, by default `libfmod.so` / `libfmodL.so` on Linux or
+`fmodstudio.dll` / `fmod.dll` on Windows in the `Plugins` folder nearest above the banks). In the
+library each setup header is a block of read-only data starting `\x05vorbis`; both ELF (`PT_LOAD`)
+and Windows PE32/PE32+ sections are mapped from virtual addresses to file offsets. For FMOD 1.10
+a table pairs each header's id (u32) with a pointer to it; for FMOD 2.02+ the 32-byte table entry
+may point either to a full header or to a base prefix patched at `(patch_off, patch_len)`, checked
+against its IEEE CRC-32 id. The header's length is the
 shortest that reads as a whole setup header for the sample's channel count (lewton's reader).
 Blasphemous (Linux build, `Plugins/x86_64/libfmod.so`): 33 headers in the library, its banks use two
 (id 0x84d3ac87, mono, 3189 bytes; 0x38aa59ce, stereo, 3832 bytes). Without the library, or without

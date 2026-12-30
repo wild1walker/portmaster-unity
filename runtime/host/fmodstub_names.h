@@ -549,4 +549,48 @@
     "FMOD_Studio_VCA_GetVolume", \
     "FMOD_Studio_VCA_IsValid", \
     "FMOD_Studio_VCA_SetVolume", \
+    "FMOD5_System_GetDSPInfoByType", \
+    "FMOD5_Thread_SetAttributes", \
+    "FMOD_Studio_Bus_GetCPUUsage", \
+    "FMOD_Studio_Bus_GetMemoryUsage", \
+    "FMOD_Studio_Bus_GetPortIndex", \
+    "FMOD_Studio_Bus_SetPortIndex", \
+    "FMOD_Studio_EventDescription_GetMinMaxDistance", \
+    "FMOD_Studio_EventDescription_GetParameterDescriptionByID", \
+    "FMOD_Studio_EventDescription_GetParameterDescriptionByIndex", \
+    "FMOD_Studio_EventDescription_GetParameterDescriptionByName", \
+    "FMOD_Studio_EventDescription_GetParameterDescriptionCount", \
+    "FMOD_Studio_EventDescription_GetParameterLabelByID", \
+    "FMOD_Studio_EventDescription_GetParameterLabelByIndex", \
+    "FMOD_Studio_EventDescription_GetParameterLabelByName", \
+    "FMOD_Studio_EventDescription_HasSustainPoint", \
+    "FMOD_Studio_EventDescription_IsDopplerEnabled", \
+    "FMOD_Studio_EventInstance_GetCPUUsage", \
+    "FMOD_Studio_EventInstance_GetMemoryUsage", \
+    "FMOD_Studio_EventInstance_GetMinMaxDistance", \
+    "FMOD_Studio_EventInstance_GetParameterByID", \
+    "FMOD_Studio_EventInstance_GetParameterByName", \
+    "FMOD_Studio_EventInstance_KeyOff", \
+    "FMOD_Studio_EventInstance_SetParameterByID", \
+    "FMOD_Studio_EventInstance_SetParameterByIDWithLabel", \
+    "FMOD_Studio_EventInstance_SetParameterByName", \
+    "FMOD_Studio_EventInstance_SetParameterByNameWithLabel", \
+    "FMOD_Studio_EventInstance_SetParametersByIDs", \
+    "FMOD_Studio_System_GetCoreSystem", \
+    "FMOD_Studio_System_GetMemoryUsage", \
+    "FMOD_Studio_System_GetParameterByID", \
+    "FMOD_Studio_System_GetParameterByName", \
+    "FMOD_Studio_System_GetParameterDescriptionByID", \
+    "FMOD_Studio_System_GetParameterDescriptionByName", \
+    "FMOD_Studio_System_GetParameterDescriptionCount", \
+    "FMOD_Studio_System_GetParameterDescriptionList", \
+    "FMOD_Studio_System_GetParameterLabelByID", \
+    "FMOD_Studio_System_GetParameterLabelByName", \
+    "FMOD_Studio_System_SetParameterByID", \
+    "FMOD_Studio_System_SetParameterByIDWithLabel", \
+    "FMOD_Studio_System_SetParameterByName", \
+    "FMOD_Studio_System_SetParameterByNameWithLabel", \
+    "FMOD_Studio_System_SetParametersByIDs", \
+    "FMOD5_DSP_SetCallback", \
+    "FMOD_Studio_EventInstance_GetSystem", \
 
