@@ -14,6 +14,8 @@ void pointer_pad(int slot, int has_left_stick); // a pad opened: whether its map
 int  pointer_axes_changed(void);                // 1 once after the pads' axes changed meaning (a
                                                 // UA_DPAD_SWAP press): input.c sends them again
 void pointer_warp(double x, double y, int fraction);   // UA_INPUT_SCRIPT ptr=<x>/<y>
+int  pointer_touch(int ev, long long tid, long long fid, float nx, float ny); // ev: 1=down, 0=move, 2=up; 1 if routed to mouse
+void pointer_touch_cancel(void);                // cancel active touch-as-mouse contact (focus lost / OSK)
 void pointer_tick(void);                        // UI thread, every poll: moves the cursor, sends events
 void pointer_draw(void);                        // render thread, right before the swap
 int  pointer_in_shots(void);                    // UA_POINTER_SHOTS: draw before screenshots too

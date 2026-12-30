@@ -233,6 +233,10 @@ SDL must expose the touchscreen and the game view must fill the window. The host
 whole window to Android view pixels. It tracks up to ten contacts and cancels a gesture when
 the window loses focus or the host's on-screen keyboard opens. If the port also sets
 `UA_POINTER=touch`, the pad cursor takes precedence to keep the two gesture streams separate.
+If the port sets `UA_POINTER=mouse` (or `1`), touchscreen contacts are routed through the host's
+mouse device (`SOURCE_MOUSE`) instead of raw `SOURCE_TOUCHSCREEN` events, so tapping and moving
+the pad cursor share one `Input.mousePosition` without Unity's `simulateMouseWithTouches` sticking
+on the last touch contact.
 
 Tested taps and dragging on an RG Rotate running PlorpOS with SDL Wayland. Multiple contacts
 were tested with synthetic SDL events.

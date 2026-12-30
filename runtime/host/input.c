@@ -239,8 +239,17 @@ static void touch_event(const SDL_TouchFingerEvent *e)
     int i, action;
     if (!touch_w) return;
     if (!e) {
+        pointer_touch_cancel();
         if (fingers) up_inject_touch(UP_ACTION_CANCEL, fingers, ids, tx, ty);
         fingers = 0;
+        return;
+    }
+    int pev = e->type == SDL_FINGERDOWN ? 1 : e->type == SDL_FINGERUP ? 2 : 0;
+    if (pointer_touch(pev, (long long)e->touchId, (long long)e->fingerId, e->x, e->y)) {
+        if (logging() && pev)
+            fprintf(stderr, "[touch->mouse] %s x=%.0f y=%.0f\n", pev == 1 ? "down" : "up",
+                    SDL_min(SDL_max(e->x * touch_w, 0), touch_w - 1),
+                    SDL_min(SDL_max(e->y * touch_h, 0), touch_h - 1));
         return;
     }
     for (i = 0; i < fingers; ++i)
@@ -819,7 +828,7 @@ void input_poll(void)
     // the soft keyboard opened or closed (the game sees a centred pad while it is open), or the
     // d-pad changed roles (UA_DPAD_SWAP): the pads' axes again
     int again = osk_tick();
-    if (fingers && osk_typing()) touch_event(NULL);
+    if (osk_typing()) touch_event(NULL);
     again |= pointer_axes_changed();
     if (again)
         for (int i = 0; i < MAX_PADS; i++)
